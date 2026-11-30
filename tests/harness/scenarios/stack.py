@@ -10,6 +10,7 @@ from .common import (
     load_raw_code,
     make_emulator,
     make_platform,
+    make_stack,
     set_register,
     split_variant,
 )
@@ -47,6 +48,57 @@ _SPECS = {
         ),
         stack_arguments=((0x55555555, 8),),
     ),
+    "aarch64v85a": StackCaseSpec(
+        platform=PlatformSpec("AARCH64_V8_5A", "LITTLE"),
+        pc_register="pc",
+        result_register="x0",
+        engines=("unicorn", "angr", "panda", "pcode"),
+        register_arguments=(
+            ("w0", 0x11111111),
+            ("w1", 0x01010101),
+            ("w2", 0x22222222),
+            ("w3", 0x01010101),
+            ("w4", 0x33333333),
+            ("w5", 0x01010101),
+            ("w6", 0x44444444),
+            ("w7", 0x01010101),
+        ),
+        stack_arguments=((0x55555555, 8),),
+    ),
+    "aarch64be": StackCaseSpec(
+        platform=PlatformSpec("AARCH64", "BIG"),
+        pc_register="pc",
+        result_register="x0",
+        engines=("unicorn", "angr", "panda", "pcode"),
+        register_arguments=(
+            ("w0", 0x11111111),
+            ("w1", 0x01010101),
+            ("w2", 0x22222222),
+            ("w3", 0x01010101),
+            ("w4", 0x33333333),
+            ("w5", 0x01010101),
+            ("w6", 0x44444444),
+            ("w7", 0x01010101),
+        ),
+        stack_arguments=((0x55555555, 8),),
+    ),
+    "aarch64v85abe": StackCaseSpec(
+        platform=PlatformSpec("AARCH64_V8_5A", "BIG"),
+        pc_register="pc",
+        result_register="x0",
+        engines=("unicorn", "angr", "panda", "pcode"),
+        register_arguments=(
+            ("w0", 0x11111111),
+            ("w1", 0x01010101),
+            ("w2", 0x22222222),
+            ("w3", 0x01010101),
+            ("w4", 0x33333333),
+            ("w5", 0x01010101),
+            ("w6", 0x44444444),
+            ("w7", 0x01010101),
+        ),
+        stack_arguments=((0x55555555, 8),),
+    ),
     "amd64": StackCaseSpec(
         platform=PlatformSpec("X86_64", "LITTLE"),
         pc_register="rip",
@@ -60,7 +112,7 @@ _SPECS = {
         stack_arguments=((0x44444444, 8), (0xFFFFFFFF, 8)),
         stack_pointer_register="rsp",
     ),
-    "armel": StackCaseSpec(
+    "armv5t": StackCaseSpec(
         platform=PlatformSpec("ARM_V5T", "LITTLE"),
         pc_register="pc",
         result_register="r0",
@@ -73,8 +125,242 @@ _SPECS = {
         ),
         stack_arguments=((0x44444444, 4), (0x01010101, 4), (0x33333333, 4)),
     ),
-    "armhf": StackCaseSpec(
+    "armv5tbe": StackCaseSpec(
+        platform=PlatformSpec("ARM_V5T", "BIG"),
+        pc_register="pc",
+        result_register="r0",
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        register_arguments=(
+            ("r0", 0x11111111),
+            ("r1", 0x01010101),
+            ("r2", 0x22222222),
+            ("r3", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4), (0x01010101, 4), (0x33333333, 4)),
+    ),
+    "armv4": StackCaseSpec(
+        platform=PlatformSpec("ARM_V4", "LITTLE"),
+        pc_register="pc",
+        result_register="r0",
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        register_arguments=(
+            ("r0", 0x11111111),
+            ("r1", 0x01010101),
+            ("r2", 0x22222222),
+            ("r3", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4), (0x01010101, 4), (0x33333333, 4)),
+    ),
+    "armv4be": StackCaseSpec(
+        platform=PlatformSpec("ARM_V4", "BIG"),
+        pc_register="pc",
+        result_register="r0",
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        register_arguments=(
+            ("r0", 0x11111111),
+            ("r1", 0x01010101),
+            ("r2", 0x22222222),
+            ("r3", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4), (0x01010101, 4), (0x33333333, 4)),
+    ),
+    "armv4t": StackCaseSpec(
+        platform=PlatformSpec("ARM_V4T", "LITTLE"),
+        pc_register="pc",
+        result_register="r0",
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        register_arguments=(
+            ("r0", 0x11111111),
+            ("r1", 0x01010101),
+            ("r2", 0x22222222),
+            ("r3", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4), (0x01010101, 4), (0x33333333, 4)),
+    ),
+    "armv4tbe": StackCaseSpec(
+        platform=PlatformSpec("ARM_V4T", "BIG"),
+        pc_register="pc",
+        result_register="r0",
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        register_arguments=(
+            ("r0", 0x11111111),
+            ("r1", 0x01010101),
+            ("r2", 0x22222222),
+            ("r3", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4), (0x01010101, 4), (0x33333333, 4)),
+    ),
+    "armv6k": StackCaseSpec(
+        platform=PlatformSpec("ARM_V6K", "LITTLE"),
+        pc_register="pc",
+        result_register="r0",
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        register_arguments=(
+            ("r0", 0x11111111),
+            ("r1", 0x01010101),
+            ("r2", 0x22222222),
+            ("r3", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4), (0x01010101, 4), (0x33333333, 4)),
+    ),
+    "armv6kbe": StackCaseSpec(
+        platform=PlatformSpec("ARM_V6K", "BIG"),
+        pc_register="pc",
+        result_register="r0",
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        register_arguments=(
+            ("r0", 0x11111111),
+            ("r1", 0x01010101),
+            ("r2", 0x22222222),
+            ("r3", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4), (0x01010101, 4), (0x33333333, 4)),
+    ),
+    "armv6m": StackCaseSpec(
+        platform=PlatformSpec("ARM_V6M", "LITTLE"),
+        pc_register="pc",
+        result_register="r0",
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        register_arguments=(
+            ("r0", 0x11111111),
+            ("r1", 0x01010101),
+            ("r2", 0x22222222),
+            ("r3", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4), (0x01010101, 4), (0x33333333, 4)),
+    ),
+    "armv7m": StackCaseSpec(
+        platform=PlatformSpec("ARM_V7M", "LITTLE"),
+        pc_register="pc",
+        result_register="r0",
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        register_arguments=(
+            ("r0", 0x11111111),
+            ("r1", 0x01010101),
+            ("r2", 0x22222222),
+            ("r3", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4), (0x01010101, 4), (0x33333333, 4)),
+    ),
+    "armv7em": StackCaseSpec(
+        platform=PlatformSpec("ARM_V7EM", "LITTLE"),
+        pc_register="pc",
+        result_register="r0",
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        register_arguments=(
+            ("r0", 0x11111111),
+            ("r1", 0x01010101),
+            ("r2", 0x22222222),
+            ("r3", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4), (0x01010101, 4), (0x33333333, 4)),
+    ),
+    "armv8m": StackCaseSpec(
+        platform=PlatformSpec("ARM_V8M", "LITTLE"),
+        pc_register="pc",
+        result_register="r0",
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        register_arguments=(
+            ("r0", 0x11111111),
+            ("r1", 0x01010101),
+            ("r2", 0x22222222),
+            ("r3", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4), (0x01010101, 4), (0x33333333, 4)),
+    ),
+    "armv7a": StackCaseSpec(
         platform=PlatformSpec("ARM_V7A", "LITTLE"),
+        pc_register="pc",
+        result_register="r0",
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        register_arguments=(
+            ("r0", 0x11111111),
+            ("r1", 0x01010101),
+            ("r2", 0x22222222),
+            ("r3", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4), (0x01010101, 4), (0x33333333, 4)),
+    ),
+    "armv7abe": StackCaseSpec(
+        platform=PlatformSpec("ARM_V7A", "BIG"),
+        pc_register="pc",
+        result_register="r0",
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        register_arguments=(
+            ("r0", 0x11111111),
+            ("r1", 0x01010101),
+            ("r2", 0x22222222),
+            ("r3", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4), (0x01010101, 4), (0x33333333, 4)),
+    ),
+    "armv7r": StackCaseSpec(
+        platform=PlatformSpec("ARM_V7R", "LITTLE"),
+        pc_register="pc",
+        result_register="r0",
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        register_arguments=(
+            ("r0", 0x11111111),
+            ("r1", 0x01010101),
+            ("r2", 0x22222222),
+            ("r3", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4), (0x01010101, 4), (0x33333333, 4)),
+    ),
+    "armv7rbe": StackCaseSpec(
+        platform=PlatformSpec("ARM_V7R", "BIG"),
+        pc_register="pc",
+        result_register="r0",
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        register_arguments=(
+            ("r0", 0x11111111),
+            ("r1", 0x01010101),
+            ("r2", 0x22222222),
+            ("r3", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4), (0x01010101, 4), (0x33333333, 4)),
+    ),
+    "armv8a": StackCaseSpec(
+        platform=PlatformSpec("ARM_V8A", "LITTLE"),
+        pc_register="pc",
+        result_register="r0",
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        register_arguments=(
+            ("r0", 0x11111111),
+            ("r1", 0x01010101),
+            ("r2", 0x22222222),
+            ("r3", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4), (0x01010101, 4), (0x33333333, 4)),
+    ),
+    "armv8abe": StackCaseSpec(
+        platform=PlatformSpec("ARM_V8A", "BIG"),
+        pc_register="pc",
+        result_register="r0",
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        register_arguments=(
+            ("r0", 0x11111111),
+            ("r1", 0x01010101),
+            ("r2", 0x22222222),
+            ("r3", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4), (0x01010101, 4), (0x33333333, 4)),
+    ),
+    "armv8r": StackCaseSpec(
+        platform=PlatformSpec("ARM_V8R", "LITTLE"),
+        pc_register="pc",
+        result_register="r0",
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        register_arguments=(
+            ("r0", 0x11111111),
+            ("r1", 0x01010101),
+            ("r2", 0x22222222),
+            ("r3", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4), (0x01010101, 4), (0x33333333, 4)),
+    ),
+    "armv8rbe": StackCaseSpec(
+        platform=PlatformSpec("ARM_V8R", "BIG"),
         pc_register="pc",
         result_register="r0",
         engines=("unicorn", "angr", "panda", "pcode", "styx"),
@@ -313,7 +599,7 @@ _SPECS = {
         platform=PlatformSpec("POWERPC64", "BIG"),
         pc_register="pc",
         result_register="r3",
-        engines=("unicorn", "angr", "pcode"),
+        engines=("unicorn", "angr", "panda", "pcode"),
         register_arguments=(
             ("r3", 0x1111),
             ("r4", 0x01010101),
@@ -326,6 +612,23 @@ _SPECS = {
         ),
         stack_arguments=((0x5555, 8),),
         stack_pointer_adjust=-116,
+    ),
+    "riscv32": StackCaseSpec(
+        platform=PlatformSpec("RISCV32", "LITTLE"),
+        pc_register="pc",
+        result_register="a0",
+        engines=("unicorn", "angr", "pcode"),
+        register_arguments=(
+            ("a0", 0x11111111),
+            ("a1", 0x01010101),
+            ("a2", 0x22222222),
+            ("a3", 0x01010101),
+            ("a4", 0x33333333),
+            ("a5", 0x01010101),
+            ("a6", 0x44444444),
+            ("a7", 0x01010101),
+        ),
+        stack_arguments=((0x55555555, 4),),
     ),
     "riscv64": StackCaseSpec(
         platform=PlatformSpec("RISCV64", "LITTLE"),
@@ -409,6 +712,21 @@ _SPECS = {
         ),
         stack_arguments=((0xCCCCCCCC, 4),),
     ),
+    "mcs51": StackCaseSpec(
+        platform=PlatformSpec("MCS51", "BIG"),
+        pc_register="pc",
+        result_register="acc",
+        engines=("angr", "pcode"),
+        register_arguments=(
+            ("r7", 0x11),
+            ("r6", 0x01),
+            ("r5", 0x22),
+            ("r4", 0x01),
+        ),
+        stack_arguments=((0x44, 1),),
+        # The guard's address is outside the 8051's stack, in internal RAM.
+        add_stack_guard=False,
+    ),
     "tricore": StackCaseSpec(
         platform=PlatformSpec("TRICORE", "LITTLE"),
         pc_register="pc",
@@ -462,8 +780,13 @@ NATIVE_PARITY = True
 
 _STACK_RES = {
     "aarch64": "0xffffffff",
+    "aarch64v85a": "0xffffffff",
+    "aarch64be": "0xffffffff",
+    "aarch64v85abe": "0xffffffff",
     "la32": "0xffff",
     "la64": "0xffff",
+    # 0x44 + 0x11 + 0x22
+    "mcs51": "0x77",
     "mips": "0xaaaa",
     "mips64": "0xffff",
     "mips64el": "0xffff",
@@ -473,6 +796,7 @@ _STACK_RES = {
     "ppc": "0xffff",
     "ppc64": "0xffff",
     "ppcvle": "0xffff",
+    "riscv32": "0xffffffff",
     "riscv64": "0xffffffff",
     # 0xcccccccc + 0x11111111 + 0x22222222
     "sh1": "0xffffffff",
@@ -497,7 +821,6 @@ SCENARIO_INFO = ScenarioInfo(
     tags=("scenario", "stack"),
     variants_source=from_arch_table(
         _SPECS,
-        skip_reasons={"ppc64": "Unicorn ppc64 support buggy"},
         arch_kwargs={arch: {"res": res} for arch, res in _STACK_RES.items()},
     ),
     run_factory=assert_outputs(_stack_expectations, case_sensitive=False),
@@ -531,7 +854,7 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     machine.add(code)
     set_register(cpu, spec.pc_register, code.address)
 
-    stack = smallworld.state.memory.stack.Stack.for_platform(platform, 0x2000, 0x4000)
+    stack, stack_adjust = make_stack(smallworld, platform, 0x2000, 0x4000)
     machine.add(stack)
 
     for register, value in spec.register_arguments:
@@ -546,7 +869,7 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     set_register(
         cpu,
         spec.stack_pointer_register,
-        stack.get_pointer() + spec.stack_pointer_adjust,
+        stack.get_pointer() + stack_adjust + spec.stack_pointer_adjust,
     )
 
     emulator = make_emulator(smallworld, platform, engine)

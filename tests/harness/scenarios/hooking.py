@@ -13,6 +13,7 @@ from .common import (
     make_gets_model,
     make_platform,
     make_puts_model,
+    make_stack,
     set_register,
     split_variant,
 )
@@ -49,6 +50,33 @@ _SPECS = {
         engines=("unicorn", "angr", "panda", "pcode"),
         string_source=StringSource(register="x0"),
     ),
+    "aarch64v85a": HookingSpec(
+        platform=PlatformSpec("AARCH64_V8_5A", "LITTLE"),
+        pointer_size=8,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=8,
+        engines=("unicorn", "angr", "panda", "pcode"),
+        string_source=StringSource(register="x0"),
+    ),
+    "aarch64be": HookingSpec(
+        platform=PlatformSpec("AARCH64", "BIG"),
+        pointer_size=8,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=8,
+        engines=("unicorn", "angr", "panda", "pcode"),
+        string_source=StringSource(register="x0"),
+    ),
+    "aarch64v85abe": HookingSpec(
+        platform=PlatformSpec("AARCH64_V8_5A", "BIG"),
+        pointer_size=8,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=8,
+        engines=("unicorn", "angr", "panda", "pcode"),
+        string_source=StringSource(register="x0"),
+    ),
     "amd64": HookingSpec(
         platform=PlatformSpec("X86_64", "LITTLE"),
         pointer_size=8,
@@ -61,8 +89,8 @@ _SPECS = {
         puts_address=0x3808,
         stack_base=0x8000,
     ),
-    "armel": HookingSpec(
-        platform=PlatformSpec("ARM_V6M", "LITTLE"),
+    "armv6k": HookingSpec(
+        platform=PlatformSpec("ARM_V6K", "LITTLE"),
         pointer_size=4,
         pc_register="pc",
         stack_pointer_register="sp",
@@ -70,8 +98,178 @@ _SPECS = {
         engines=("unicorn", "angr", "panda", "pcode", "styx"),
         string_source=StringSource(register="r0"),
     ),
-    "armhf": HookingSpec(
+    "armv6kbe": HookingSpec(
+        platform=PlatformSpec("ARM_V6K", "BIG"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=8,
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        string_source=StringSource(register="r0"),
+    ),
+    "armv5t": HookingSpec(
+        platform=PlatformSpec("ARM_V5T", "LITTLE"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=8,
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        string_source=StringSource(register="r0"),
+    ),
+    "armv5tbe": HookingSpec(
+        platform=PlatformSpec("ARM_V5T", "BIG"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=8,
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        string_source=StringSource(register="r0"),
+    ),
+    "armv4": HookingSpec(
+        platform=PlatformSpec("ARM_V4", "LITTLE"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=8,
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        string_source=StringSource(register="r0"),
+    ),
+    "armv4be": HookingSpec(
+        platform=PlatformSpec("ARM_V4", "BIG"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=8,
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        string_source=StringSource(register="r0"),
+    ),
+    "armv4t": HookingSpec(
+        platform=PlatformSpec("ARM_V4T", "LITTLE"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=8,
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        string_source=StringSource(register="r0"),
+    ),
+    "armv4tbe": HookingSpec(
+        platform=PlatformSpec("ARM_V4T", "BIG"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=8,
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        string_source=StringSource(register="r0"),
+    ),
+    "armv6m": HookingSpec(
+        platform=PlatformSpec("ARM_V6M", "LITTLE"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        # Thumb: the fake-PLT slots are 2-byte bkpts, and test follows them.
+        pc_offset=4,
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        string_source=StringSource(register="r0"),
+        puts_address=0x1002,
+    ),
+    "armv7m": HookingSpec(
+        platform=PlatformSpec("ARM_V7M", "LITTLE"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        # Thumb: the fake-PLT slots are 2-byte bkpts, and test follows them.
+        pc_offset=4,
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        string_source=StringSource(register="r0"),
+        puts_address=0x1002,
+    ),
+    "armv7em": HookingSpec(
+        platform=PlatformSpec("ARM_V7EM", "LITTLE"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        # Thumb: the fake-PLT slots are 2-byte bkpts, and test follows them.
+        pc_offset=4,
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        string_source=StringSource(register="r0"),
+        puts_address=0x1002,
+    ),
+    "armv8m": HookingSpec(
+        platform=PlatformSpec("ARM_V8M", "LITTLE"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        # Thumb: the fake-PLT slots are 2-byte bkpts, and test follows them.
+        pc_offset=4,
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        string_source=StringSource(register="r0"),
+        puts_address=0x1002,
+    ),
+    "armv7a": HookingSpec(
         platform=PlatformSpec("ARM_V7A", "LITTLE"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=8,
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        string_source=StringSource(register="r0"),
+    ),
+    "armv7abe": HookingSpec(
+        platform=PlatformSpec("ARM_V7A", "BIG"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=8,
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        string_source=StringSource(register="r0"),
+    ),
+    "armv7r": HookingSpec(
+        platform=PlatformSpec("ARM_V7R", "LITTLE"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=8,
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        string_source=StringSource(register="r0"),
+    ),
+    "armv7rbe": HookingSpec(
+        platform=PlatformSpec("ARM_V7R", "BIG"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=8,
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        string_source=StringSource(register="r0"),
+    ),
+    "armv8a": HookingSpec(
+        platform=PlatformSpec("ARM_V8A", "LITTLE"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=8,
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        string_source=StringSource(register="r0"),
+    ),
+    "armv8abe": HookingSpec(
+        platform=PlatformSpec("ARM_V8A", "BIG"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=8,
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        string_source=StringSource(register="r0"),
+    ),
+    "armv8r": HookingSpec(
+        platform=PlatformSpec("ARM_V8R", "LITTLE"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=8,
+        engines=("unicorn", "angr", "panda", "pcode", "styx"),
+        string_source=StringSource(register="r0"),
+    ),
+    "armv8rbe": HookingSpec(
+        platform=PlatformSpec("ARM_V8R", "BIG"),
         pointer_size=4,
         pc_register="pc",
         stack_pointer_register="sp",
@@ -126,6 +324,18 @@ _SPECS = {
             byteorder="big",
         ),
         puts_address=0x1002,
+    ),
+    # The buffer is in internal RAM, and r0 holds its offset there.
+    "mcs51": HookingSpec(
+        platform=PlatformSpec("MCS51", "BIG"),
+        pointer_size=2,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=2,
+        engines=("angr", "pcode"),
+        string_source=StringSource(register="r0", address_base=0x20000),
+        puts_address=0x1001,
+        fake_return=0xFFFF,
     ),
     "mips": HookingSpec(
         platform=PlatformSpec("MIPS32", "BIG"),
@@ -207,9 +417,19 @@ _SPECS = {
         pc_register="pc",
         stack_pointer_register="sp",
         pc_offset=8,
-        engines=("angr", "pcode"),
+        engines=("unicorn", "angr", "panda", "pcode"),
         string_source=StringSource(register="r3"),
-        stack_padding_bytes={"pcode": 16},
+        stack_padding_bytes={"unicorn": 16, "panda": 16, "pcode": 16},
+    ),
+    "riscv32": HookingSpec(
+        platform=PlatformSpec("RISCV32", "LITTLE"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=8,
+        engines=("unicorn", "angr", "pcode"),
+        string_source=StringSource(register="a0"),
+        puts_address=0x1002,
     ),
     "riscv64": HookingSpec(
         platform=PlatformSpec("RISCV64", "LITTLE"),
@@ -331,9 +551,7 @@ _SPECS = {
 # Triton emulates x86, x86-64, ARM32, AArch64 and RISC-V; enroll it on those.
 _SPECS = enroll_triton(_SPECS)
 
-_SKIP_REASONS = {
-    "ppc64": "Unicorn ppc64 support buggy",
-}
+_SKIP_REASONS = {}
 
 
 SCENARIO_PREFIXES = (("hooking", "hooking"),)
@@ -358,11 +576,8 @@ SCENARIO_INFO = ScenarioInfo(
     variants_source=from_arch_table(
         _SPECS,
         skip_reasons={
-            "armel.styx": "styx function-hook semantics don't satisfy this scenario yet",
-            "armhf.styx": "styx function-hook semantics don't satisfy this scenario yet",
             "sh2a.styx": "styx hangs when an instruction or memory hook is installed",
         },
-        extra_variants=(("ppc64", "Unicorn ppc64 support buggy", {}),),
     ),
     run_factory=assert_outputs(_hooking_expectations, stdin="foo bar baz"),
 )
@@ -398,9 +613,7 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     code = load_raw_code(smallworld, "hooking", arch)
     machine.add(code)
 
-    stack = smallworld.state.memory.stack.Stack.for_platform(
-        platform, spec.stack_base, 0x4000
-    )
+    stack, stack_adjust = make_stack(smallworld, platform, spec.stack_base, 0x4000)
     machine.add(stack)
     padding = spec.stack_padding_bytes.get(engine, 0)
     if padding:
@@ -408,7 +621,7 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
 
     set_register(cpu, spec.pc_register, code.address + spec.pc_offset)
     stack.push_integer(spec.fake_return, spec.pointer_size, "fake return address")
-    set_register(cpu, spec.stack_pointer_register, stack.get_pointer())
+    set_register(cpu, spec.stack_pointer_register, stack.get_pointer() + stack_adjust)
 
     if not install_tricore_panda_hooking_compatibility(
         arch,

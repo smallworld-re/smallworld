@@ -7,9 +7,30 @@ NATIVE_PARITY = True
 
 _ARCHS = (
     "aarch64",
+    "aarch64v85a",
+    "aarch64be",
+    "aarch64v85abe",
     "amd64",
-    "armel",
-    "armhf",
+    "armv5t",
+    "armv5tbe",
+    "armv4",
+    "armv4be",
+    "armv4t",
+    "armv4tbe",
+    "armv6k",
+    "armv6kbe",
+    "armv6m",
+    "armv7m",
+    "armv7em",
+    "armv8m",
+    "armv7a",
+    "armv7abe",
+    "armv7r",
+    "armv7rbe",
+    "armv8a",
+    "armv8abe",
+    "armv8r",
+    "armv8rbe",
     "i386",
     "la32",
     "la64",
@@ -24,6 +45,7 @@ _ARCHS = (
     # VLE's `se_sc` reaches the syscall hooks because `machdefs/ppc_vle.py`
     # rewrites it, as for SuperH below.
     "ppcvle",
+    "riscv32",
     "riscv64",
     # SuperH's `trapa #imm` reaches hook_syscall(s) only because
     # `machdefs/superh.py` and `machdefs/superh4.py` rewrite it into an
