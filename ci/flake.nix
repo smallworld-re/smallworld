@@ -260,16 +260,7 @@
               let
                 zephyrPkgs = zephyr-nix.packages.${system};
 
-                # nixpkgs bumped setuptools-scm to 10.x, but spsdk 3.9.0 (pulled
-                # in by zephyr's pythonEnv) still pins "setuptools_scm<10" in its
-                # build-system requires. zephyr-nix already carries a fix for
-                # this, but it targets the older "setuptools_scm<8.2" spelling
-                # via a non-fatal --replace-warn, so it silently no-ops and the
-                # spsdk wheel build fails its build-dependency check. Relax the
-                # pin ourselves in prePatch; zephyr-nix only overwrites
-                # postPatch, so this survives its overridePythonAttrs.
-                #
-                # patool's test suite is likewise broken at this nixpkgs
+                # patool's test suite is broken at this nixpkgs
                 # revision: a libmagic/`file` update changed archive MIME
                 # detection and the archive-program lookup, so ~a dozen of its
                 # tests now fail during the build. These are test-environment
@@ -278,22 +269,6 @@
                 pythonFixesOverlay = _final: prev: {
                   pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [
                     (_pyfinal: pyprev: {
-                      spsdk = pyprev.spsdk.overridePythonAttrs (old: {
-                        prePatch = (old.prePatch or "") + ''
-                          substituteInPlace pyproject.toml \
-                            --replace-fail "setuptools_scm<10" "setuptools_scm"
-                        '';
-                      });
-                      # spsdk-pyocd 0.3.10 now declares a runtime dependency on
-                      # spsdk, but spsdk itself depends on spsdk-pyocd, so
-                      # nixpkgs omits it to break the cycle and the
-                      # pythonRuntimeDepsCheck fails with "spsdk not installed".
-                      # Drop the cyclic requirement from the wheel metadata;
-                      # spsdk is still present in the env since it is what pulls
-                      # spsdk-pyocd in.
-                      spsdk-pyocd = pyprev.spsdk-pyocd.overridePythonAttrs (old: {
-                        pythonRemoveDeps = (old.pythonRemoveDeps or [ ]) ++ [ "spsdk" ];
-                      });
                       patool = pyprev.patool.overridePythonAttrs (_old: {
                         doCheck = false;
                         doInstallCheck = false;
