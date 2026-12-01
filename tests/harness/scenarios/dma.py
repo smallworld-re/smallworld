@@ -83,6 +83,8 @@ _ARCHS = (
     "tricore",
     "v850",
     "xtensa",
+    "esp8266",
+    "esp32",
 )
 
 _PER_ARCH: dict[str, dict[str, Any]] = {
@@ -145,10 +147,13 @@ _PER_ARCH: dict[str, dict[str, Any]] = {
     "sh4el": {"argument_registers": ("r4", "r5")},
     "tricore": {"argument_registers": ("d4", "d5")},
     "v850": {"argument_registers": ("r6", "r7")},
-    "xtensa": {
-        "argument_registers": ("a2", "a3"),
-        "pc_offset": 4,
-        "exit_offset": 0x10,
+    **{
+        arch: {
+            "argument_registers": ("a2", "a3"),
+            "pc_offset": 4,
+            "exit_offset": 0x10,
+        }
+        for arch in ("xtensa", "esp8266", "esp32")
     },
 }
 

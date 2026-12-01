@@ -1203,8 +1203,13 @@ class CStdCallingContext(metaclass=abc.ABCMeta):
             # SuperH that is an alias of the architectural PR register, matching
             # the 'ra' branch of state.models.model.Model.get_return_address.
             emulator.write_register("ra", address)
-        elif self.platform.architecture == platforms.Architecture.XTENSA:
-            # xtensa: branch to register 'a0'
+        elif self.platform.architecture in (
+            platforms.Architecture.XTENSA,
+            platforms.Architecture.XTENSA_ESP8266,
+            platforms.Architecture.XTENSA_ESP32,
+        ):
+            # xtensa: branch to register 'a0'.  This is the call0 ABI; models
+            # don't support the ESP32's windowed ABI.
             emulator.write_register("a0", address)
         else:
             raise exceptions.ConfigurationError(

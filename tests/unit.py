@@ -17251,5 +17251,201 @@ class AngrPcodeFloatGhidraDifferentialTests(unittest.TestCase):
         self.assertEqual(mismatches, [])
 
 
+class _XtensaAccess:
+    """An `XtensaAccess` over plain dicts, for the Xtensa helpers' tests."""
+
+    def __init__(self, platform_def):
+        self.registers: typing.Dict[str, int] = {}
+        self.memory: typing.Dict[int, int] = {}
+        self.platform_def = platform_def
+
+    def has(self, name):
+        return name in self.platform_def.registers
+
+    def read(self, name):
+        return self.registers.get(name, 0)
+
+    def write(self, name, value):
+        size = self.platform_def.registers[name].size
+        self.registers[name] = value & ((1 << (8 * size)) - 1)
+
+    def load(self, address):
+        return self.memory[address & 0xFFFFFFFF]
+
+    def store(self, address, value):
+        self.memory[address & 0xFFFFFFFF] = value & 0xFFFFFFFF
+
+    def concrete(self, value, what):
+        return value
+
+
+class XtensaTests(unittest.TestCase):
+    """The Xtensa processor models: their option sets and registers, and
+    the Xtensa helpers both emulators share."""
+
+    def setUp(self):
+        from smallworld.platforms.defs import xtensa
+
+        self.xtensa = xtensa
+
+    def _access(self, platform_def=None):
+        return _XtensaAccess(platform_def or self.xtensa.XtensaESP32)
+
+    def test_generic_xtensa_registers_unchanged(self):
+        names = set(self.xtensa.Xtensa.registers)
+        self.assertEqual(names, {f"a{i}" for i in range(16)} | {"sp", "pc", "sar"})
+
+    def test_processor_registers_follow_options(self):
+        esp32 = self.xtensa.XtensaESP32.registers
+        esp8266 = self.xtensa.XtensaESP8266.registers
+        for name in ("f15", "b15", "acchi", "windowstart", "ar63", "lcount", "epc7"):
+            self.assertIn(name, esp32)
+            self.assertNotIn(name, esp8266)
+        self.assertIn("litbase", esp8266)
+        self.assertNotIn("litbase", esp32)
+        self.assertEqual(esp32["b0"].size, 1)
+
+    def test_esp32_cpu_resets_window_state(self):
+        platform = platforms.Platform(
+            platforms.Architecture.XTENSA_ESP32, platforms.Byteorder.LITTLE
+        )
+        cpu = state.cpus.CPU.for_platform(platform)
+        self.assertEqual(cpu.windowbase.get(), 0)
+        self.assertEqual(cpu.windowstart.get(), 1)
+
+    def test_windows_survive_spills(self):
+        """A call8 chain deeper than the 64 physical registers hold comes
+        back with every frame's registers."""
+        access = self._access()
+        top = 0x10000
+        access.write("a1", top)
+        access.write("windowstart", 1)
+        # The outermost frame's caller's stack pointer, for its spill.
+        access.store(top - 12, top + 64)
+
+        def marker(depth, i):
+            return depth << 8 | i
+
+        depth_count = 20
+        for depth in range(depth_count):
+            for i in range(2, 8):
+                access.write(f"a{i}", marker(depth, i))
+            access.write("a8", 0x80000000 | depth)
+            stack_pointer = access.read("a1")
+            self.xtensa.xtensa_window_entry(access, 2)
+            access.write("a1", stack_pointer - 32)
+        self.assertNotEqual(access.memory, {top - 12: top + 64})
+        for depth in reversed(range(depth_count)):
+            self.xtensa.xtensa_window_return(access)
+            for i in range(2, 8):
+                self.assertEqual(access.read(f"a{i}"), marker(depth, i))
+            self.assertEqual(access.read("a8"), 0x80000000 | depth)
+        self.assertEqual(access.read("a1"), top)
+        self.assertEqual(access.read("windowbase"), 0)
+        self.assertEqual(access.read("windowstart"), 1)
+
+    def test_retw_after_call0_is_illegal(self):
+        access = self._access()
+        access.write("a0", 0x1234)
+        with self.assertRaises(self.xtensa.XtensaIllegalInstruction):
+            self.xtensa.xtensa_window_return(access)
+
+    def test_windows_need_windowed_core(self):
+        access = self._access(self.xtensa.XtensaESP8266)
+        with self.assertRaises(self.xtensa.XtensaIllegalInstruction):
+            self.xtensa.xtensa_window_entry(access, 2)
+
+    def test_special_registers(self):
+        access = self._access()
+        self.xtensa.xtensa_write_special(access, 4, 0x8005)  # BR
+        self.assertEqual(access.read("b0"), 1)
+        self.assertEqual(access.read("b2"), 1)
+        self.assertEqual(access.read("b15"), 1)
+        self.assertEqual(self.xtensa.xtensa_read_special(access, 4), 0x8005)
+        access.write("acchi", 0x80)
+        self.assertEqual(self.xtensa.xtensa_read_special(access, 17), 0xFFFFFF80)
+        self.xtensa.xtensa_write_special(access, 226, 6)  # INTSET
+        self.xtensa.xtensa_write_special(access, 227, 2)  # INTCLEAR
+        self.assertEqual(self.xtensa.xtensa_read_special(access, 226), 4)
+        with self.assertRaises(self.xtensa.XtensaIllegalInstruction):
+            self.xtensa.xtensa_write_special(access, 235, 1)  # PRID
+        with self.assertRaises(self.xtensa.XtensaIllegalInstruction):
+            self.xtensa.xtensa_read_special(access, 6)
+        with self.assertRaises(self.xtensa.XtensaIllegalInstruction):
+            # LITBASE: the ESP32 has no Extended L32R option.
+            self.xtensa.xtensa_read_special(access, 5)
+        self.assertEqual(self.xtensa.xtensa_read_user(access, 231), 0)
+
+    def test_loop_back(self):
+        access = self._access()
+        access.write("lbeg", 0x100)
+        access.write("lend", 0x110)
+        access.write("lcount", 2)
+        loop_back = self.xtensa.xtensa_loop_back
+        self.assertEqual(loop_back(access, 0x110, 0x110, False, False), 0x100)
+        self.assertEqual(access.read("lcount"), 1)
+        # A branch to LEND, LOOP itself, and an exception handler don't loop.
+        self.assertIsNone(loop_back(access, 0x110, 0x10D, False, False))
+        self.assertIsNone(loop_back(access, 0x110, 0x110, True, False))
+        self.assertIsNone(loop_back(access, 0x110, 0x110, False, True))
+        access.write("lcount", 0)
+        self.assertIsNone(loop_back(access, 0x110, 0x110, False, False))
+
+    def test_registers_are_in_ghidra_language(self):
+        import pypcode
+
+        sleigh = set(pypcode.Context("Xtensa:LE:32:default").registers)
+        for platform_def in (self.xtensa.XtensaESP32, self.xtensa.XtensaESP8266):
+            for name in platform_def.option_registers:
+                self.assertIn(self.xtensa.xtensa_sleigh_register(name), sleigh, name)
+
+
+class XtensaSupportMatrixTests(unittest.TestCase):
+    """docs/concepts/platforms/xtensa_options.csv says what the xtensa_isa
+    integration families measure, and they measure every option of the
+    processor models SmallWorld claims."""
+
+    def setUp(self):
+        from harness.scenarios import xtensa_isa
+
+        from smallworld.platforms.defs import xtensa
+
+        self.families = xtensa_isa
+        self.xtensa = xtensa
+        self.models = {
+            "ESP8266": frozenset(o.value for o in xtensa.ESP8266_OPTIONS),
+            "ESP32": frozenset(o.value for o in xtensa.ESP32_OPTIONS),
+        }
+
+    def test_docs_match_families(self):
+        rows = self.families.support_matrix(
+            [option.value for option in self.xtensa.XtensaOption],
+            frozenset(option.value for option in self.xtensa.XTENSA_USER_OPTIONS),
+            self.models,
+        )
+        path = (
+            pathlib.Path(__file__).parent.parent
+            / "docs/concepts/platforms/xtensa_options.csv"
+        )
+        documented = [
+            [cell.strip() for cell in line.split(",")]
+            for line in path.read_text().splitlines()
+        ]
+        self.assertEqual(documented, rows)
+
+    def test_families_run_where_their_options_are(self):
+        arch_models = {"esp8266": "ESP8266", "esp32": "ESP32"}
+        for name, family in self.families.FAMILIES.items():
+            for arch in family.archs:
+                missing = set(family.options) - self.models[arch_models[arch]]
+                self.assertEqual(missing, set(), f"{name} on {arch}")
+
+    def test_every_option_is_measured(self):
+        measured = {o for f in self.families.FAMILIES.values() for o in f.options}
+        for model, options in self.models.items():
+            unmeasured = options - measured - set(self.families.UNTESTED)
+            self.assertEqual(unmeasured, set(), model)
+
+
 if __name__ == "__main__":
     unittest.main()

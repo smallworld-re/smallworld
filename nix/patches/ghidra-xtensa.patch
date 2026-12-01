@@ -1,0 +1,854 @@
+Fix Ghidra's Xtensa language for emulation.
+
+Ghidra's Xtensa specification targets decompilation and gets these wrong when
+emulated; nix/ghidra.nix recompiles xtensa_le.sla and xtensa_be.sla with this
+patch applied. SmallWorld's angr machine definition makes the same fixes in
+Python, since pypcode's copy of the language can't be patched; see
+smallworld/emulators/angr/machdefs/xtensa.py.
+
+- NSA counts the leading zeros of the complement of its operand, so it is
+  right only for negative values.  It counts the redundant sign bits.
+- TRUNC.S and ROUND.S multiply their operand by the scale's integer bits taken
+  as a float, so they return 0; ROUND.S also rounds ties away from zero, where
+  Xtensa rounds them to even.
+- UTRUNC.S takes a result above 0xffff as an overflow.
+- ANY4, ALL4, ANY8 and ALL8 read the first Boolean register plus one, rather
+  than the Boolean register after it, so ANY4 and ANY8 are always true.
+- The MAC16 multiplies stage their 16-bit operands in M1 and M2, architectural
+  registers they don't write.
+- MAC16's multiply/subtracts, MULS.*, are missing; the patch adds them.
+- CALL4/8/12 and CALLX4/8/12 drop bits 28 and 29 of the return address.
+- PS.CALLINC and PS.WOE are put in PS bits 13:12 and 14, where the ISA has
+  them in 17:16 and 18.
+- L32R ignores LITBASE, so with the Extended L32R option enabled it loads
+  from the wrong address.
+- NEG.S subtracts from zero, which gives +0 rather than -0 for +0.
+- The division and square root acceleration instructions (the ESP32's
+  dfpaccel: DIV0.S, RECIP0.S, SQRT0.S, RSQRT0.S, NEXP01.S, MKDADJ.S, MKSADJ.S,
+  ADDEXP.S, ADDEXPM.S, CONST.S, MADDN.S, DIVN.S) are missing. The hardware's
+  approximations and partial results are only documented in Cadence's
+  manuals, so the patch adds them as QEMU models them: the sequences the
+  toolchain builds division and square root from get correctly rounded
+  results, but the instructions don't produce the hardware's intermediate
+  values.
+
+Register windows, the special and user registers, and zero-overhead loops,
+which the language leaves to userops or to the decoder's context, are
+emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
+
+--- a/Ghidra/Processors/Xtensa/data/languages/xtensaArch.sinc
++++ b/Ghidra/Processors/Xtensa/data/languages/xtensaArch.sinc
+@@ -81,8 +81,8 @@
+ @define PS_UM		"PS[5,1]"
+ @define	PS_RING		"PS[6,2]"
+ @define PS_OWB		"PS[8,4]"
+-@define PS_CALLINC	"PS[12,2]"
+-@define	PS_WOE		"PS[14,1]"
++@define PS_CALLINC	"PS[16,2]"
++@define	PS_WOE		"PS[18,1]"
+ 
+ 
+ define register offset=0xf000 size=4 contextreg;
+--- a/Ghidra/Processors/Xtensa/data/languages/xtensaInstructions.sinc
++++ b/Ghidra/Processors/Xtensa/data/languages/xtensaInstructions.sinc
+@@ -60,21 +60,21 @@
+ 
+ # ALL4 - All 4 Booleans True (RRR), pg. 257.
+ :all4 bt, bs is op2 = 0 & op1 = 0 & ar = 0b1001 & bs & bt & op0 = 0 {
+-	local b = *[register]:1 &:4 bs+1;
+-	local c = *[register]:1 &:4 bs+2;
+-	local d = *[register]:1 &:4 bs+3;
++	local b = *[register]:1 (&:4 bs + 1);
++	local c = *[register]:1 (&:4 bs + 2);
++	local d = *[register]:1 (&:4 bs + 3);
+ 	bt = bs && b && c && d;
+ }
+ 
+ # ALL8 - All 8 Booleans True (RRR), pg. 258.
+ :all8 bt, bs is op2 = 0 & op1 = 0 & ar = 0b1011 & bs & bt & op0 = 0 {
+-	local b = *[register]:1 &:4 bs+1;
+-	local c = *[register]:1 &:4 bs+2;
+-	local d = *[register]:1 &:4 bs+3;
+-	local e = *[register]:1 &:4 bs+4;
+-	local f = *[register]:1 &:4 bs+5;
+-	local g = *[register]:1 &:4 bs+6;
+-	local h = *[register]:1 &:4 bs+7;
++	local b = *[register]:1 (&:4 bs + 1);
++	local c = *[register]:1 (&:4 bs + 2);
++	local d = *[register]:1 (&:4 bs + 3);
++	local e = *[register]:1 (&:4 bs + 4);
++	local f = *[register]:1 (&:4 bs + 5);
++	local g = *[register]:1 (&:4 bs + 6);
++	local h = *[register]:1 (&:4 bs + 7);
+ 	bt = bs && b && c && d && e && f && g && h;
+ }
+ 
+@@ -95,21 +95,21 @@
+ 
+ # ANY4 - Any 4 Booleans True (RRR), pg. 262.
+ :any4 bt, bs is op2 = 0 & op1 = 0 & ar = 0b1000 & bs & bt & op0 = 0 {
+-	local b = *[register]:1 &:4 bs+1;
+-	local c = *[register]:1 &:4 bs+2;
+-	local d = *[register]:1 &:4 bs+3;
++	local b = *[register]:1 (&:4 bs + 1);
++	local c = *[register]:1 (&:4 bs + 2);
++	local d = *[register]:1 (&:4 bs + 3);
+ 	bt = bs || b || c || d;
+ }
+ 
+ # ANY8 - Any 8 Booleans True (RRR), pg. 263.
+ :any8 bt, bs is op2 = 0 & op1 = 0 & ar = 0b1010 & bs & bt & op0 = 0 {
+-	local b = *[register]:1 &:4 bs+1;
+-	local c = *[register]:1 &:4 bs+2;
+-	local d = *[register]:1 &:4 bs+3;
+-	local e = *[register]:1 &:4 bs+4;
+-	local f = *[register]:1 &:4 bs+5;
+-	local g = *[register]:1 &:4 bs+6;
+-	local h = *[register]:1 &:4 bs+7;
++	local b = *[register]:1 (&:4 bs + 1);
++	local c = *[register]:1 (&:4 bs + 2);
++	local d = *[register]:1 (&:4 bs + 3);
++	local e = *[register]:1 (&:4 bs + 4);
++	local f = *[register]:1 (&:4 bs + 5);
++	local g = *[register]:1 (&:4 bs + 6);
++	local h = *[register]:1 (&:4 bs + 7);
+ 	bt = bs || b || c || d || e || f || g || h;
+ }
+ 
+@@ -637,8 +637,14 @@
+ }
+ 
+ # L32R - Load 32-bit PC-relative (RI6), pg. 382.
+-:l32r at, srel_oex_sh2 is srel_oex_sh2 & at & op0 = 0b0001 {
+-    at = srel_oex_sh2;
++:l32r at, srel_oex_sh2 is srel_oex_sh2 & ri16_i16 & at & op0 = 0b0001 {
++    # With the Extended L32R option enabled, by LITBASE's low bit, the
++    # literal is at a negative offset from LITBASE instead of from PC.
++    local offset:4 = (ri16_i16 | 0xffff0000) << 2;
++    local extended:1 = (LITBASE & 1) != 0;
++    local address:4 = zext(extended) * ((LITBASE & 0xfffff000) + offset)
++        + zext(!extended) * &srel_oex_sh2;
++    at = *:4 address;
+ }
+ 
+ # LDCT - Load Data Cache Tag (RRR), pg. 384.
+@@ -875,7 +881,7 @@
+ 
+ # NEG.S - Negate Single (RRR), pg. 458.
+ :neg.s fr, fs is op2 = 0b1111 & op1 = 0b1010 & fr & fs & at = 0b0110 & op0 = 0 {
+-	fr = 0 f- fs;
++	fr = f- fs;
+ }
+ 
+ # NOP - No Operation (RRR), pg. 459.
+@@ -886,7 +892,9 @@
+ 
+ # NSA - Normalization Shift Amount (RRR), pg. 461.
+ :nsa at, as is op2 = 0b0100 & op1 = 0 & ar = 0b1110 & as & at & op0 = 0 {
+-    at = lzcount(~as);
++    # Leading bits equal to the sign bit, less the sign bit itself.
++    local sign:4 = zext(as s< 0) * 0xffffffff;
++    at = lzcount(as ^ sign) - 1;
+ }
+ 
+ # NSAU - Normalization Shift Amount Unsigned (RRR), pg. 462. (Count leading zeros)
+@@ -1079,7 +1087,13 @@
+ 	local result = fs f* int2float(scale);
+ 	isNan:1 = nan(result);
+ 	if (isNan) goto <bad>;
+-	ar = round(fs f* scale);
++	# Round to nearest, ties to even.
++	local whole:4 = trunc(result);
++	local frac = result f- int2float(whole);
++	local half = int2float(1:4) f/ int2float(2:4);
++	local odd:4 = whole & 1;
++	ar = whole + zext(frac f> half) - zext(frac f< f- half)
++		+ zext(frac f== half) * odd - zext(frac f== f- half) * odd;
+ 	goto <end>;
+ 	<bad>
+ 	ar = 0x80000000;
+@@ -1318,7 +1332,7 @@
+ 	local result = fs f* int2float(scale);
+ 	isNan:1 = nan(result);
+ 	if (isNan) goto <bad>;
+-	ar = trunc(fs f* scale);
++	ar = trunc(result);
+ 	goto <end>;
+ 	<bad>
+ 	ar = 0x80000000;
+@@ -1358,7 +1372,7 @@
+ :utrunc.s ar, fs, op_t is op2 = 0b1110 & op1 = 0b1010 & ar & fs & op_t & op0 = 0 {
+     local scale:4 = int2float(1:2 << op_t:2);
+     local tmp:8 = trunc(fs f* scale);
+-    local posof = nan(fs) || (tmp >> 16) != 0;
++    local posof = nan(fs) || (tmp >> 32) != 0;
+     local negof = tmp s< 0;
+     local noof  = !posof && !negof;
+     ar = zext(posof)*0xffffffff + zext(negof)*0x80000000 + zext(noof)*tmp:4;
+@@ -1434,255 +1448,191 @@
+ :mul.aa.ll as, at is op2 = 0x7 & op1 = 0x4 & ar = 0 & as & at & op0 = 0x4 {
+ 	tm1:2 = as:2;
+ 	tm2:2 = at:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = sext(M1:2) * sext(M2:2);
++	ACC = sext(tm1) * sext(tm2);
+ }
+ :mul.aa.hl as, at is op2 = 0x7 & op1 = 0x5 & ar = 0 & as & at & op0 = 0x4 {
+ 	tm1:2 = as(2);
+ 	tm2:2 = at:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = sext(M1:2) * sext(M2:2);
++	ACC = sext(tm1) * sext(tm2);
+ }
+ 
+ :mul.aa.lh as, at is op2 = 0x7 & op1 = 0x6 & ar = 0 & as & at & op0 = 0x4 {
+ 	tm1:2 = as:2;
+ 	tm2:2 = at(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = sext(M1:2) * sext(M2:2);
++	ACC = sext(tm1) * sext(tm2);
+ }
+ 
+ :mul.aa.hh as, at is op2 = 0x7 & op1 = 0x7 & ar = 0 & as & at & op0 = 0x4 {
+ 	tm1:2 = as(2);
+ 	tm2:2 = at(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = sext(M1:2) * sext(M2:2);
++	ACC = sext(tm1) * sext(tm2);
+ }
+ 
+ # MUL.AD.* - Signed Multiply (RRR), pg. 432.
+ :mul.ad.ll as, my is op2 = 0x3 & op1 = 0x4 & ar = 0 & as & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
+ 	tm1:2 = as:2;
+ 	tm2:2 = my:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = sext(M1:2) * sext(M2:2);
++	ACC = sext(tm1) * sext(tm2);
+ }
+ 
+ :mul.ad.hl as, my is op2 = 0x3 & op1 = 0x5 & ar = 0 & as & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
+ 	tm1:2 = as(2);
+ 	tm2:2 = my:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = sext(M1:2) * sext(M2:2);
++	ACC = sext(tm1) * sext(tm2);
+ }
+ :mul.ad.lh as, my is op2 = 0x3 & op1 = 0x6 & ar = 0 & as & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
+ 	tm1:2 = as:2;
+ 	tm2:2 = my(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = sext(M1:2) * sext(M2:2);
++	ACC = sext(tm1) * sext(tm2);
+ }
+ :mul.ad.hh as, my is op2 = 0x3 & op1 = 0x7 & ar = 0 & as & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
+ 	tm1:2 = as(2);
+ 	tm2:2 = my(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = sext(M1:2) * sext(M2:2);
++	ACC = sext(tm1) * sext(tm2);
+ }
+ 
+ # MUL.AD.* - Signed Multiply (RRR), pg. 433.
+ :mul.da.ll mx, at is op2 = 0x6 & at & op1 = 0x4 & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op0 = 0x4 {
+ 	tm1:2 = mx:2;
+ 	tm2:2 = at:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = sext(M1:2) * sext(M2:2);
++	ACC = sext(tm1) * sext(tm2);
+ }
+ 
+ :mul.da.hl mx, at is op2 = 0x6 & op1 = 0x5 & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & at & op0 = 0x4 {
+ 	tm1:2 = mx:2;
+ 	tm2:2 = at(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = sext(M1:2) * sext(M2:2);
++	ACC = sext(tm1) * sext(tm2);
+ }
+ 
+ :mul.da.lh mx, at is op2 = 0x6 & op1 = 0x6 & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & at & op0 = 0x4 {
+ 	tm1:2 = mx(2);
+ 	tm2:2 = at:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = sext(M1:2) * sext(M2:2);
++	ACC = sext(tm1) * sext(tm2);
+ }
+ 
+ :mul.da.hh mx, at is op2 = 0x6 & op1 = 0x7 & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & at & op0 = 0x4 {
+ 	tm1:2 = mx(2);
+ 	tm2:2 = at(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = sext(M1:2) * sext(M2:2);
++	ACC = sext(tm1) * sext(tm2);
+ }
+ 
+ # MUL.AD.* - Signed Multiply (RRR), pg. 434.
+ :mul.dd.ll mx, my is op2 = 0x2 & op1 = 0x4 & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
+ 	tm1:2 = mx:2;
+ 	tm2:2 = my:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = sext(M1:2) * sext(M2:2);
++	ACC = sext(tm1) * sext(tm2);
+ }
+ 
+ :mul.dd.hl mx, my is op2 = 0x2 & op1 = 0x5 & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
+ 	tm1:2 = mx(2);
+ 	tm2:2 = my:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = sext(M1:2) * sext(M2:2);
++	ACC = sext(tm1) * sext(tm2);
+ }
+ 
+ :mul.dd.lh mx, my is op2 = 0x2 & op1 = 0x6 & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
+ 	tm1:2 = mx:2;
+ 	tm2:2 = my(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = sext(M1:2) * sext(M2:2);
++	ACC = sext(tm1) * sext(tm2);
+ }
+ 
+ :mul.dd.hh mx, my is op2 = 0x2 & op1 = 0x7 & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
+ 	tm1:2 = mx(2);
+ 	tm2:2 = my(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = sext(M1:2) * sext(M2:2);
++	ACC = sext(tm1) * sext(tm2);
+ }
+ 
+ # MULA.AA.* - Signed Multiply (RRR), pg. 431.
+ :mula.aa.ll as, at is op2 = 0x7 & op1 = 0x8 & ar = 0 & as & at & op0 = 0x4 {
+ 	tm1:2 = as:2;
+ 	tm2:2 = at:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ }
+ :mula.aa.hl as, at is op2 = 0x7 & op1 = 0x9 & ar = 0 & as & at & op0 = 0x4 {
+ 	tm1:2 = as(2);
+ 	tm2:2 = at:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ }
+ 
+ :mula.aa.lh as, at is op2 = 0x7 & op1 = 0xa & ar = 0 & as & at & op0 = 0x4 {
+ 	tm1:2 = as:2;
+ 	tm2:2 = at(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ }
+ 
+ :mula.aa.hh as, at is op2 = 0x7 & op1 = 0xb & ar = 0 & as & at & op0 = 0x4 {
+ 	tm1:2 = as(2);
+ 	tm2:2 = at(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ }
+ 
+ :mula.ad.ll as, my is op2 = 0x3 & op1 = 0x8 & ar = 0 & as & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
+ 	tm1:2 = as:2;
+ 	tm2:2 = my:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ }
+ 
+ :mula.ad.hl as, my is op2 = 0x3 & op1 = 0x9 & ar = 0 & as & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
+ 	tm1:2 = as(2);
+ 	tm2:2 = my:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ }
+ :mula.ad.lh as, my is op2 = 0x3 & op1 = 0xa & ar = 0 & as & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
+ 	tm1:2 = as:2;
+ 	tm2:2 = my(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ }
+ :mula.ad.hh as, my is op2 = 0x3 & op1 = 0xb & ar = 0 & as & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
+ 	tm1:2 = as(2);
+ 	tm2:2 = my(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ }
+ 
+ :mula.da.ll mx, at is op2 = 0x6 & at & op1 = 0x8 & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op0 = 0x4 {
+ 	tm1:2 = mx:2;
+ 	tm2:2 = at:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ }
+ 
+ :mula.da.hl mx, at is op2 = 0x6 & op1 = 0x9 & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & at & op0 = 0x4 {
+ 	tm1:2 = mx:2;
+ 	tm2:2 = at(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ }
+ 
+ :mula.da.lh mx, at is op2 = 0x6 & op1 = 0xa & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & at & op0 = 0x4 {
+ 	tm1:2 = mx(2);
+ 	tm2:2 = at:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ }
+ 
+ :mula.da.hh mx, at is op2 = 0x6 & op1 = 0xb & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & at & op0 = 0x4 {
+ 	tm1:2 = mx(2);
+ 	tm2:2 = at(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ }
+ 
+ :mula.dd.ll mx, my is op2 = 0x2 & op1 = 0x8 & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
+ 	tm1:2 = mx:2;
+ 	tm2:2 = my:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ }
+ 
+ :mula.dd.hl mx, my is op2 = 0x2 & op1 = 0x9 & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
+ 	tm1:2 = mx(2);
+ 	tm2:2 = my:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ }
+ 
+ :mula.dd.lh mx, my is op2 = 0x2 & op1 = 0xa & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
+ 	tm1:2 = mx:2;
+ 	tm2:2 = my(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ }
+ 
+ :mula.dd.hh mx, my is op2 = 0x2 & op1 = 0xb & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
+ 	tm1:2 = mx(2);
+ 	tm2:2 = my(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ }
+ 
+ # Signed Mult/Accum, Ld/Autodec MULA.DA.*.LDDEC (RRR), pg. 441.
+@@ -1690,9 +1640,7 @@
+ 	local vaddr:4 = as - 4;
+ 	tm1:2 = mx:2;
+ 	tm2:2 = at:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ 	as = vaddr;
+ 	mw = *:4 vaddr;
+ }
+@@ -1701,9 +1649,7 @@
+ 	local vaddr:4 = as - 4;
+ 	tm1:2 = mx:2;
+ 	tm2:2 = at(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ 	as = vaddr;
+ 	mw = *:4 vaddr;
+ }
+@@ -1712,9 +1658,7 @@
+ 	local vaddr:4 = as - 4;
+ 	tm1:2 = mx(2);
+ 	tm2:2 = at:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ 	as = vaddr;
+ 	mw = *:4 vaddr;
+ }
+@@ -1723,9 +1667,7 @@
+ 	local vaddr:4 = as - 4;
+ 	tm1:2 = mx(2);
+ 	tm2:2 = at(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ 	as = vaddr;
+ 	mw = *:4 vaddr;
+ }
+@@ -1735,9 +1677,7 @@
+ 	local vaddr:4 = as + 4;
+ 	tm1:2 = mx:2;
+ 	tm2:2 = at:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ 	as = vaddr;
+ 	mw = *:4 vaddr;
+ }
+@@ -1746,9 +1686,7 @@
+ 	local vaddr:4 = as + 4;
+ 	tm1:2 = mx:2;
+ 	tm2:2 = at(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ 	as = vaddr;
+ 	mw = *:4 vaddr;
+ }
+@@ -1757,9 +1695,7 @@
+ 	local vaddr:4 = as + 4;
+ 	tm1:2 = mx(2);
+ 	tm2:2 = at:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ 	as = vaddr;
+ 	mw = *:4 vaddr;
+ }
+@@ -1768,9 +1704,7 @@
+ 	local vaddr:4 = as + 4;
+ 	tm1:2 = mx(2);
+ 	tm2:2 = at(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ 	as = vaddr;
+ 	mw = *:4 vaddr;
+ }
+@@ -1780,9 +1714,7 @@
+ 	local vaddr:4 = as - 4;
+ 	tm1:2 = mx:2;
+ 	tm2:2 = my:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ 	as = vaddr;
+ 	mw = *:4 vaddr;
+ }
+@@ -1791,9 +1723,7 @@
+ 	local vaddr:4 = as - 4;
+ 	tm1:2 = mx:2;
+ 	tm2:2 = my(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ 	as = vaddr;
+ 	mw = *:4 vaddr;
+ }
+@@ -1802,9 +1732,7 @@
+ 	local vaddr:4 = as - 4;
+ 	tm1:2 = mx(2);
+ 	tm2:2 = my:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ 	as = vaddr;
+ 	mw = *:4 vaddr;
+ }
+@@ -1813,9 +1741,7 @@
+ 	local vaddr:4 = as - 4;
+ 	tm1:2 = mx(2);
+ 	tm2:2 = my(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ 	as = vaddr;
+ 	mw = *:4 vaddr;
+ }
+@@ -1825,9 +1751,7 @@
+ 	local vaddr:4 = as + 4;
+ 	tm1:2 = mx:2;
+ 	tm2:2 = my:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ 	as = vaddr;
+ 	mw = *:4 vaddr;
+ }
+@@ -1836,9 +1760,7 @@
+ 	local vaddr:4 = as + 4;
+ 	tm1:2 = mx:2;
+ 	tm2:2 = my(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ 	as = vaddr;
+ 	mw = *:4 vaddr;
+ }
+@@ -1847,9 +1769,7 @@
+ 	local vaddr:4 = as + 4;
+ 	tm1:2 = mx(2);
+ 	tm2:2 = my:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ 	as = vaddr;
+ 	mw = *:4 vaddr;
+ }
+@@ -1858,9 +1778,7 @@
+ 	local vaddr:4 = as + 4;
+ 	tm1:2 = mx(2);
+ 	tm2:2 = my(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = ACC + (sext(M1:2) * sext(M2:2));
++	ACC = ACC + (sext(tm1) * sext(tm2));
+ 	as = vaddr;
+ 	mw = *:4 vaddr;
+ }
+@@ -1869,34 +1787,175 @@
+ :umul.aa.ll as, at is op2 = 0x7 & op1 = 0x0 & ar = 0 & as & at & op0 = 0x4 {
+ 	tm1:2 = as:2;
+ 	tm2:2 = at:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = zext(M1:2) * zext(M2:2);
++	ACC = zext(tm1) * zext(tm2);
+ }
+ :umul.aa.hl as, at is op2 = 0x7 & op1 = 0x1 & ar = 0 & as & at & op0 = 0x4 {
+ 	tm1:2 = as(2);
+ 	tm2:2 = at:2;
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = zext(M1:2) * zext(M2:2);
++	ACC = zext(tm1) * zext(tm2);
+ }
+ 
+ :umul.aa.lh as, at is op2 = 0x7 & op1 = 0x2 & ar = 0 & as & at & op0 = 0x4 {
+ 	tm1:2 = as:2;
+ 	tm2:2 = at(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = zext(M1:2) * zext(M2:2);
++	ACC = zext(tm1) * zext(tm2);
+ }
+ 
+ :umul.aa.hh as, at is op2 = 0x7 & op1 = 0x3 & ar = 0 & as & at & op0 = 0x4 {
+ 	tm1:2 = as(2);
+ 	tm2:2 = at(2);
+-	M1 = zext(tm1);
+-	M2 = zext(tm2);
+-	ACC = zext(M1:2) * zext(M2:2);
++	ACC = zext(tm1) * zext(tm2);
+ }
+ 
++## MAC16 option: multiply/subtract ##
++
++# MULS.AA.LL - Signed Multiply/Subtract
++:muls.aa.ll as, at is op2 = 0x7 & op1 = 0xc & ar = 0 & as & at & op0 = 0x4 {
++	tm1:2 = as:2;
++	tm2:2 = at:2;
++	ACC = ACC - (sext(tm1) * sext(tm2));
++}
++
++# MULS.AA.HL - Signed Multiply/Subtract
++:muls.aa.hl as, at is op2 = 0x7 & op1 = 0xd & ar = 0 & as & at & op0 = 0x4 {
++	tm1:2 = as(2);
++	tm2:2 = at:2;
++	ACC = ACC - (sext(tm1) * sext(tm2));
++}
++
++# MULS.AA.LH - Signed Multiply/Subtract
++:muls.aa.lh as, at is op2 = 0x7 & op1 = 0xe & ar = 0 & as & at & op0 = 0x4 {
++	tm1:2 = as:2;
++	tm2:2 = at(2);
++	ACC = ACC - (sext(tm1) * sext(tm2));
++}
++
++# MULS.AA.HH - Signed Multiply/Subtract
++:muls.aa.hh as, at is op2 = 0x7 & op1 = 0xf & ar = 0 & as & at & op0 = 0x4 {
++	tm1:2 = as(2);
++	tm2:2 = at(2);
++	ACC = ACC - (sext(tm1) * sext(tm2));
++}
++
++# MULS.AD.LL - Signed Multiply/Subtract
++:muls.ad.ll as, my is op2 = 0x3 & op1 = 0xc & ar = 0 & as & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
++	tm1:2 = as:2;
++	tm2:2 = my:2;
++	ACC = ACC - (sext(tm1) * sext(tm2));
++}
++
++# MULS.AD.HL - Signed Multiply/Subtract
++:muls.ad.hl as, my is op2 = 0x3 & op1 = 0xd & ar = 0 & as & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
++	tm1:2 = as(2);
++	tm2:2 = my:2;
++	ACC = ACC - (sext(tm1) * sext(tm2));
++}
++
++# MULS.AD.LH - Signed Multiply/Subtract
++:muls.ad.lh as, my is op2 = 0x3 & op1 = 0xe & ar = 0 & as & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
++	tm1:2 = as:2;
++	tm2:2 = my(2);
++	ACC = ACC - (sext(tm1) * sext(tm2));
++}
++
++# MULS.AD.HH - Signed Multiply/Subtract
++:muls.ad.hh as, my is op2 = 0x3 & op1 = 0xf & ar = 0 & as & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
++	tm1:2 = as(2);
++	tm2:2 = my(2);
++	ACC = ACC - (sext(tm1) * sext(tm2));
++}
++
++# MULS.DA.LL - Signed Multiply/Subtract
++:muls.da.ll mx, at is op2 = 0x6 & at & op1 = 0xc & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op0 = 0x4 {
++	tm1:2 = mx:2;
++	tm2:2 = at:2;
++	ACC = ACC - (sext(tm1) * sext(tm2));
++}
++
++# MULS.DA.HL - Signed Multiply/Subtract
++:muls.da.hl mx, at is op2 = 0x6 & op1 = 0xd & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & at & op0 = 0x4 {
++	tm1:2 = mx:2;
++	tm2:2 = at(2);
++	ACC = ACC - (sext(tm1) * sext(tm2));
++}
++
++# MULS.DA.LH - Signed Multiply/Subtract
++:muls.da.lh mx, at is op2 = 0x6 & op1 = 0xe & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & at & op0 = 0x4 {
++	tm1:2 = mx(2);
++	tm2:2 = at:2;
++	ACC = ACC - (sext(tm1) * sext(tm2));
++}
++
++# MULS.DA.HH - Signed Multiply/Subtract
++:muls.da.hh mx, at is op2 = 0x6 & op1 = 0xf & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & at & op0 = 0x4 {
++	tm1:2 = mx(2);
++	tm2:2 = at(2);
++	ACC = ACC - (sext(tm1) * sext(tm2));
++}
++
++# MULS.DD.LL - Signed Multiply/Subtract
++:muls.dd.ll mx, my is op2 = 0x2 & op1 = 0xc & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
++	tm1:2 = mx:2;
++	tm2:2 = my:2;
++	ACC = ACC - (sext(tm1) * sext(tm2));
++}
++
++# MULS.DD.HL - Signed Multiply/Subtract
++:muls.dd.hl mx, my is op2 = 0x2 & op1 = 0xd & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
++	tm1:2 = mx(2);
++	tm2:2 = my:2;
++	ACC = ACC - (sext(tm1) * sext(tm2));
++}
++
++# MULS.DD.LH - Signed Multiply/Subtract
++:muls.dd.lh mx, my is op2 = 0x2 & op1 = 0xe & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
++	tm1:2 = mx:2;
++	tm2:2 = my(2);
++	ACC = ACC - (sext(tm1) * sext(tm2));
++}
++
++# MULS.DD.HH - Signed Multiply/Subtract
++:muls.dd.hh mx, my is op2 = 0x2 & op1 = 0xf & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
++	tm1:2 = mx(2);
++	tm2:2 = my(2);
++	ACC = ACC - (sext(tm1) * sext(tm2));
++}
++
++## Division and square root acceleration ##
++
++# As QEMU models them: MKDADJ.S divides and MKSADJ.S takes the square root,
++# ADDEXPM.S moves the result to where the sequences finish, and the other
++# steps leave their destinations alone. The toolchain's sequences, such as
++# libgcc's __divsf3 and __ieee754_sqrtf, then give correctly rounded results;
++# the instructions don't give the hardware's intermediate values.
++
++:const.s fr, op_s is op2 = 0b1111 & op1 = 0b1010 & fr & op_s & at = 0b0011 & op0 = 0 {
++	local which:4 = op_s;
++	fr = zext(which == 1) * 0x3f800000 + zext(which == 2) * 0x40000000
++		+ zext(which == 3) * 0x3f000000;
++}
++:div0.s fr, fs is op2 = 0b1111 & op1 = 0b1010 & fr & fs & at = 0b0111 & op0 = 0 { }
++:sqrt0.s fr, fs is op2 = 0b1111 & op1 = 0b1010 & fr & fs & at = 0b1001 & op0 = 0 { }
++:nexp01.s fr, fs is op2 = 0b1111 & op1 = 0b1010 & fr & fs & at = 0b1011 & op0 = 0 { }
++:addexp.s fr, fs is op2 = 0b1111 & op1 = 0b1010 & fr & fs & at = 0b1110 & op0 = 0 { }
++:addexpm.s fr, fs is op2 = 0b1111 & op1 = 0b1010 & fr & fs & at = 0b1111 & op0 = 0 {
++	fr = fs;
++}
++:recip0.s fr, fs is op2 = 0b1111 & op1 = 0b1010 & fr & fs & at = 0b1000 & op0 = 0 {
++	fr = int2float(1:4) f/ fs;
++}
++:rsqrt0.s fr, fs is op2 = 0b1111 & op1 = 0b1010 & fr & fs & at = 0b1010 & op0 = 0 {
++	fr = int2float(1:4) f/ sqrt(fs);
++}
++:mksadj.s fr, fs is op2 = 0b1111 & op1 = 0b1010 & fr & fs & at = 0b1100 & op0 = 0 {
++	fr = sqrt(fs);
++}
++:mkdadj.s fr, fs is op2 = 0b1111 & op1 = 0b1010 & fr & fs & at = 0b1101 & op0 = 0 {
++	fr = fs f/ fr;
++}
++:maddn.s fr, fs, ft is op2 = 0b0110 & op1 = 0b1010 & fr & fs & ft & op0 = 0 { }
++:divn.s fr, fs, ft is op2 = 0b0111 & op1 = 0b1010 & fr & fs & ft & op0 = 0 { }
++
+ ## Loop Option ##
+ 
+ LoopOffset8: loc is ri8_i8 [ loc = inst_start + ri8_i8 + 4; ] { export *:4 loc; }
+--- a/Ghidra/Processors/Xtensa/data/languages/xtensaMain.sinc
++++ b/Ghidra/Processors/Xtensa/data/languages/xtensaMain.sinc
+@@ -277,9 +277,9 @@
+ r_b4constu: tmp is ar = 14        [ tmp = 0x80; ]   { export *[const]:4 tmp; }
+ r_b4constu: tmp is ar = 15        [ tmp = 0x100; ]  { export *[const]:4 tmp; }
+ 
+-Ret4: loc	is epsilon	[loc = ((inst_start + 3) & 0x0fffffff) | 0x40000000; ] { ret:4 = loc; export ret; }
+-Ret8: loc	is epsilon	[loc = ((inst_start + 3) & 0x0fffffff) | 0x80000000; ] { ret:4 = loc; export ret; }
+-Ret12: loc	is epsilon	[loc = ((inst_start + 3) & 0x0fffffff) | 0xc0000000; ] { ret:4 = loc; export ret; }
++Ret4: loc	is epsilon	[loc = ((inst_start + 3) & 0x3fffffff) | 0x40000000; ] { ret:4 = loc; export ret; }
++Ret8: loc	is epsilon	[loc = ((inst_start + 3) & 0x3fffffff) | 0x80000000; ] { ret:4 = loc; export ret; }
++Ret12: loc	is epsilon	[loc = ((inst_start + 3) & 0x3fffffff) | 0xc0000000; ] { ret:4 = loc; export ret; }
+ 
+ :^instruction is phase=0 & loopMode=1 & instruction [ phase=1; ] {
+ 	build instruction;

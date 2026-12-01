@@ -327,8 +327,13 @@ class Model(Hook):
             # 'ra'.  On SuperH that is an alias of the architectural PR register,
             # where bsr/jsr deposit the return address and rts branches back to.
             return emulator.read_register("ra")
-        elif self.platform.architecture == platforms.Architecture.XTENSA:
-            # xtensa: branch to register 'a0'
+        elif self.platform.architecture in (
+            platforms.Architecture.XTENSA,
+            platforms.Architecture.XTENSA_ESP8266,
+            platforms.Architecture.XTENSA_ESP32,
+        ):
+            # xtensa: branch to register 'a0'.  This is the call0 ABI; models
+            # don't support the ESP32's windowed ABI.
             return emulator.read_register("a0")
         elif self.platform.architecture == platforms.Architecture.MCS51:
             # 8051: pop the return address from the stack in internal RAM.

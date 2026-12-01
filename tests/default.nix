@@ -12,6 +12,7 @@
   tricoreGcc,
   v850Binutils,
   xtensaGcc,
+  xtensaEspGcc,
   pkgsCross,
   x86_64_glibc_path,
 }:
@@ -63,6 +64,7 @@ stdenv.mkDerivation {
     tricoreGcc
     v850Binutils
     xtensaGcc
+    xtensaEspGcc
     pkgsCross.m68k.stdenv.cc
     # Builds elf_core.ppc64.elf; see the PPC64_GLIBC_CC note in the Makefile.
     pkgsCross.ppc64.stdenv.cc
@@ -93,6 +95,7 @@ stdenv.mkDerivation {
     ln -sf elf_wrapper.sh tricore-elf-elfasm
     ln -sf asm_wrapper.sh xtensa-lx106-elf-asm
     ln -sf elf_wrapper.sh xtensa-lx106-elf-elfasm
+    ln -sf asm_wrapper.sh xtensa-esp32-elf-asm
     # One SuperH binutils serves SH-4 big/little and SH-2A; the Makefile picks
     # the generation and endianness with per-platform ASFLAGS, and
     # elf_wrapper.sh mirrors that choice onto `ld` as -EB/-EL.

@@ -61,6 +61,8 @@ _ARCHS = (
     "v850",
     "x86_16",
     "xtensa",
+    "esp8266",
+    "esp32",
 )
 
 _ARM_ENGINES = ("unicorn", "angr", "panda", "pcode", "styx")
