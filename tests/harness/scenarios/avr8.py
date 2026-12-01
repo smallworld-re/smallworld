@@ -1,0 +1,136 @@
+"""AVR8 scenarios.
+
+``avr8_isa``: the AVR keeps program memory, addressed in 16-bit words, and
+data memory, which holds the general registers at 0x00-0x1F and the I/O
+registers above them, in separate address spaces.  SmallWorld lays them out
+side by side in one flat map (``smallworld.platforms.defs.avr8``), with pc a
+byte address.  This scenario reaches data memory through each instruction
+form - ``lds``/``sts``, ``ld``/``st`` through X, Y+q and -Z, ``in``/``out``,
+``push``/``pop`` - reads program memory with ``lpm``, reads a general
+register through a pointer, and checks where the bytes landed and the flat
+addresses memory hooks report: an instruction's register operands are not
+memory accesses, but a load through a pointer that reaches the register file
+is.  It also checks the skip instructions, ``icall``'s word-addressed target,
+and what ``nix/patches/ghidra-avr8.patch`` fixes: the byte order of the
+return address a call pushes, and ``fmul``/``fmuls``.  Run against an
+unpatched Ghidra, it fails, which makes it the check that the patched
+language loaded (see ``nix/ghidra.nix``).
+"""
+
+from __future__ import annotations
+
+import logging
+import sys
+from typing import Sequence
+
+from .common import load_raw_code, make_emulator, split_variant
+from .spec import ScenarioInfo, from_variants, just_run
+
+NATIVE_PARITY = True
+
+_VARIANTS = ("avr8.angr", "avr8.pcode")
+
+SCENARIO_INFO = ScenarioInfo(
+    prefix="avr8_isa",
+    scenario="avr8_isa",
+    tags=("scenario", "avr8_isa"),
+    variants_source=from_variants(tuple((v, None) for v in _VARIANTS)),
+    run_factory=just_run(),
+)
+
+
+def can_run(scenario: str, variant: str) -> bool:
+    return scenario == "avr8_isa" and variant in _VARIANTS
+
+
+def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
+    import smallworld
+    from smallworld.platforms.defs.avr8 import AVR8_DATA_BASE
+
+    arch, engine = split_variant(variant)
+    smallworld.logging.setup_logging(level=logging.INFO)
+
+    platform = smallworld.platforms.Platform(
+        smallworld.platforms.Architecture.AVR8, smallworld.platforms.Byteorder.LITTLE
+    )
+    machine = smallworld.state.Machine()
+    cpu = smallworld.state.cpus.CPU.for_platform(platform)
+    machine.add(cpu)
+
+    code = load_raw_code(smallworld, scenario, arch)
+    machine.add(code)
+    cpu.pc.set(code.address)
+
+    # The I/O registers and the ATmega328P's 2 KiB of SRAM, above the
+    # register file, which the emulators map themselves.
+    machine.add(
+        smallworld.state.memory.RawMemory.from_bytes(
+            b"\0" * 0x8E0, AVR8_DATA_BASE + 0x20
+        )
+    )
+
+    emulator = make_emulator(smallworld, platform, engine)
+    emulator.add_exit_point(code.address + code.get_capacity())
+
+    writes = []
+    reads = []
+    emulator.hook_memory_write(
+        AVR8_DATA_BASE + 0x100,
+        AVR8_DATA_BASE + 0x101,
+        lambda emu, addr, size, data: writes.append((addr, bytes(data))),
+    )
+    emulator.hook_memory_write(
+        AVR8_DATA_BASE,
+        AVR8_DATA_BASE + 0x20,
+        lambda emu, addr, size, data: writes.append((addr, bytes(data))),
+    )
+    emulator.hook_memory_read(
+        AVR8_DATA_BASE,
+        AVR8_DATA_BASE + 0x20,
+        lambda emu, addr, size, data: reads.append(addr) and None,
+    )
+
+    final_cpu = machine.emulate(emulator).get_cpu()
+
+    def data(offset: int) -> int:
+        return emulator.read_memory(AVR8_DATA_BASE + offset, 1)[0]
+
+    checks = {
+        "data[0x100] (sts)": (data(0x100), 0x5A),
+        "r2 (lds)": (final_cpu.r2.get(), 0x5A),
+        "data[0x110] (st X+)": (data(0x110), 0x11),
+        "x (st X+)": (final_cpu.x.get(), 0x111),
+        "data[0x123] (std Y+3)": (data(0x123), 0x22),
+        "r3 (ldd Y+3)": (final_cpu.r3.get(), 0x22),
+        "data[0x13f] (st -Z)": (data(0x13F), 0x23),
+        "r4 (ld from the register file)": (final_cpu.r4.get(), 0x33),
+        "data[0x3e] (out)": (data(0x3E), 0x44),
+        "r6 (in)": (final_cpu.r6.get(), 0x44),
+        "r7 (lpm)": (final_cpu.r7.get(), 0x34),
+        "r8 (pop)": (final_cpu.r8.get(), 0x66),
+        "r21:r20 (return address)": (
+            final_cpu.r21r20.get(),
+            final_cpu.r25r24.get(),
+        ),
+        "r9 (cpse skips)": (final_cpu.r9.get(), 7),
+        "data[0x130] (sbrs skips sts)": (data(0x130), 0),
+        "r11:r10 (fmul)": (final_cpu.r11r10.get(), 0x2000),
+        "r13:r12 (fmuls)": (final_cpu.r13r12.get(), 0xE000),
+        "r14 (in SREG)": (final_cpu.r14.get(), 0x03),
+        "r15 (icall)": (final_cpu.r15.get(), 0x77),
+        "sp": (final_cpu.sp.get(), 0x8FF),
+        "memory writes hooked": (writes, [(AVR8_DATA_BASE + 0x100, b"\x5a")]),
+        "register file reads hooked": (reads, [AVR8_DATA_BASE + 5]),
+    }
+
+    def show(value) -> str:
+        return hex(value) if isinstance(value, int) else repr(value)
+
+    failed = False
+    for name, (actual, expected) in checks.items():
+        status = "ok" if actual == expected else "FAIL"
+        failed = failed or actual != expected
+        print(f"{status:4} {name}: {show(actual)} (expected {show(expected)})")
+    if failed:
+        sys.exit(1)
+    return 0

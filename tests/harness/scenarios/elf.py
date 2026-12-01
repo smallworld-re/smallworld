@@ -13,7 +13,9 @@ from .common import (
     load_elf_code,
     make_emulator,
     make_platform,
+    make_stack,
     push_cli_argv,
+    push_return_address,
     set_register,
     split_variant,
 )
@@ -29,6 +31,9 @@ class ElfSpec:
     engines: tuple[str, ...]
     print_register: str | None = None
     use_platform_loader: bool = True
+    # Turns the stack pointer after a push into a pointer to what was
+    # pushed; see push_cli_argv.
+    stack_slot_offset: int = 0
 
 
 _SPECS = {
@@ -318,6 +323,15 @@ _SPECS = {
         print_register="a0",
         use_platform_loader=False,
     ),
+    # The AVR's SP points at the first free byte, below what was pushed.
+    "avr8": ElfSpec(
+        platform=PlatformSpec("AVR8", "LITTLE"),
+        pointer_size=2,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        engines=("angr", "pcode"),
+        stack_slot_offset=1,
+    ),
     "tricore": ElfSpec(
         platform=PlatformSpec("TRICORE", "LITTLE"),
         pointer_size=4,
@@ -503,6 +517,12 @@ def _configure_exitpoints(
         machine.add_exit_point(0xFFFF0)
         return
 
+    if arch == "avr8":
+        # 0xFFFF0 is beyond the AVR's 128 KiB of program memory.
+        push_return_address(stack, 0xFFF0, 2)
+        machine.add_exit_point(0xFFF0)
+        return
+
     if arch == "ppc" and engine == "panda":
         machine.add_exit_point(entrypoint + 0x34)
 
@@ -541,15 +561,20 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
         raise ValueError("ELF has no entrypoint")
     set_register(cpu, spec.pc_register, code.entrypoint)
 
-    stack = smallworld.state.memory.stack.Stack.for_platform(platform, 0x2000, 0x4000)
+    stack, stack_adjust = make_stack(smallworld, platform, 0x2000, 0x4000)
     machine.add(stack)
-    push_cli_argv(stack, args[0], pointer_size=spec.pointer_size)
+    push_cli_argv(
+        stack,
+        args[0],
+        pointer_size=spec.pointer_size,
+        pointer_adjust=stack_adjust + spec.stack_slot_offset,
+    )
 
     emulator = make_emulator(smallworld, platform, engine)
     add_code_bounds(machine, code)
     _configure_exitpoints(machine, emulator, cpu, code, stack, arch, engine)
 
-    set_register(cpu, spec.stack_pointer_register, stack.get_pointer())
+    set_register(cpu, spec.stack_pointer_register, stack.get_pointer() + stack_adjust)
     final_machine = machine.emulate(emulator)
 
     if spec.print_register is not None:

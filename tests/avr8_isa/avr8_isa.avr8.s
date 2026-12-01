@@ -1,0 +1,110 @@
+    ; One access through each of the AVR's ways to reach memory, and the
+    ; instructions that depend on how SmallWorld lays out its address spaces
+    ; or that nix/patches/ghidra-avr8.patch fixes.  See
+    ; tests/harness/scenarios/avr8.py for the values checked.
+    .text
+_start:
+    clr     r1
+    out     0x3f, r1        ; SREG = 0
+    ldi     r16, 0xff       ; SP = 0x08ff, through the I/O space
+    out     0x3d, r16
+    ldi     r16, 0x08
+    out     0x3e, r16
+
+    ; lds and sts: direct data addresses.
+    ldi     r16, 0x5a
+    sts     0x0100, r16
+    lds     r2, 0x0100
+
+    ; st and ld through X, Y+q and -Z.
+    ldi     r26, 0x10
+    ldi     r27, 0x01
+    ldi     r16, 0x11
+    st      X+, r16         ; data[0x110] = 0x11, X = 0x111
+    ldi     r28, 0x20
+    ldi     r29, 0x01
+    ldi     r16, 0x22
+    std     Y+3, r16        ; data[0x123] = 0x22
+    ldd     r3, Y+3
+    ldi     r30, 0x40
+    ldi     r31, 0x01
+    ldi     r16, 0x23
+    st      -Z, r16         ; data[0x13f] = 0x23, Z = 0x13f
+
+    ; The general registers are data memory: data[5] is r5.
+    ldi     r16, 0x33
+    mov     r5, r16
+    ldi     r30, 5
+    ldi     r31, 0
+    ld      r4, Z
+
+    ; I/O: GPIOR0 is I/O register 0x1e, data address 0x3e.
+    ldi     r16, 0x44
+    out     0x1e, r16
+    in      r6, 0x1e
+
+    ; lpm reads program memory by byte address.
+    ldi     r30, lo8(table + 1)
+    ldi     r31, hi8(table + 1)
+    lpm     r7, Z
+
+    ; push and pop.
+    ldi     r16, 0x66
+    push    r16
+    pop     r8
+
+    ; A call pushes its return address high byte first, as a word address,
+    ; where code that reads it (avr-libc's setjmp) expects it.
+    ldi     r24, pm_lo8(after)
+    ldi     r25, pm_hi8(after)
+    rcall   peek
+after:
+
+    ; cpse skips a one-word instruction, sbrs a two-word one.
+    ldi     r16, 7
+    ldi     r17, 7
+    cpse    r16, r17
+    ldi     r16, 0x99
+    mov     r9, r16
+    sbrs    r16, 0
+    sts     0x0130, r16
+
+    ; fmul and fmuls shift their product left one bit.
+    ldi     r16, 0x40
+    ldi     r17, 0x40
+    fmul    r16, r17
+    movw    r10, r0         ; r11:r10 = 0x2000
+    ldi     r16, 0xc0
+    fmuls   r16, r17
+    movw    r12, r0         ; r13:r12 = 0xe000
+    clr     r1
+
+    ; SREG through in.
+    out     0x3f, r1
+    sec
+    sez
+    in      r14, 0x3f
+
+    ; icall jumps to the word address in Z.
+    ldi     r30, pm_lo8(set_r15)
+    ldi     r31, pm_hi8(set_r15)
+    icall
+    rjmp    done
+
+peek:
+    pop     r21             ; the return address, high byte first
+    pop     r20
+    push    r20
+    push    r21
+    ret
+
+set_r15:
+    ldi     r16, 0x77
+    mov     r15, r16
+    ret
+
+table:
+    .byte   0x12, 0x34
+
+done:
+    nop

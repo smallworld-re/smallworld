@@ -27,6 +27,14 @@ case " $* " in
   *" -mgcc-abi "*) ld_emulation="-m v850" ;;
 esac
 
+# AVR's `ld` defaults to the smallest core, avr2, and its linker script; link
+# for the core the assembler was given.  Its linker scripts name no entry
+# point, so the entry is the start of .text, 0; name _start, as other targets'
+# scripts do.
+case " $* " in
+  *" -mmcu=avr"*) ld_emulation="-m $(echo " $* " | grep -oE -- '-mmcu=avr[a-z0-9]+' | cut -d= -f 2) -e _start" ;;
+esac
+
 echo "$as $args"
 $as $args
 

@@ -359,6 +359,16 @@ ARCH_REGISTERS: dict[str, ArchInfo] = {
             "styx": "No big-endian ARM machine is configured for Styx",
         },
     ),
+    # avr-gcc passes and returns 16-bit values in r25:r24.
+    "avr8": ArchInfo(
+        platform=PlatformSpec("AVR8", "LITTLE"),
+        pc_register="pc",
+        arg_register="r25r24",
+        result_register="r25r24",
+        stack_pointer_register="sp",
+        pointer_size=2,
+        engines=("angr", "pcode"),
+    ),
     "i386": ArchInfo(
         platform=PlatformSpec("X86_32", "LITTLE"),
         pc_register="eip",
@@ -770,18 +780,37 @@ def make_stack(smallworld, platform, base: int = 0x2000, size: int = 0x4000):
     ``stack.get_pointer() + adjust``.  Most platforms put the stack where the
     scenario asks, and SP holds its flat address.  The 8051's stack lives in its
     256 bytes of internal RAM - above the register banks and bit-addressable
-    bytes at 0x00-0x2F - and SP holds an offset into that RAM.
+    bytes at 0x00-0x2F - and SP holds an offset into that RAM.  The AVR's
+    lives in data memory, at the address the scenario asks for there, and SP
+    holds an offset into data memory.
     """
     if platform.architecture == smallworld.platforms.Architecture.MCS51:
         from smallworld.platforms.defs.mcs51 import MCS51_IDATA_BASE
 
         base, size, adjust = MCS51_IDATA_BASE + 0x30, 0xD0, -MCS51_IDATA_BASE
+    elif platform.architecture == smallworld.platforms.Architecture.AVR8:
+        # The AVR's stack is in data memory, and SP holds an offset into it.
+        from smallworld.platforms.defs.avr8 import AVR8_DATA_BASE
+
+        base, adjust = AVR8_DATA_BASE + base, -AVR8_DATA_BASE
     else:
         adjust = 0
     return (
         smallworld.state.memory.stack.Stack.for_platform(platform, base, size),
         adjust,
     )
+
+
+def push_return_address(stack, address: int, size: int | None, label=None) -> int:
+    """Push a return address onto a scenario's stack, as a call leaves it.
+
+    Most platforms push it as an integer of the stack's byte order.  The AVR
+    pushes a word address, high byte first; its stack does that itself.
+    """
+    push = getattr(stack, "push_return_address", None)
+    if push is not None:
+        return push(address, label)
+    return stack.push_integer(address, size, label)
 
 
 def load_raw_code(smallworld, family: str, arch: str, *, address: int = 0x1000):
@@ -867,18 +896,28 @@ def add_code_bounds(machine, *codes) -> None:
             machine.add_bound(start, end)
 
 
-def push_cli_argv(stack, argument: str, *, pointer_size: int) -> tuple[int, int]:
+def push_cli_argv(
+    stack, argument: str, *, pointer_size: int, pointer_adjust: int = 0
+) -> tuple[int, int]:
+    """Push argc and argv as a C runtime finds them on the stack.
+
+    ``pointer_adjust`` turns the stack pointer after a push into the pointer
+    to what was pushed, for platforms where the two differ: the AVR's SP
+    points at the first free byte, below the value, and is an offset into
+    data memory.
+    """
     data = argument.encode("utf-8") + b"\0"
     data += b"\0" * (16 - (len(data) % 16))
 
     stack.push_bytes(data, None)
-    string_address = stack.get_pointer()
+    string_address = stack.get_pointer() + pointer_adjust
 
     stack.push_integer(0, pointer_size, None)
     stack.push_integer(string_address, pointer_size, None)
-    stack.push_integer(0x10101010, pointer_size, None)
+    # A fake argv[0], cut down to fit a 16-bit pointer.
+    stack.push_integer(0x10101010 & ((1 << (8 * pointer_size)) - 1), pointer_size, None)
 
-    argv = stack.get_pointer()
+    argv = stack.get_pointer() + pointer_adjust
     stack.push_integer(argv, pointer_size, None)
     stack.push_integer(2, pointer_size, None)
     return string_address, argv

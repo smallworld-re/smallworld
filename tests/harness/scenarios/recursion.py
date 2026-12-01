@@ -14,6 +14,7 @@ from .common import (
     load_raw_code,
     make_emulator,
     make_platform,
+    make_stack,
     set_register,
     split_variant,
 )
@@ -73,6 +74,7 @@ _ARCHS = (
     "armv8abe",
     "armv8r",
     "armv8rbe",
+    "avr8",
     "i386",
     "la32",
     "la64",
@@ -129,6 +131,9 @@ _PER_ARCH: dict[str, dict[str, Any]] = {
     "armv8abe": {"stack_items": (_fake_return("armv8abe"),)},
     "armv8r": {"stack_items": (_fake_return("armv8r"),)},
     "armv8rbe": {"stack_items": (_fake_return("armv8rbe"),)},
+    # main is the last two instructions; rcall leaves its return address on
+    # the stack.
+    "avr8": {"entry_offset": 0x12},
     # i386 and m68k pass the argument on the stack rather than in a register.
     "i386": {
         "arg_register": None,
@@ -278,7 +283,7 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     if spec.arg_register is not None:
         set_register(cpu, spec.arg_register, ns.value)
 
-    stack = smallworld.state.memory.stack.Stack.for_platform(platform, 0x2000, 0x4000)
+    stack, stack_adjust = make_stack(smallworld, platform, 0x2000, 0x4000)
     machine.add(stack)
     for item in spec.stack_items:
         value = ns.value if item.value == "argument" else item.value
@@ -286,7 +291,7 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     set_register(
         cpu,
         spec.stack_pointer_register,
-        stack.get_pointer() + spec.stack_pointer_adjust,
+        stack.get_pointer() + stack_adjust + spec.stack_pointer_adjust,
     )
 
     emulator = make_emulator(smallworld, platform, engine)

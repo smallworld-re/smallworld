@@ -35,6 +35,7 @@ _ARCHS = (
     "armv8abe",
     "armv8r",
     "armv8rbe",
+    "avr8",
     "i386",
     "la32",
     "la64",
@@ -147,7 +148,7 @@ SCENARIO_INFO = ScenarioInfo(
             },
             **{
                 arch: {"sixteenbit": True}
-                for arch in ("mcs51", "msp430", "msp430x", "x86_16")
+                for arch in ("avr8", "mcs51", "msp430", "msp430x", "x86_16")
             },
         },
     ),

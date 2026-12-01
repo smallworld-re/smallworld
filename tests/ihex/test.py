@@ -19,6 +19,7 @@ from smallworld.state.memory.ihex import (
 )
 
 MCS51 = platforms.Platform(platforms.Architecture.MCS51, platforms.Byteorder.BIG)
+AVR8 = platforms.Platform(platforms.Architecture.AVR8, platforms.Byteorder.LITTLE)
 AMD64 = platforms.Platform(platforms.Architecture.X86_64, platforms.Byteorder.LITTLE)
 
 
@@ -163,6 +164,22 @@ class IHexLoaderTests(unittest.TestCase):
         self.assertEqual(
             list(self.load(text, platform=AMD64).bounds), [(0x18000, 0x18001)]
         )
+
+    def test_avr8_image_must_fit_its_program_memory(self):
+        # An image of EEPROM, which GNU's tools put at 0x810000, would land
+        # in data memory.
+        self.load(
+            record(0x04, 0, b"\x00\x01") + record(0x00, 0xFFFF, b"\x01") + END,
+            platform=AVR8,
+        )
+        eeprom = record(0x04, 0, b"\x00\x81") + record(0x00, 0, b"\x01") + END
+        with self.assertRaises(exceptions.ConfigurationError):
+            self.load(eeprom, platform=AVR8)
+        with self.assertRaises(exceptions.ConfigurationError):
+            self.load(
+                record(0x04, 0, b"\x00\x01") + record(0x00, 0xFFFF, b"\x01\x02") + END,
+                platform=AVR8,
+            )
 
     def test_bad_checksum_is_refused(self):
         line = record(0x00, 0, b"\x01")

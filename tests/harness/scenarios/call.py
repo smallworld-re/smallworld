@@ -34,6 +34,7 @@ _ARCHS = (
     "armv8abe",
     "armv8r",
     "armv8rbe",
+    "avr8",
     "i386",
     "la32",
     "la64",
@@ -101,6 +102,8 @@ _STACKS = {
     "armv8abe": _stack("armv8abe"),
     "armv8r": _stack("armv8r"),
     "armv8rbe": _stack("armv8rbe"),
+    # The AVR's foo never returns, so no fake return address is needed.
+    "avr8": _stack("avr8", fake_return_size=None),
     "i386": _stack("i386", argument_size=4, pointer_adjust=4),
     "la32": _stack("la32"),
     "la64": _stack("la64"),
@@ -231,7 +234,7 @@ SCENARIO_INFO = ScenarioInfo(
                 arch: {"signext": True}
                 for arch in ("la64", "mips64", "mips64el", "ppc64", "riscv64")
             },
-            **{arch: {"sixteenbit": True} for arch in ("mcs51", "x86_16")},
+            **{arch: {"sixteenbit": True} for arch in ("avr8", "mcs51", "x86_16")},
         },
     ),
     run_factory=assert_outputs(_call_expectations),

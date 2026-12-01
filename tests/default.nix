@@ -68,6 +68,9 @@ stdenv.mkDerivation {
     pkgsCross.ppc64.stdenv.cc
     # Builds the 8051 tests; see mcs51_asm.sh and mcs51_cc.sh.
     sdcc
+    # Builds the AVR8 tests: GNU binutils, and avr-gcc with avr-libc.
+    pkgsCross.avr.stdenv.cc
+    pkgsCross.avr.stdenv.cc.bintools
   ];
   buildInputs = [
     pkgsCross.m68k.glibc
@@ -100,6 +103,8 @@ stdenv.mkDerivation {
     ln -sf elf_wrapper.sh sh4-unknown-linux-gnu-elfasm
     ln -sf asm_wrapper.sh v850-elf-asm
     ln -sf elf_wrapper.sh v850-elf-elfasm
+    ln -sf asm_wrapper.sh avr-asm
+    ln -sf elf_wrapper.sh avr-elfasm
     # zig cannot assemble PowerPC VLE; GNU as does, given -mvle.
     ln -sf asm_wrapper.sh powerpc-none-eabi-asm
     ln -sf elf_wrapper.sh powerpc-none-eabi-elfasm

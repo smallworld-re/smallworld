@@ -11,6 +11,7 @@ from .common import (
     make_emulator,
     make_platform,
     make_stack,
+    push_return_address,
     set_register,
     split_variant,
 )
@@ -36,6 +37,9 @@ class StaticBufferSpec:
     # Subtracted from the buffer's flat address to give the pointer the model
     # returns, for platforms whose pointers are offsets into an address space.
     model_pointer_base: int = 0
+    # The buffer's flat address, where the default lies in a space the
+    # platform's data pointers cannot reach.
+    static_buffer_address: int = 0x10000
 
 
 _SPECS = {
@@ -515,6 +519,21 @@ _SPECS = {
         stack_pointer_register="sp",
         model_address=0x1000,
     ),
+    # 0x10000 is program memory on the AVR, so the buffer is in data memory,
+    # at data address 0x7000, past the stack.
+    "avr8": StaticBufferSpec(
+        platform=PlatformSpec("AVR8", "LITTLE"),
+        pc_register="pc",
+        result_register="r25r24",
+        model_register="r25r24",
+        engines=("angr", "pcode"),
+        entry_offset=2,
+        stack_pointer_register="sp",
+        model_address=0x1000,
+        fake_return_size=2,
+        model_pointer_base=0x800000,
+        static_buffer_address=0x807000,
+    ),
     # The buffer's flat address, 0x10000, is XDATA offset 0 on the 8051.
     "mcs51": StaticBufferSpec(
         platform=PlatformSpec("MCS51", "BIG"),
@@ -614,7 +633,8 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     machine.add(stack)
 
     set_register(cpu, spec.pc_register, code.address + spec.entry_offset)
-    stack.push_integer(
+    push_return_address(
+        stack,
         0xFFFFFFFF & ((1 << (8 * spec.fake_return_size)) - 1),
         spec.fake_return_size,
         "fake return address",
@@ -625,7 +645,7 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
         stack.get_pointer() + stack_adjust + spec.stack_pointer_adjust,
     )
 
-    static_buffer_address = 0x10000
+    static_buffer_address = spec.static_buffer_address
     model_address = (
         spec.model_address
         if spec.model_address is not None

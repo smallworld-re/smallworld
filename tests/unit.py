@@ -1031,6 +1031,7 @@ UNIT_TEST_PLATFORMS = {
     "armv7m": (platforms.Architecture.ARM_V7M, platforms.Byteorder.LITTLE),
     "armv7r": (platforms.Architecture.ARM_V7R, platforms.Byteorder.LITTLE),
     "armv7a": (platforms.Architecture.ARM_V7A, platforms.Byteorder.LITTLE),
+    "avr8": (platforms.Architecture.AVR8, platforms.Byteorder.LITTLE),
     "i386": (platforms.Architecture.X86_32, platforms.Byteorder.LITTLE),
     "loongarch32": (platforms.Architecture.LOONGARCH32, platforms.Byteorder.LITTLE),
     "loongarch64": (platforms.Architecture.LOONGARCH64, platforms.Byteorder.LITTLE),
@@ -1401,6 +1402,7 @@ class X86RealModeTests(unittest.TestCase):
         **{
             name: "Not supported by unicorn"
             for name in (
+                "avr8",
                 "loongarch32",
                 "loongarch64",
                 "msp430",
@@ -2338,6 +2340,7 @@ os._exit(1)
             name: "Not supported by Panda"
             for name in (
                 "amd64_avx512",
+                "avr8",
                 "loongarch32",
                 "loongarch64",
                 "m68k",
@@ -16784,6 +16787,94 @@ class MCS51SDCCModelTests(unittest.TestCase):
         emulator.write_memory(MCS51_IDATA_BASE + sp - 9, b"\x07\x00")
         MCS51SDCCSprintf(0x100).model(emulator)
         self.assertEqual(emulator.read_memory(MCS51_XDATA_BASE + 0x200, 4), b"aN7\0")
+
+
+class AVR8Tests(unittest.TestCase):
+    """The AVR8's byte-addressed pc, return addresses and ELF detection."""
+
+    platform = platforms.Platform(
+        platforms.Architecture.AVR8, platforms.Byteorder.LITTLE
+    )
+
+    def test_ghidra_pc_is_a_byte_address(self):
+        # Ghidra's language holds a word address in PC.
+        emu = emulators.GhidraEmulator(self.platform)
+        emu.write_register("pc", 0x1234)
+        self.assertEqual(emu.read_register("pc"), 0x1234)
+        self.assertEqual(emu.read_sleigh_register("PC"), 0x91A)
+
+    def test_ghidra_odd_pc_is_refused(self):
+        emu = emulators.GhidraEmulator(self.platform)
+        with self.assertRaises(exceptions.ConfigurationError):
+            emu.write_register("pc", 0x1235)
+
+    def test_register_file_is_mapped(self):
+        from smallworld.platforms.defs.avr8 import AVR8_DATA_BASE
+
+        for emu in (
+            emulators.GhidraEmulator(self.platform),
+            emulators.AngrEmulator(self.platform),
+        ):
+            mapped = utils.RangeCollection()
+            for region in emu.get_memory_map():
+                mapped.add_range(region)
+            self.assertFalse(
+                mapped.get_missing_ranges((AVR8_DATA_BASE, AVR8_DATA_BASE + 0x20))
+            )
+            self.assertTrue(mapped.contains_value(AVR8_DATA_BASE + 0x5F))
+
+    def test_registers_are_data_memory(self):
+        from smallworld.platforms.defs.avr8 import AVR8_DATA_BASE
+
+        emu = emulators.GhidraEmulator(self.platform)
+        emu.write_register("z", 0x1234)
+        self.assertEqual(emu.read_register("r30"), 0x34)
+        self.assertEqual(emu.read_register("zh"), 0x12)
+        self.assertEqual(emu.read_memory(AVR8_DATA_BASE + 30, 2), b"\x34\x12")
+
+    def test_return_address(self):
+        from smallworld.platforms.defs.avr8 import (
+            AVR8_DATA_BASE,
+            avr8_return_address,
+        )
+
+        # A call to the word address 0x0123 pushed high byte first.
+        emu = emulators.GhidraEmulator(self.platform)
+        emu.map_memory(AVR8_DATA_BASE + 0x100, 0x100)
+        emu.write_memory(AVR8_DATA_BASE + 0x1FE, b"\x01\x23")
+        emu.write_register("sp", 0x1FD)
+        self.assertEqual(avr8_return_address(emu), 0x246)
+        self.assertEqual(emu.read_register("sp"), 0x1FD)
+        self.assertEqual(avr8_return_address(emu, pop=True), 0x246)
+        self.assertEqual(emu.read_register("sp"), 0x1FF)
+
+    def test_stack_pushes_return_address_as_call_does(self):
+        from smallworld.platforms.defs.avr8 import AVR8_DATA_BASE
+
+        stack = state.memory.stack.Stack.for_platform(
+            self.platform, AVR8_DATA_BASE + 0x100, 0x100
+        )
+        self.assertEqual(stack.get_pointer(), AVR8_DATA_BASE + 0x1FF)
+        stack.push_return_address(0x246)
+        self.assertEqual(stack.get_pointer(), AVR8_DATA_BASE + 0x1FD)
+        self.assertEqual(stack.to_bytes()[-2:], b"\x01\x23")
+        with self.assertRaises(exceptions.ConfigurationError):
+            state.memory.stack.Stack.for_platform(self.platform, 0x100, 0x100)
+
+    def test_elf_core_families(self):
+        from smallworld.state.memory.elf.elf import _avr_architecture
+
+        def elf(family):
+            return SimpleNamespace(header=SimpleNamespace(processor_flag=family))
+
+        for family in (2, 25, 3, 35, 4, 5):
+            self.assertEqual(
+                _avr_architecture(elf(family), None), platforms.Architecture.AVR8
+            )
+        # ELPM, a 22-bit pc, AVRtiny and XMEGA.
+        for family in (31, 51, 6, 100, 102):
+            with self.assertRaises(exceptions.ConfigurationError):
+                _avr_architecture(elf(family), None)
 
 
 class MCS51SharedHelperTests(unittest.TestCase):

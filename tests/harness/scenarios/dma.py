@@ -57,6 +57,7 @@ _ARCHS = (
     "armv8abe",
     "armv8r",
     "armv8rbe",
+    "avr8",
     "i386",
     "la32",
     "la64",
@@ -111,6 +112,8 @@ _PER_ARCH: dict[str, dict[str, Any]] = {
     "armv8abe": {"argument_registers": ("r0", "r1")},
     "armv8r": {"argument_registers": ("r0", "r1")},
     "armv8rbe": {"argument_registers": ("r0", "r1")},
+    # The divider sits in data memory at 0x5000, flat address 0x805000.
+    "avr8": {"argument_registers": ("r25r24", "r23r22"), "mmio_address": 0x805000},
     "i386": {"argument_registers": ("edi", "esi")},
     "la32": {"argument_registers": ("a0", "a1")},
     "la64": {"argument_registers": ("a0", "a1")},
