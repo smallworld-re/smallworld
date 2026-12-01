@@ -669,8 +669,10 @@ class AngrEmulator(
             log.warn(f"Memory at {hex(address)} ({size} bytes) is symbolic")
             raise exceptions.SymbolicValueError(f"Memory at {hex(address)} is symbolic")
 
-        # Annoyingly, there isn't an easy way to convert BVV to bytes.
-        return bytes([v.get_byte(i).concrete_value for i in range(0, size)])
+        # angr loads memory big-endian, so the value's first byte is the
+        # byte at `address`. Converting byte by byte builds an AST per byte,
+        # which takes tens of seconds for a large image.
+        return v.concrete_value.to_bytes(size, "big")
 
     def read_memory_symbolic(self, address: int, size: int) -> claripy.ast.bv.BV:
         if not self._initialized:

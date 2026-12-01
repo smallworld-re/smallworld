@@ -606,6 +606,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   selects the same models. Building a C library model, which looks up each
   of its functions, no longer spends seconds searching. A model defined
   after a lookup is found by the next one.
+- `AngrEmulator.read_memory_content` converts the loaded value to bytes in
+  one step instead of byte by byte. Extracting a machine with a large image,
+  such as a statically linked ARM ELF, no longer takes tens of seconds.
+- The memhook integration cases run their script once and check every
+  hook's line, instead of running it once per line.
 
 - The angr backend's 8051 engine keeps the register bank and the parity flag
   current incrementally: a full sync as each block starts, then only what
