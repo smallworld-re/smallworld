@@ -37,7 +37,8 @@ from ....platforms.defs.mcs51 import (
     mcs51_take_interrupt,
     mcs51_unmapped_paging_message,
 )
-from .machdef import GhidraMachineDef, PcodeEngine
+from .machdef import GhidraMachineDef
+from .pcode_spaces import FlatSpacesPcodeEngine
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +46,8 @@ logger = logging.getLogger(__name__)
 # in separate address spaces, and angr's p-code engine only knows one, named
 # "ram" or "mem".  The engine below moves every access in one of the 8051's
 # spaces to that space's place in SmallWorld's flat map, the same map the
-# Ghidra backend uses (smallworld.platforms.defs.mcs51).
+# Ghidra backend uses (smallworld.platforms.defs.mcs51); see
+# FlatSpacesPcodeEngine.
 _SPACE_BASES = {name: base for name, base, _ in MCS51_ADDRESS_SPACES}
 _SPACE_SIZES = {name: size for name, _, size in MCS51_ADDRESS_SPACES}
 
@@ -237,7 +239,7 @@ def _instructions(irsb) -> typing.List[typing.Tuple[int, typing.List[typing.Any]
     return instructions
 
 
-class MCS51EnginePcode(PcodeEngine):
+class MCS51EnginePcode(FlatSpacesPcodeEngine):
     """SmallWorld's p-code engine, with the 8051's address spaces on a flat map.
 
     It also keeps two kinds of state current that Ghidra's 8051 language
@@ -276,6 +278,9 @@ class MCS51EnginePcode(PcodeEngine):
     # Whether to sync in full before the block's first op, after the hooks
     # on its instruction have run; see _block_length.
     _sync_after_hooks: bool = False
+
+    address_spaces = MCS51_ADDRESS_SPACES
+    flat_bits = _FLAT_BITS
 
     def _register_offset(self, name: str) -> int:
         return self.project.arch.registers[name][0]
@@ -904,76 +909,19 @@ class MCS51EnginePcode(PcodeEngine):
         # The block's fall-through successor is this same state.
         self._finish_instruction()
 
-    def _flat_address(self, space_name: str, offset):
-        base = _SPACE_BASES[space_name]
-        if isinstance(offset, int):
-            return base + offset
-        return offset.zero_extend(_FLAT_BITS - offset.size()) + base
-
     def _set_value(self, varnode, value) -> None:
-        if varnode.space.name in _SPACE_BASES:
-            value = self._adjust_value_size(varnode.size * 8, value)
-            self.state.memory.store(
-                self._flat_address(varnode.space.name, varnode.offset),
-                value,
-                endness=self.project.arch.memory_endness,
-            )
-            if varnode.space.name == "INTMEM":
-                self._note_internal_ram_write(varnode.offset, varnode.size)
-            elif varnode.space.name == "PSFR":
-                self._note_sfr_write(
-                    self._flat_address(varnode.space.name, varnode.offset)
-                )
-            return
         super()._set_value(varnode, value)
         if varnode.space.name == "register":
             self._note_register_write(varnode)
 
-    def _get_value(self, varnode):
-        if varnode.space.name in _SPACE_BASES:
-            return self.state.memory.load(
-                self._flat_address(varnode.space.name, varnode.offset),
-                size=varnode.size,
-                endness=self.project.arch.memory_endness,
-            )
-        return super()._get_value(varnode)
-
-    def _execute_load(self) -> None:
-        op = self._current_op
-        assert op is not None
-        space = op.inputs[0].getSpaceFromConst()
-        if space.name not in _SPACE_BASES:
-            return super()._execute_load()
-        offset = self._get_value(op.inputs[1])
-        out = op.output
-        assert out is not None
-        res = self.state.memory.load(
-            self._flat_address(space.name, offset),
-            out.size,
-            endness=self.project.arch.memory_endness,
-        )
-        self._set_value(out, res)
-
-    def _execute_store(self) -> None:
-        op = self._current_op
-        assert op is not None
-        space = op.inputs[0].getSpaceFromConst()
-        if space.name not in _SPACE_BASES:
-            return super()._execute_store()
-        offset = self._get_value(op.inputs[1])
-        data = self._get_value(op.inputs[2])
-        address = self._flat_address(space.name, offset)
-        if space.name in ("EXTMEM", "PSFR") and self._flash_store(address, data):
-            return
-        self.state.memory.store(
-            address,
-            data,
-            endness=self.project.arch.memory_endness,
-        )
-        if space.name == "INTMEM":
-            self._note_internal_ram_write(offset, op.inputs[2].size)
-        elif space.name == "PSFR":
+    def _note_flat_write(self, space_name: str, offset, size: int, address) -> None:
+        if space_name == "INTMEM":
+            self._note_internal_ram_write(offset, size)
+        elif space_name == "PSFR":
             self._note_sfr_write(address)
+
+    def _redirect_store(self, space_name: str, address, data) -> bool:
+        return space_name in ("EXTMEM", "PSFR") and self._flash_store(address, data)
 
     def _execute_callother(self) -> None:
         op = self._current_op

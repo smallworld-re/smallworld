@@ -16,6 +16,7 @@ from .arm import (
     ARMv7EMMachineDef,
     ARMv7MMachineDef,
 )
+from .avr8 import AVR8MachineDef
 from .i386 import i386MachineDef
 from .loongarch import LoongArch32MachineDef, LoongArch64MachineDef
 from .m68k import M68KMachineDef
@@ -51,6 +52,7 @@ __all__ = [
     "ARMv6MMachineDef",
     "ARMv7EMMachineDef",
     "ARMv7MMachineDef",
+    "AVR8MachineDef",
     "i386MachineDef",
     "MCS51MachineDef",
     "LoongArch32MachineDef",
