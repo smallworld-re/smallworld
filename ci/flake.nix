@@ -298,6 +298,11 @@
               xtensaGcc
               ;
             x86_64_glibc_path = x86LinuxPkgs.glibc.outPath;
+            # zig 0.17 dropped glibc support for 32-bit PowerPC (only musl
+            # remains), so `zig cc -target powerpc-linux...-gnueabi` fails with
+            # "unable to provide libc for target". Stay on 0.16 until the PPC
+            # C test binaries move to another toolchain.
+            zig = pkgs.zig_0_16;
           };
 
           rtos_demo = pkgs.callPackage ../use_cases/rtos_demo {
@@ -305,16 +310,7 @@
               let
                 zephyrPkgs = zephyr-nix.packages.${system};
 
-                # nixpkgs bumped setuptools-scm to 10.x, but spsdk 3.9.0 (pulled
-                # in by zephyr's pythonEnv) still pins "setuptools_scm<10" in its
-                # build-system requires. zephyr-nix already carries a fix for
-                # this, but it targets the older "setuptools_scm<8.2" spelling
-                # via a non-fatal --replace-warn, so it silently no-ops and the
-                # spsdk wheel build fails its build-dependency check. Relax the
-                # pin ourselves in prePatch; zephyr-nix only overwrites
-                # postPatch, so this survives its overridePythonAttrs.
-                #
-                # patool's test suite is likewise broken at this nixpkgs
+                # patool's test suite is broken at this nixpkgs
                 # revision: a libmagic/`file` update changed archive MIME
                 # detection and the archive-program lookup, so ~a dozen of its
                 # tests now fail during the build. These are test-environment
@@ -323,12 +319,6 @@
                 pythonFixesOverlay = _final: prev: {
                   pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [
                     (_pyfinal: pyprev: {
-                      spsdk = pyprev.spsdk.overridePythonAttrs (old: {
-                        prePatch = (old.prePatch or "") + ''
-                          substituteInPlace pyproject.toml \
-                            --replace-fail "setuptools_scm<10" "setuptools_scm"
-                        '';
-                      });
                       patool = pyprev.patool.overridePythonAttrs (_old: {
                         doCheck = false;
                         doInstallCheck = false;
