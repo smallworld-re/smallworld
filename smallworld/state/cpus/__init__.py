@@ -33,6 +33,7 @@ from .mips64 import MIPS64BE, MIPS64EL
 from .msp430 import MSP430, MSP430X
 from .powerpc import PowerPC32, PowerPC32VLE, PowerPC64
 from .riscv import RISCV32, RISCV64
+from .sparc import SPARC32
 from .superh import SH1, SH2, SH2AFPU
 from .superh4 import SuperH4BE, SuperH4EL
 from .tricore import TriCore
@@ -88,6 +89,7 @@ __all__ = __cpu__ + [
     "SH1",
     "SH2",
     "SH2AFPU",
+    "SPARC32",
     "SuperH4BE",
     "SuperH4EL",
     "TriCore",

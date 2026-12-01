@@ -614,12 +614,21 @@ class GhidraEmulator(AbstractGhidraEmulator):
             self._process_function_hook(pc)
         else:
             skip = False
+            replacement = None
+            fixes = None
             frame = None
             # We need to step individual pcode ops to capture hooks
             # There is an exception-based hooking mechanism,
             # but it's unworkable for SmallWorld's purpose.
             while True:
-                if skip:
+                if replacement is not None:
+                    # Run the machine's corrected op in place of the next one
+                    self._thread.getExecutor().stepOp(
+                        replacement, frame, self._thread.getUseropLibrary()
+                    )
+                    self._thread.skipPcodeOp()
+                    replacement = None
+                elif skip:
                     # Skip the next op; it was modeled by a hook
                     skip = False
                     self._thread.skipPcodeOp()
@@ -652,8 +661,19 @@ class GhidraEmulator(AbstractGhidraEmulator):
                     self._thread.finishInstruction()
                     break
 
-                # Inspect the op to see if it's memory-hook relevant
                 code = frame.getCode()
+
+                # Check whether the machine corrects this op.  The first
+                # stepPcodeOp() of an instruction only decodes it, so every op,
+                # op 0 included, is checked before it runs.
+                if self.machdef.fixes_pcode:
+                    if fixes is None:
+                        fixes = self.machdef.pcode_fixes(code)
+                    replacement = fixes.get(frame.index())
+                    if replacement is not None:
+                        continue
+
+                # Inspect the op to see if it's memory-hook relevant
                 op = code[frame.index()]
                 opcode = op.getOpcode()
 
