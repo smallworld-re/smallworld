@@ -188,13 +188,42 @@ def _drop_ops_after_calls(irsb) -> None:
         irsb._ops = kept
 
 
+def _drop_decompile_mode_branches(irsb) -> None:
+    """Remove the branches `save` and `restore` take on DECOMPILE_MODE.
+
+    Each skips its window copy with a CBRANCH within its own p-code when
+    DECOMPILE_MODE is set.  `successors` holds the register at 0, so the
+    branch is never taken; removing it leaves the p-code-relative branches
+    angr can't run, like mulscc's, as the only ones in the block.
+    """
+    ops = irsb._ops
+    kept = [
+        op
+        for op in ops
+        if not (
+            op.opcode == pypcode.OpCode.CBRANCH
+            and _register_name(op.inputs[1]) == _DECOMPILE_MODE
+        )
+    ]
+    if len(kept) != len(ops):
+        irsb._ops = kept
+
+
+def _drop_unrun_ops(irsb) -> None:
+    # Before looking for p-code-relative branches: the ops these drop are
+    # not part of any instruction's semantics as executed.
+    _drop_ops_after_calls(irsb)
+    _drop_decompile_mode_branches(irsb)
+
+
 class SPARC32MachineDef(GhidraMachineDef):
     """angr machine definition for 32-bit SPARC, using Ghidra's p-code.
 
     The register windows behave as Ghidra models them: unbounded, with no
     overflow or underflow traps.  `successors` adjusts each lifted block so
     that angr executes it the way Ghidra's own emulator does; see
-    `_DECOMPILE_MODE`, `_drop_ops_after_calls` and `_fix_window_copies`.
+    `_DECOMPILE_MODE`, `_drop_ops_after_calls`,
+    `_drop_decompile_mode_branches` and `_fix_window_copies`.
     """
 
     arch = Architecture.SPARC32
@@ -232,9 +261,7 @@ class SPARC32MachineDef(GhidraMachineDef):
 
             def lift(stops):
                 irsb = state.block(extra_stop_points=stops, **lift_kwargs).vex
-                # Before looking for p-code-relative branches: the ops this
-                # drops are not part of any instruction's own semantics.
-                _drop_ops_after_calls(irsb)
+                _drop_unrun_ops(irsb)
                 return irsb
 
             kwargs["irsb"] = lift(exit_points)
@@ -243,7 +270,7 @@ class SPARC32MachineDef(GhidraMachineDef):
                 # Run up to that instruction, and refuse it when it is reached.
                 kwargs["irsb"] = lift(exit_points | {relative})
         else:
-            _drop_ops_after_calls(kwargs["irsb"])
+            _drop_unrun_ops(kwargs["irsb"])
         if find_pcode_relative_branch(kwargs["irsb"]) == state.addr:
             # angr's p-code engine can't take a branch within an
             # instruction's own p-code (it fails an internal assertion), so
