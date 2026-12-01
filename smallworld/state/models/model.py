@@ -1,5 +1,6 @@
 import abc
 import code
+import inspect
 import logging
 import pdb
 import typing
@@ -10,6 +11,15 @@ from .. import state
 
 logger = logging.getLogger(__name__)
 _TRICORE_CALL_MNEMONICS = frozenset({"call", "calla", "fcall", "fcalla"})
+
+# For each class lookup() has searched, the concrete model it selects for
+# each (name, platform, abi), built in one traversal of the class's
+# subclasses.  A library looks up hundreds of names at once, and searching
+# the subclasses for each one dominated building one.  Model's
+# __init_subclass__ clears it.
+_LookupKey = typing.Tuple[str, platforms.Platform, platforms.ABI]
+_LookupIndex = typing.Dict[_LookupKey, typing.Type["Model"]]
+_LOOKUP_INDEXES: typing.Dict[typing.Type["Model"], _LookupIndex] = {}
 
 
 class Hook(state.Stateful):
@@ -166,6 +176,27 @@ class Model(Hook):
         # harness script declares after linking a library) must be findable.
         super().__init_subclass__(**kwargs)
         utils.forget_subclass_misses()
+        _LOOKUP_INDEXES.clear()
+
+    @classmethod
+    def _lookup_index(cls) -> _LookupIndex:
+        cached = _LOOKUP_INDEXES.get(cls)
+        if cached is not None:
+            return cached
+        index: _LookupIndex = {}
+        # In the order utils.find_subclass visits them, so that a key two
+        # models share selects the model find_subclass would.
+        stack: typing.List[typing.Type["Model"]] = [cls]
+        while stack:
+            impl = stack.pop()
+            if not inspect.isabstract(impl):
+                # A concrete model sets these as class attributes, which
+                # override Model's abstract properties.
+                key = typing.cast(_LookupKey, (impl.name, impl.platform, impl.abi))
+                index.setdefault(key, impl)
+            stack.extend(impl.__subclasses__())
+        _LOOKUP_INDEXES[cls] = index
+        return index
 
     @classmethod
     def lookup(
@@ -182,15 +213,10 @@ class Model(Hook):
         Returns:
             The fully instantiated model.
         """
-        try:
-            return utils.find_subclass(
-                cls,
-                lambda x: x.name == name and x.platform == platform and x.abi == abi,
-                address,
-                cache_key=(name, platform, abi),
-            )
-        except ValueError:
+        impl = cls._lookup_index().get((name, platform, abi))
+        if impl is None:
             raise ValueError(f"no model for '{name}' on {platform} with ABI '{abi}'")
+        return impl(address)
 
     def apply(self, emulator: emulators.Emulator) -> None:
         logger.debug(f"Hooking Model {self} {self._address:x}")
