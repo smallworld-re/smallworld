@@ -1,0 +1,102 @@
+Fix Ghidra's AVR8 language for emulation.
+
+Ghidra's AVR8 specification targets decompilation and gets these wrong when
+emulated; nix/ghidra.nix recompiles the AVR8 .sla files with this patch
+applied:
+
+- CALL, RCALL, ICALL and EICALL push the return address as one little-endian
+  word, so it lies in memory low byte first; RET and RETI pop it the same way.
+  The hardware pushes it a byte at a time, low byte first, which leaves it
+  high byte first, and code that reads or builds a return address on the
+  stack - avr-libc's setjmp and longjmp - expects that.
+- FMUL, FMULS and FMULSU are unimplemented (they call the `todo` userop), and
+  decode their operands from the wrong bits: the hardware takes them from
+  r16-r23, as MULSU does.
+
+--- a/Ghidra/Processors/Atmel/data/languages/avr8.sinc
++++ b/Ghidra/Processors/Atmel/data/languages/avr8.sinc
+@@ -340,30 +340,43 @@
+ #
+ # The processor is post-decremented, and because of the way the compiler
+ # manipulates the stack pointer it's important to get this correct.
++# The return address is pushed a byte at a time, low byte first, so it lies
++# in memory high byte first, which is how code that reads or builds one on
++# the stack (avr-libc's setjmp and longjmp) expects it.
+ @if PCBYTESIZE == "2"
+ macro pushPC(val) {
+-    SP = SP - 1;
+-    *[mem]:2 SP = val;
++	*[mem]:1 SP = val[0,8];
++	SP = SP - 1;
++	*[mem]:1 SP = val[8,8];
+ 	SP = SP - 1;
+ }
+ 	
+ macro popPC(val) {
+-    SP = SP + 1;
+-	val = *[mem]:2 SP;
+ 	SP = SP + 1;
++	local hi:1 = *[mem]:1 SP;
++	SP = SP + 1;
++	local lo:1 = *[mem]:1 SP;
++	val = (zext(hi) << 8) | zext(lo);
+ }
+ 
+ @else # PCBYTESIZE == 3
+ macro pushPC(val) {
+-	SP = SP - 2;
+-	*[mem]:3 SP = val;
++	*[mem]:1 SP = val[0,8];
++	SP = SP - 1;
++	*[mem]:1 SP = val[8,8];
++	SP = SP - 1;
++	*[mem]:1 SP = val[16,8];
+ 	SP = SP - 1;
+ }
+ 	
+ macro popPC(val) {
+-    SP = SP + 1;
+-	val = *[mem]:3 SP;
+-	SP = SP + 2;
++	SP = SP + 1;
++	local hi:1 = *[mem]:1 SP;
++	SP = SP + 1;
++	local mid:1 = *[mem]:1 SP;
++	SP = SP + 1;
++	local lo:1 = *[mem]:1 SP;
++	val = (zext(hi) << 16) | (zext(mid) << 8) | zext(lo);
+ }
+ 
+ @endif
+@@ -798,9 +811,28 @@
+ }
+ 
+ # Manual uses fmul.  I prefer fracmul to distinguish from floating point
+-:fracmul RdHi,RrHi               is phase=1 & ophi9=0x6 & opbit3=1 & RdHi & RrHi { todo(); }
+-:fracmuls RdHi,RrHi              is phase=1 & ophi9=0x7 & opbit3=0 & RdHi & RrHi { todo(); }
+-:fracmulsu RdHi,RrHi             is phase=1 & ophi9=0x7 & opbit3=1 & RdHi & RrHi { todo(); }
++# The operands are r16-r23, as mulsu's are.  The product is shifted left one
++# bit; C is its bit 15 before the shift.
++macro fracMulResult(product) {
++	$(Cflag) = ((product & 0x8000) != 0);
++	R1R0 = product << 1;
++	$(Zflag) = (R1R0 == 0);
++}
++:fracmul RdHi3,RrHi3             is phase=1 & ophi9=0x6 & opbit3=1 & RdHi3 & RrHi3 {
++	a:2 = zext(RdHi3);
++	b:2 = zext(RrHi3);
++	fracMulResult(a * b);
++}
++:fracmuls RdHi3,RrHi3            is phase=1 & ophi9=0x7 & opbit3=0 & RdHi3 & RrHi3 {
++	a:2 = sext(RdHi3);
++	b:2 = sext(RrHi3);
++	fracMulResult(a * b);
++}
++:fracmulsu RdHi3,RrHi3           is phase=1 & ophi9=0x7 & opbit3=1 & RdHi3 & RrHi3 {
++	a:2 = sext(RdHi3);
++	b:2 = zext(RrHi3);
++	fracMulResult(a * b);
++}
+ 
+ :icall                           is phase=1 & ophi16=0x9509 {
+ 	ptr:$(PCBYTESIZE) = inst_next >> 1;

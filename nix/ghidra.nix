@@ -1,18 +1,20 @@
-# Ghidra with SmallWorld's fixes to its Intel 8051 language.
+# Ghidra with SmallWorld's fixes to its Intel 8051 and AVR8 languages.
 #
-# Ghidra's 8051 SLEIGH specification is written for decompilation, and it
-# emulates arithmetic and bit addressing wrongly; see
-# nix/patches/ghidra-8051.patch for the list.  Rebuilding Ghidra from source to
-# change one language would take hours, so this derivation instead symlinks the
-# stock installation, swaps in a patched copy of the 8051 language directory,
-# and recompiles 8051.sla with Ghidra's own SLEIGH compiler.
+# Ghidra's 8051 and AVR8 SLEIGH specifications are written for decompilation,
+# and emulate some instructions wrongly; see nix/patches/ghidra-8051.patch and
+# nix/patches/ghidra-avr8.patch for the lists.  Rebuilding Ghidra from source
+# to change two languages would take hours, so this derivation instead
+# symlinks the stock installation, swaps in patched copies of the language
+# directories, and recompiles their .sla files with Ghidra's own SLEIGH
+# compiler.
 #
 # Ghidra finds its installation root from the canonical path of its bootstrap
 # jar, Utility.jar.  Left as a symlink, that resolves back into the stock
 # installation, which then loads the stock 8051 language; so Utility.jar is
 # copied as a real file to anchor the root here.  Nothing reports it if a
-# future Ghidra finds its root another way: it silently loads the stock 8051
-# language, and the first sign is the `mcs51_flags` integration case failing.
+# future Ghidra finds its root another way: it silently loads the stock
+# languages, and the first sign is the `mcs51_flags` or `avr8_isa`
+# integration case failing.
 {
   ghidra,
   jdk,
@@ -29,19 +31,35 @@ runCommand "${ghidra.name}-smallworld"
     find $out -type d -exec chmod u+w {} +
 
     root=$out/lib/ghidra
+
+    # Replace a language directory's symlinks with copies it can patch.
+    unlink_languages() {
+      for f in $1/*; do
+        if [ -L "$f" ]; then
+          cp --remove-destination "$(readlink "$f")" "$f"
+          chmod u+w "$f"
+        fi
+      done
+    }
+
+    compile() {
+      rm $1.sla
+      HOME=$TMPDIR JAVA_HOME=${jdk} $root/support/sleigh $1.slaspec
+      test -f $1.sla
+    }
+
     lang=$root/Ghidra/Processors/8051/data/languages
-    for f in $lang/*; do
-      if [ -L "$f" ]; then
-        cp --remove-destination "$(readlink "$f")" "$f"
-        chmod u+w "$f"
-      fi
-    done
-
+    unlink_languages $lang
     patch -p1 -d $root < ${./patches/ghidra-8051.patch}
+    compile $lang/8051
 
-    rm $lang/8051.sla
-    HOME=$TMPDIR JAVA_HOME=${jdk} $root/support/sleigh $lang/8051.slaspec
-    test -f $lang/8051.sla
+    # Every AVR8 variant includes the patched avr8.sinc.
+    lang=$root/Ghidra/Processors/Atmel/data/languages
+    unlink_languages $lang
+    patch -p1 -d $root < ${./patches/ghidra-avr8.patch}
+    for variant in avr8 avr8e avr8eind avr8xmega; do
+      compile $lang/$variant
+    done
 
     jar=$root/Ghidra/Framework/Utility/lib/Utility.jar
     cp --remove-destination "$(readlink "$jar")" "$jar"
