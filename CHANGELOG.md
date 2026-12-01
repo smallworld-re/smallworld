@@ -560,6 +560,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** the `armel` and `armhf` models are renamed after the
   architectures they model, `armv6k` and `armv7a`.
 
+- `Model.lookup` indexes every model by name, platform and ABI in one pass
+  over `Model`'s subclasses, instead of searching them for each name. It
+  selects the same models. Building a C library model, which looks up each
+  of its functions, no longer spends seconds searching. A model defined
+  after a lookup is found by the next one.
+
 - The angr backend's 8051 engine keeps the register bank and the parity flag
   current incrementally: a full sync as each block starts, then only what
   each instruction wrote, with concrete values handled without the solver.

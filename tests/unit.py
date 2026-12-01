@@ -6651,6 +6651,32 @@ class ModelHookAddressTests(ModelTestCase):
         self.assertEqual(self.lookup(MODELS_AMD64, 0x10001)._address, 0x10001)
 
 
+class ModelLookupTests(ModelTestCase):
+    """model.py Model.lookup: its index of models by name, platform and ABI."""
+
+    NAME = "smallworld_unit_test_late_model"
+
+    def test_a_model_defined_after_a_miss_is_found(self):
+        # A harness may define a model after a library has looked its name
+        # up and found nothing.
+        with self.assertRaises(ValueError):
+            self.lookup(self.NAME)
+
+        class LateModel(Model):
+            name = self.NAME
+            platform = MODELS_AMD64
+            abi = MODELS_SYSV
+
+            def model(self, emulator):
+                pass
+
+        self.assertIsInstance(self.lookup(self.NAME), LateModel)
+
+    def test_a_missing_model_names_what_was_asked_for(self):
+        with self.assertRaisesRegex(ValueError, "no model for 'no_such_model'"):
+            self.lookup("no_such_model")
+
+
 class Time64ModelTests(ModelTestCase):
     """c99/time.py __*64: the 64-bit time_t functions on a 32-bit ABI."""
 
