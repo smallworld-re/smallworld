@@ -26,6 +26,7 @@ EM_ARM = 40  # ARM 32-bit
 EM_SH = 42  # Renesas/Hitachi SuperH; all generations
 EM_TRICORE = 44  # Infineon TriCore
 EM_X86_64 = 62  # AMD/Intel x86-64
+EM_AVR = 83  # Atmel AVR 8-bit
 EM_V850 = 87  # NEC/Renesas V850, the GCC ELF ABI
 EM_XTENSA = 94  # Xtensa
 EM_AARCH64 = 183  # ARM v9, or AARCH64
@@ -334,6 +335,27 @@ def _v850_architecture(elf, requested):
     return Architecture.V850
 
 
+# AVR e_flags: the core family GNU's tools built for, as in `-mmcu=avr5`.
+EF_AVR_MACH = 0x7F
+
+# The families with a 16-bit program counter and no ELPM, EIND or RAMP
+# registers, which Ghidra's avr8:LE:16:default language models: avr1, avr2,
+# avr25, avr3, avr35, avr4 and avr5.  avr31 and avr51 read flash with ELPM,
+# avr6 has a 22-bit program counter, avrtiny has only r16-r31, and avrxmega
+# lays out its I/O differently.
+_AVR8_CLASSIC_FAMILIES = frozenset({1, 2, 25, 3, 35, 4, 5})
+
+
+def _avr_architecture(elf, requested):
+    family = elf.header.processor_flag & EF_AVR_MACH
+    if family not in _AVR8_CLASSIC_FAMILIES:
+        raise ConfigurationError(
+            f"Unsupported AVR core family in e_flags: avr{family}; only the "
+            "classic cores (avr1 to avr5, without ELPM) are supported"
+        )
+    return Architecture.AVR8
+
+
 def _v800_architecture(elf, requested):
     # V850 and RH850 images built for the RH850 ABI, GNU as's default. Its
     # relocations are numbered differently from the GCC ABI's, and it does not
@@ -408,6 +430,7 @@ ARCHITECTURE_DETECTORS: typing.Dict[int, ArchitectureDetector] = {
     EM_68K: _fixed_architecture(Architecture.M68K),
     EM_AARCH64: _aarch64_architecture,
     EM_ARM: _arm_architecture,
+    EM_AVR: _avr_architecture,
     EM_LOONGARCH: _architecture_by_class(
         Architecture.LOONGARCH32, Architecture.LOONGARCH64
     ),
@@ -777,13 +800,25 @@ class ElfExecutable(Executable):
         # Rebase an offset from file-relative to image-relative
         return val - self._file_base + self.address
 
-    def _page_align(self, val: int, up: bool = True):
+    def _page_align(self, val: int, up: bool = True, page_size: int = 0):
         # Align an address to a page boundary
         # There are a number of cases where ELF files are imprecise;
         # they rely on the kernel/libc to map things at page-aligned addresses.
+        page_size = page_size or self._page_size
         if up:
-            val += self._page_size - 1
-        return (val // self._page_size) * self._page_size
+            val += page_size - 1
+        return (val // page_size) * page_size
+
+    def _segment_page_size(self, phdr) -> int:
+        # The granularity to map a segment with.  A Linux image keeps each
+        # segment's address and file offset congruent modulo the page size,
+        # so mapping whole pages around it is what the kernel does.  A
+        # bare-metal image need not - AVR's linker aligns segments to 2 bytes
+        # - and whole pages would map other bytes of the file over the
+        # segment, so map it at its own alignment instead.
+        if (phdr.virtual_address - phdr.file_offset) % self._page_size == 0:
+            return self._page_size
+        return max(1, int(phdr.alignment))
 
     def _virtual_to_physical(self, elf, val: int) -> int:
         for vaddr, (paddr, size) in self._segments.items():
@@ -875,10 +910,21 @@ class ElfExecutable(Executable):
 
     def _map_segment(self, phdr, image):
         # Compute segment boundaries
-        seg_start = self._page_align(phdr.file_offset, up=False)
-        seg_end = self._page_align(phdr.file_offset + phdr.physical_size)
-        seg_addr = self._page_align(self._rebase_file(phdr.virtual_address), up=False)
-        seg_size = self._page_align(phdr.virtual_size + (phdr.file_offset - seg_start))
+        page_size = self._segment_page_size(phdr)
+        seg_start = self._page_align(phdr.file_offset, up=False, page_size=page_size)
+        seg_end = self._page_align(
+            phdr.file_offset + phdr.physical_size, page_size=page_size
+        )
+        seg_addr = self._page_align(
+            self._rebase_file(phdr.virtual_address), up=False, page_size=page_size
+        )
+        seg_size = self._page_align(
+            phdr.virtual_size + (phdr.file_offset - seg_start), page_size=page_size
+        )
+        if seg_size == 0:
+            # An empty segment, such as the .data of a program without data
+            # that AVR's linker still writes; there is nothing to map.
+            return
 
         log.debug("Mapping: ")
         log.debug(

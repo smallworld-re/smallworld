@@ -5,6 +5,7 @@ import pdb
 import typing
 
 from ... import emulators, exceptions, platforms, utils
+from ...platforms.defs.avr8 import avr8_return_address
 from ...platforms.defs.mcs51 import mcs51_return_address
 from .. import state
 
@@ -333,6 +334,10 @@ class Model(Hook):
         elif self.platform.architecture == platforms.Architecture.MCS51:
             # 8051: pop the return address from the stack in internal RAM.
             return mcs51_return_address(emulator, pop=pop)
+        elif self.platform.architecture == platforms.Architecture.AVR8:
+            # AVR8: pop the return address, a word address, from the stack in
+            # data memory.
+            return avr8_return_address(emulator, pop=pop)
 
         raise exceptions.ConfigurationError(
             f"Don't know how to return for {self.platform.architecture}"

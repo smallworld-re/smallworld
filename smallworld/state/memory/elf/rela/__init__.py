@@ -18,6 +18,7 @@ from .arm import (
     Armv7MElfRelocator,
     Armv7RElfRelocator,
 )
+from .avr8 import AVR8ElfRelocator
 from .i386 import I386ElfRelocator
 from .loongarch import LoongArch32ElfRelocator, LoongArch64ElfRelocator
 from .m68k import M68KElfRelocator
@@ -53,6 +54,7 @@ __all__ = [
     "Armv7EMElfRelocator",
     "Armv7MElfRelocator",
     "Armv7RElfRelocator",
+    "AVR8ElfRelocator",
     "I386ElfRelocator",
     "LoongArch32ElfRelocator",
     "LoongArch64ElfRelocator",

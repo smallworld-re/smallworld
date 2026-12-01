@@ -139,6 +139,9 @@ class Architecture(enum.Enum):
     MCS51 = "mcs51"
     """Intel MCS-51 (8051)"""
 
+    AVR8 = "avr8"
+    """Atmel (Microchip) AVR8, classic cores with up to 128 KiB of flash"""
+
 
 class Byteorder(enum.Enum):
     """Endianness."""
