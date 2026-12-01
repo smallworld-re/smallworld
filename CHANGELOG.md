@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- ELF loading maps a segment whose address and file offset are not
+  congruent modulo the page size, as bare-metal linkers such as AVR's write,
+  at its own alignment instead of mapping other bytes of the file over it,
+  and skips empty segments.
+
 - ARM ELF loading: `EF_ARM_BE8` decides whether a big-endian image is BE8 or
   BE32; a requested ARM32 platform wins whatever the image's float ABI, with
   a warning when its C models use the other one, and an image loaded without
@@ -172,6 +177,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "install the [emu-triton] extra" error is reachable again.
 
 ### Added
+
+- The classic Atmel AVR8 (`Architecture.AVR8`, Ghidra's
+  `avr8:LE:16:default`) on the Ghidra and angr backends. Program and data
+  memory share one flat map, with data memory at 0x800000 as GNU's tools put
+  it, and pc is a byte address; the register file and SREG are memory-mapped,
+  and the general registers are held in pairs (`r25r24`, `x`...) with
+  `r0`-`r31` as aliases. `nix/patches/ghidra-avr8.patch` fixes the return
+  address's byte order and implements `fmul`/`fmuls`/`fmulsu` in Ghidra's and
+  pypcode's copies of the language. ELF images (`EM_AVR`, classic core
+  families only) load and relocate, Intel HEX images load through
+  `AVR8IHexLayout`, `AVR8Stack` builds stacks, and `Model` returns from AVR
+  function hooks. The test suite builds AVR code with GNU binutils and
+  avr-gcc from nixpkgs, and runs the generic integration scenarios and a new
+  `avr8_isa` one.
+- `GhidraEmulator` supports a word-addressed default space (pc stays a byte
+  address), address spaces that are views of another's bytes, and machine
+  definitions' `register_memory`, memory a language uses as registers.
+- `FlatSpacesPcodeEngine`, angr's p-code engine with a Harvard machine's
+  address spaces on SmallWorld's flat map, factored out of the 8051's engine.
 
 - 32-bit ARM platforms named by architecture: ARMv4, ARMv4T, ARMv5T,
   ARMv6K (modeled on the ARM1176), ARMv6-M, ARMv7-M, ARMv7E-M with the

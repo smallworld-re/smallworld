@@ -169,6 +169,48 @@ usually loaded at, and flash ignores the writes that would load it.
 **arm-v6k on Styx:** Styx has no ARM11 target, so arm-v6k runs on its
 Cortex-A9 (CycloneV) target, which accepts instructions an ARM1176 would not.
 
+**avr8:** The classic Atmel (Microchip) AVR8 - cores with a 16-bit program
+counter and no ELPM, so up to 128 KiB of flash, such as the ATmega328P (GNU's
+avr1 to avr5) - runs on Ghidra and angr, both through Ghidra's
+``avr8:LE:16:default`` language. The ATmega256x, AVRtiny and XMEGA families
+are not supported, and the ELF loader refuses their images. Unicorn and Styx
+have no AVR, and SmallWorld's PANDA is built without QEMU's AVR target.
+
+The AVR is a Harvard machine: program memory is addressed in 16-bit words and
+data memory in bytes. SmallWorld lays them side by side in one flat map,
+which ``smallworld.platforms.defs.avr8`` defines: program memory at 0, data
+memory at 0x800000, where GNU's tools put it, so an ELF file's sections load
+where it says. Code addresses are byte addresses, as in ELF files and
+``avr-objdump``: ``pc``, exit points, bounds and hooks all count bytes, and
+the emulators convert pc to and from the word address the hardware holds.
+Pointers still hold the CPU's own 16-bit data addresses, so SP of 0x08FF
+means flat address 0x8008FF; ``AVR8Stack`` builds a stack in data memory and
+pushes return addresses as a call does, as word addresses high byte first.
+Function pointers and return addresses are word addresses too;
+``avr8_return_address()`` reads a return address as a byte address.
+
+The general registers live in data memory at 0x00-0x1F, as on the hardware,
+and the emulators map that range, and SREG's byte at 0x5F, themselves. A
+register operand there is not a memory access, so no memory hook sees it, but
+a load or store through a pointer that reaches the register file is.
+SmallWorld keeps the registers in pairs - ``r1r0`` to ``r25r24``, then ``x``,
+``y`` and ``z`` - and ``r0`` to ``r31``, ``xl`` to ``zh`` are aliases of their
+halves. Ghidra's language keeps SP in a register of its own, though, and
+SREG's flags in registers of their own, which it writes to SREG's byte only
+for ``in`` and ``out``: ``in``/``out`` to SPL, SPH and SREG work, as compilers
+emit them, but a load or store at data addresses 0x5D-0x5F does not reach SP
+or the flags.
+
+Ghidra's AVR8 language is written for decompilation and gets two things
+wrong when emulated, so SmallWorld's Nix environment applies
+``nix/patches/ghidra-avr8.patch`` to both Ghidra's and pypcode's copies:
+calls push their return address high byte first, as the hardware does and
+avr-libc's ``setjmp`` and ``longjmp`` expect, and ``fmul``, ``fmuls`` and
+``fmulsu``, which the stock language leaves unimplemented, run. A Ghidra or
+pypcode without the patch fails the ``avr8_isa`` scenario. ``sleep``, ``wdr``
+and ``break`` do nothing, as SmallWorld models no interrupts, watchdog or
+debugger. No C library models or calling convention exist for avr-gcc yet.
+
 **la32:** 32-bit LoongArch, on Ghidra and angr. Both run Ghidra's
 ``Loongarch:LE:32:ilp32d`` language, the one with the double-precision FPU's
 8-byte registers; angr runs it through its p-code engine, as pypcode ships it.
