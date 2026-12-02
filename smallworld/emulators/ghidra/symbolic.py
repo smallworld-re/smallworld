@@ -26,6 +26,9 @@ from ghidra.pcode.exec import (  # type: ignore[import-not-found]
 )
 from ghidra.program.model.pcode import Varnode  # type: ignore[import-not-found]
 from ghidra.symz3.model import SymValueZ3  # type: ignore[import-not-found]
+from java.lang import (
+    AssertionError as JAssertionError,  # type: ignore[import-not-found]
+)
 from java.lang import String as JString  # type: ignore[import-not-found]
 from org.apache.commons.lang3.tuple import (
     Pair as JPair,  # type: ignore[import-not-found]
@@ -755,6 +758,18 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
                     pc,
                     None,
                 ) from e
+            except JAssertionError as exc:
+                # SymZ3's register state takes only fixed register offsets, so
+                # p-code that computes a register-space address (SPARC's
+                # register-window bank, for one) fails an internal assertion.
+                if "symbolic register" not in str(exc):
+                    raise
+                raise exceptions.EmulationExecInvalidFailure(
+                    "GhidraSymbolicEmulator cannot run an instruction that "
+                    "computes a register-space address",
+                    pc,
+                    None,
+                ) from exc
 
         # Cache invalidation: anything we ran may have changed preconditions.
         self._cached_preconditions = None
@@ -846,6 +861,9 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
         skip = False
         stepped = False
         accesses = InstructionAccesses()
+        replacement = None
+        fixes = None
+        frame = None
         default_space = self.machdef.language.getDefaultSpace()
         default_space_id = default_space.getSpaceID()
 
@@ -853,7 +871,14 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
             return (default_space, 0) if space_id == default_space_id else None
 
         while True:
-            if stepped:
+            if replacement is not None:
+                # Run the machine's corrected op in place of the next one.
+                self._thread.getExecutor().stepOp(
+                    replacement, frame, self._thread.getUseropLibrary()
+                )
+                self._thread.skipPcodeOp()
+                replacement = None
+            elif stepped:
                 # The op ran already, around the memory it accesses
                 stepped = False
             elif skip:
@@ -870,12 +895,23 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
                 break
 
             code = frame.getCode()
+            if self.machdef.fixes_pcode:
+                if fixes is None:
+                    fixes = self.machdef.pcode_fixes(code)
+                replacement = fixes.get(frame.index())
+                if replacement is not None:
+                    continue
+
             op = code[frame.index()]
             opcode = op.getOpcode()
 
             if opcode == op.STORE:
-                _, addr_var, data_var = op.getInputs()
-                self._process_write_breakpoint(addr_var, data_var)
+                space_var, addr_var, data_var = op.getInputs()
+                # Only the primary address space is memory; a STORE can also
+                # target the register space, where sleigh keeps indexed
+                # register files.
+                if space_var.getAddress().getOffset() == default_space_id:
+                    self._process_write_breakpoint(addr_var, data_var)
             elif opcode == op.LOAD:
                 space_var, addr_var = op.getInputs()
                 out_var = op.getOutput()

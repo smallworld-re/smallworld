@@ -95,9 +95,9 @@ class CStdCallingContext(metaclass=abc.ABCMeta):
 
     # An eight-byte value in a pair of argument registers that finds only the
     # last register free goes wholly on the stack on most ABIs.  RiscV ilp32
-    # splits it: its first word in memory order in that register, the second
-    # in the next four-byte stack slot.  On little-endian RiscV the register
-    # holds the low word; on a big-endian ABI it would hold the high word.
+    # and SPARC split it: its first word in memory order in that register, the
+    # second in the next four-byte stack slot.  On little-endian RiscV the
+    # register holds the low word; on big-endian SPARC, the high word.
     _eight_byte_args_split: bool = False
 
     def __init__(self):

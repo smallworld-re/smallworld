@@ -26,6 +26,7 @@ from .ppc import PowerPCElfRelocator, PowerPCVLEElfRelocator
 from .rela import ElfRelocator
 from .riscv32 import RISCV32ElfRelocator
 from .riscv64 import RISCV64ElfRelocator
+from .sparc import SPARC32ElfRelocator
 from .superh import (
     SH2AFPUElfRelocator,
     SuperH4BEElfRelocator,
@@ -64,6 +65,7 @@ __all__ = [
     "PowerPCVLEElfRelocator",
     "RISCV64ElfRelocator",
     "SH2AFPUElfRelocator",
+    "SPARC32ElfRelocator",
     "SuperH4BEElfRelocator",
     "SuperH4ELElfRelocator",
     "SuperHElfRelocator",

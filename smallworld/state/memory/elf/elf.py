@@ -16,14 +16,17 @@ log = logging.getLogger(__name__)
 
 # ELF machine values
 # See /usr/include/elf.h for the complete list
+EM_SPARC = 2  # SPARC 32-bit (V7/V8)
 EM_386 = 3  # Intel 80386
 EM_68K = 4  # Motorola 68k family
 EM_MIPS = 8  # MIPS; all kinds
+EM_SPARC32PLUS = 18  # SPARC V8+ (32-bit, V9 instructions)
 EM_PPC = 20  # PowerPC 32-bit
 EM_PPC64 = 21  # PowerPC 64-bit
 EM_V800 = 36  # NEC V800; the RH850 ELF ABI, which GNU as uses by default
 EM_ARM = 40  # ARM 32-bit
 EM_SH = 42  # Renesas/Hitachi SuperH; all generations
+EM_SPARCV9 = 43  # SPARC V9 (64-bit)
 EM_TRICORE = 44  # Infineon TriCore
 EM_X86_64 = 62  # AMD/Intel x86-64
 EM_V850 = 87  # NEC/Renesas V850, the GCC ELF ABI
@@ -281,6 +284,13 @@ def _arm_architecture(elf, requested):
         return Architecture.ARM_V7A
 
 
+def _sparc_v9_architecture(elf, requested):
+    # V8+ and V9 images use V9 instructions, which SPARC32 does not model.
+    raise ConfigurationError(
+        "SPARC V8+/V9 images are not supported; only EM_SPARC (V7/V8)"
+    )
+
+
 def _superh_architecture(elf, requested):
     # Some kind of SuperH.
     #
@@ -416,6 +426,9 @@ ARCHITECTURE_DETECTORS: typing.Dict[int, ArchitectureDetector] = {
     EM_PPC64: _fixed_architecture(Architecture.POWERPC64),
     EM_RISCV: _architecture_by_class(Architecture.RISCV32, Architecture.RISCV64),
     EM_SH: _superh_architecture,
+    EM_SPARC: _fixed_architecture(Architecture.SPARC32),
+    EM_SPARC32PLUS: _sparc_v9_architecture,
+    EM_SPARCV9: _sparc_v9_architecture,
     EM_TRICORE: _fixed_architecture(Architecture.TRICORE),
     EM_V800: _v800_architecture,
     EM_V850: _v850_architecture,
