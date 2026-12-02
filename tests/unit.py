@@ -8479,6 +8479,37 @@ class ElfArmBe8Tests(unittest.TestCase):
         self.assertEqual(elf.platform.architecture, platforms.Architecture.ARM_V7A)
 
 
+class ElfSegmentPageSizeTests(unittest.TestCase):
+    """A segment is mapped in whole pages only if it is page-aligned and its
+    address and file offset are congruent modulo the page size, as a Linux
+    image's are; a bare-metal image's segment can be congruent by chance."""
+
+    def _page_size(self, vaddr, offset, alignment):
+        from smallworld.state.memory.elf.elf import ElfExecutable
+
+        phdr = SimpleNamespace(
+            virtual_address=vaddr, file_offset=offset, alignment=alignment
+        )
+        return ElfExecutable._segment_page_size(
+            SimpleNamespace(_page_size=0x1000), phdr
+        )
+
+    def test_linux_segment_maps_pages(self):
+        self.assertEqual(self._page_size(0x403E10, 0x2E10, 0x1000), 0x1000)
+        self.assertEqual(self._page_size(0x410000, 0x10000, 0x10000), 0x1000)
+
+    def test_avr_segment_congruent_by_chance_maps_itself(self):
+        # .data at file offset 0x1060 for data address 0x60.
+        self.assertEqual(self._page_size(0x800060, 0x1060, 1), 1)
+
+    def test_bare_metal_segment_maps_at_its_alignment(self):
+        self.assertEqual(self._page_size(0x1000, 0x74, 4), 4)
+
+    def test_segment_that_is_not_congruent_maps_byte_for_byte(self):
+        # Rounding its address and offset down alike would move its data.
+        self.assertEqual(self._page_size(0x20000100, 0x1000, 0x10000), 1)
+
+
 class ElfPickleTests(unittest.TestCase):
     """An ElfExecutable round-trips through pickle with its TLS state: the
     TLS image, and the TLS descriptors its relocator holds."""

@@ -810,15 +810,23 @@ class ElfExecutable(Executable):
         return (val // page_size) * page_size
 
     def _segment_page_size(self, phdr) -> int:
-        # The granularity to map a segment with.  A Linux image keeps each
-        # segment's address and file offset congruent modulo the page size,
-        # so mapping whole pages around it is what the kernel does.  A
-        # bare-metal image need not - AVR's linker aligns segments to 2 bytes
-        # - and whole pages would map other bytes of the file over the
-        # segment, so map it at its own alignment instead.
-        if (phdr.virtual_address - phdr.file_offset) % self._page_size == 0:
+        # The granularity to map a segment with.  A Linux image aligns each
+        # segment to pages and keeps its address and file offset congruent
+        # modulo the page size, so mapping whole pages around it is what the
+        # kernel does.  A bare-metal image need not - AVR's linker aligns
+        # segments to 2 bytes and packs them - and whole pages would map
+        # other bytes of the file over the segment, so map it at its own
+        # alignment instead.  Its address and offset can be congruent by
+        # chance, so ask for both.  A segment that breaks the rule that its
+        # address and offset are congruent modulo its own alignment is
+        # mapped byte for byte, which keeps its data at its address.
+        alignment = max(1, int(phdr.alignment))
+        delta = phdr.virtual_address - phdr.file_offset
+        if alignment >= self._page_size and delta % self._page_size == 0:
             return self._page_size
-        return max(1, int(phdr.alignment))
+        if delta % alignment == 0:
+            return alignment
+        return 1
 
     def _virtual_to_physical(self, elf, val: int) -> int:
         for vaddr, (paddr, size) in self._segments.items():
