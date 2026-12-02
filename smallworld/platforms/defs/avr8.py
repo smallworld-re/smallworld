@@ -44,9 +44,10 @@ AVR8_SREG_FLAGS = ("c", "z", "n", "v", "s", "h", "t", "i")
 class AVR8(PlatformDef):
     """Platform definition for the classic Atmel (Microchip) AVR8.
 
-    Ghidra's ``avr8:LE:16:default`` language: cores with a 16-bit program
-    counter, so up to 128 KiB of flash, and no EIND, such as the ATmega328P.
-    The larger ATmega256x and the XMEGA family are not covered.
+    Ghidra's ``avr8:LE:16:default`` language: cores with up to 64 KiB of
+    flash, such as the ATmega328P - GNU's avr1 to avr5, avr25 and avr35.  The
+    128 KiB parts (avr31 and avr51), which reach their upper 64 KiB with ELPM
+    and RAMPZ, the larger ATmega256x and the XMEGA family are not covered.
 
     The AVR is a Harvard machine: program memory is addressed in 16-bit
     words, and data memory - which holds the general registers at 0x00-0x1F
@@ -134,14 +135,15 @@ class AVR8(PlatformDef):
 #: SmallWorld's flat layout of the AVR8's address spaces, as (Ghidra space
 #: name, flat base address, size).  Program memory sits at 0, addressed in
 #: bytes, so that code addresses, exit points and pc all agree with ELF files
-#: and avr-objdump; data memory sits at 0x800000, where GNU's AVR tools put
-#: it, so an ELF file's data sections load where they say.
+#: and avr-objdump; it is 64 KiB, the most the supported cores have.  Data
+#: memory sits at 0x800000, where GNU's AVR tools put it, so an ELF file's
+#: data sections load where they say.
 #:
 #: ``codebyte`` is Ghidra's byte-addressed view of program memory, which LPM
 #: and SPM use; it shares program memory's flat range, and so its bytes.
 AVR8_ADDRESS_SPACES: typing.Tuple[typing.Tuple[str, int, int], ...] = (
-    ("code", 0x000000, 0x20000),
-    ("codebyte", 0x000000, 0x20000),
+    ("code", 0x000000, 0x10000),
+    ("codebyte", 0x000000, 0x10000),
     ("mem", 0x800000, 0x10000),
 )
 

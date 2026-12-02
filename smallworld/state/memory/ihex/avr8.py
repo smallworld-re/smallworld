@@ -15,9 +15,9 @@ class AVR8IHexLayout(IHexLayout):
     An AVR Intel HEX image, as ``avr-objcopy -O ihex`` writes, is a flash
     image: its addresses are byte addresses in program memory, and it holds
     the initial values of the program's data where the startup code copies
-    them from, after the code.  The image must fit the 128 KiB of program
-    memory the classic AVR8 addresses; an image of EEPROM, which GNU's tools
-    put at 0x810000, has nowhere to go.
+    them from, after the code.  The image must fit the 64 KiB of program
+    memory the supported AVR8 cores have; an image of EEPROM, which GNU's
+    tools put at 0x810000, has nowhere to go.
     """
 
     arch = Architecture.AVR8

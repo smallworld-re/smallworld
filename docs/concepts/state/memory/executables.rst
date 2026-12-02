@@ -38,7 +38,7 @@ in other absolute areas, such as constants, and SFRs and other variables
 placed with ``__at``, keep their values, since the map does not say which
 space they are in.  An 8051 image must fit the 64 KiB of code space;
 banked code, for parts with more flash, is not supported.  An AVR8 image, as
-``avr-objcopy -O ihex`` writes it, is a flash image, and must fit the 128 KiB
+``avr-objcopy -O ihex`` writes it, is a flash image, and must fit the 64 KiB
 of program memory; an EEPROM image, at 0x810000, is refused.
 
 .. code-block:: python

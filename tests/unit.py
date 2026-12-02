@@ -16861,6 +16861,15 @@ class AVR8Tests(unittest.TestCase):
         with self.assertRaises(exceptions.ConfigurationError):
             state.memory.stack.Stack.for_platform(self.platform, 0x100, 0x100)
 
+    def test_program_memory_ends_at_64_kib(self):
+        # The supported cores have at most 64 KiB of flash.
+        emu = emulators.GhidraEmulator(self.platform)
+        emu.map_memory(0, 0x10000)
+        emu.write_memory(0xFFFE, b"\x01\x02")
+        self.assertEqual(emu.read_memory(0xFFFE, 2), b"\x01\x02")
+        with self.assertRaises(exceptions.ConfigurationError):
+            emu.write_memory(0x10000, b"\x01\x02")
+
     def test_angr_labels_reach_registers_in_data_memory(self):
         # The general registers live in data memory and sreg in the flags, so
         # a label has to be stored there for instructions to see it; before

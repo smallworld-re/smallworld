@@ -169,12 +169,15 @@ usually loaded at, and flash ignores the writes that would load it.
 **arm-v6k on Styx:** Styx has no ARM11 target, so arm-v6k runs on its
 Cortex-A9 (CycloneV) target, which accepts instructions an ARM1176 would not.
 
-**avr8:** The classic Atmel (Microchip) AVR8 - cores with a 16-bit program
-counter and no ELPM, so up to 128 KiB of flash, such as the ATmega328P (GNU's
-avr1 to avr5) - runs on Ghidra and angr, both through Ghidra's
-``avr8:LE:16:default`` language. The ATmega256x, AVRtiny and XMEGA families
-are not supported, and the ELF loader refuses their images. Unicorn and Styx
-have no AVR, and SmallWorld's PANDA is built without QEMU's AVR target.
+**avr8:** The classic Atmel (Microchip) AVR8 - cores with up to 64 KiB of
+flash, such as the ATmega328P (GNU's avr1 to avr5, avr25 and avr35) - runs on
+Ghidra and angr, both through Ghidra's ``avr8:LE:16:default`` language. The
+128 KiB parts (avr31 and avr51, which reach their upper 64 KiB with ELPM), the
+ATmega256x, AVRtiny and XMEGA families are not supported, and the ELF loader
+refuses their images. Program memory ends at 64 KiB: Ghidra refuses memory
+past it, while angr's flat memory does not, and angr wraps a jump past it to
+0, as a 64 KiB part's program counter does. Unicorn and Styx have no AVR, and
+SmallWorld's PANDA is built without QEMU's AVR target.
 
 The AVR is a Harvard machine: program memory is addressed in 16-bit words and
 data memory in bytes. SmallWorld lays them side by side in one flat map,

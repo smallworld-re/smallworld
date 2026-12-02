@@ -166,20 +166,19 @@ class IHexLoaderTests(unittest.TestCase):
         )
 
     def test_avr8_image_must_fit_its_program_memory(self):
-        # An image of EEPROM, which GNU's tools put at 0x810000, would land
-        # in data memory.
-        self.load(
-            record(0x04, 0, b"\x00\x01") + record(0x00, 0xFFFF, b"\x01") + END,
-            platform=AVR8,
-        )
+        # The supported cores have 64 KiB of flash.  An image of EEPROM,
+        # which GNU's tools put at 0x810000, would land in data memory.
+        self.load(record(0x00, 0xFFFF, b"\x01") + END, platform=AVR8)
+        with self.assertRaises(exceptions.ConfigurationError):
+            self.load(record(0x00, 0xFFFF, b"\x01\x02") + END, platform=AVR8)
+        with self.assertRaises(exceptions.ConfigurationError):
+            self.load(
+                record(0x04, 0, b"\x00\x01") + record(0x00, 0, b"\x01") + END,
+                platform=AVR8,
+            )
         eeprom = record(0x04, 0, b"\x00\x81") + record(0x00, 0, b"\x01") + END
         with self.assertRaises(exceptions.ConfigurationError):
             self.load(eeprom, platform=AVR8)
-        with self.assertRaises(exceptions.ConfigurationError):
-            self.load(
-                record(0x04, 0, b"\x00\x01") + record(0x00, 0xFFFF, b"\x01\x02") + END,
-                platform=AVR8,
-            )
 
     def test_bad_checksum_is_refused(self):
         line = record(0x00, 0, b"\x01")
