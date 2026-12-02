@@ -12,6 +12,7 @@ from ghidra.program.model.pcode import Varnode
 from ... import exceptions, platforms, utils
 from ..emulator import Emulator
 from ..hookable import check_hookable_range, ranges_overlap
+from .accesses import InstructionAccesses, direct_accesses, step_direct_accesses
 from .machdefs import GhidraMachineDef
 from .machdefs.machdef import GhidraWrites
 from .typing import AbstractGhidraEmulator
@@ -519,18 +520,9 @@ class GhidraEmulator(AbstractGhidraEmulator):
         # Hooks and the memory map see flat addresses.
         return (space[1] if space is not None else 0) + offset, data
 
-    def _process_write_breakpoint(
-        self,
-        addr_var: Varnode,
-        data_var: Varnode,
-        direct=False,
-        space: typing.Optional[typing.Tuple[typing.Any, int]] = None,
-    ) -> None:
-        self._write_hooks(*self._store_target(addr_var, data_var, direct, space))
-
     def _write_hooks(self, addr: int, data: typing.Any) -> None:
-        # What _process_write_breakpoint does, given the store's flat address
-        # and data.
+        # Check that a write's memory is mapped and run the write hooks, given
+        # its flat address and data, before the write lands.
         self._note_memory_write(addr, len(data))
 
         self._require_mapped(
@@ -614,12 +606,17 @@ class GhidraEmulator(AbstractGhidraEmulator):
             self._process_function_hook(pc)
         else:
             skip = False
+            stepped = False
+            accesses = InstructionAccesses()
             frame = None
             # We need to step individual pcode ops to capture hooks
             # There is an exception-based hooking mechanism,
             # but it's unworkable for SmallWorld's purpose.
             while True:
-                if skip:
+                if stepped:
+                    # The op ran already, around the memory it accesses
+                    stepped = False
+                elif skip:
                     # Skip the next op; it was modeled by a hook
                     skip = False
                     self._thread.skipPcodeOp()
@@ -705,59 +702,33 @@ class GhidraEmulator(AbstractGhidraEmulator):
                         # running the op normally will clobber a custom value
                         # produced by a hook.
                         skip = True
-                elif opcode == op.COPY:
-                    # This is a COPY opcode.
-                    # It's used if copying directly between two varnodes,
-                    # without having to compute an address.
-                    # It could be a
-                    in_var = op.getInputs()[0]
-                    out_var = op.getOutput()
-
-                    in_space = self._mapped_space(
-                        in_var.getAddress().getAddressSpace().getSpaceID()
-                    )
-                    out_space = self._mapped_space(
-                        out_var.getAddress().getAddressSpace().getSpaceID()
-                    )
-
-                    if in_space is not None and out_space is not None:
-                        if self.machdef.address_spaces is None:
-                            # This is a read and write in a single opcode.
-                            # Can't quite handle it; neither can most ISAs.
-                            raise NotImplementedError(
-                                f"RAM-to-RAM copy from {in_var} to {out_var}"
-                            )
-                        # Harvard machines move between their spaces
-                        # directly (8051 `mov direct, direct`).  The read
-                        # handler performs the copy, writing the (possibly
-                        # hooked) data into out_var, and then the write
-                        # hooks see what landed there.
-                        self._process_read_breakpoint(
-                            in_var, out_var, direct=True, space=in_space
-                        )
-                        self._process_write_breakpoint(
-                            out_var, out_var, direct=True, space=out_space
-                        )
-                        skip = True
-                    elif in_space is not None:
-                        # This is a read from memory
-                        self._process_read_breakpoint(
-                            in_var, out_var, direct=True, space=in_space
-                        )
-                        skip = True
-                    elif out_space is not None:
-                        # This is a write to memory.  Write hooks only
-                        # observe, so let the op run and perform the write.
-                        self._process_write_breakpoint(
-                            out_var, in_var, direct=True, space=out_space
-                        )
-
-                    # This is not a memory access.  No need to break
                 elif self.machdef.is_nop_userop(op):
                     skip = True
-                elif self.machdef.userop(op) is not None:
-                    self._run_userop(op)
-                    skip = True
+                else:
+                    # Any other op may read or write memory at a fixed
+                    # address, through a varnode in a mapped space.
+                    reads, write = direct_accesses(op, self._mapped_space)
+                    if self.machdef.userop(op) is not None:
+                        run = self._run_userop
+                    else:
+                        run = None
+                    if reads or write is not None:
+                        step_direct_accesses(
+                            self._thread,
+                            op,
+                            reads,
+                            write,
+                            run,
+                            accesses,
+                            lambda var, space: self._process_read_breakpoint(
+                                var, var, direct=True, space=space
+                            ),
+                            self._write_hooks,
+                        )
+                        stepped = True
+                    elif run is not None:
+                        run(op)
+                        skip = True
 
         if self._tracks_writes:
             self._update_derived_state()
