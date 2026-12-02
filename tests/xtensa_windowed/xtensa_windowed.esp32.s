@@ -27,7 +27,17 @@ main:
     mov     a10, a2
     call8   sum8
     # These tests load at an address the assembler doesn't know, so sum12
-    # follows a call0, which leaves its address in a0.
+    # follows a call0, which leaves its address in a0. ENTRY must be 4-byte
+    # aligned, and GNU as checks: after any 4-byte alignment, three 3-byte
+    # instructions no assembler narrows put the call0 9 bytes on, and sum12
+    # 12. The alignment is jumped over, as an assembler may fill it with
+    # something other than instructions.
+    j       2f
+    .align  4
+2:
+    or      a5, a5, a5
+    or      a5, a5, a5
+    or      a5, a5, a5
     call0   with_sum12
 
 sum12:

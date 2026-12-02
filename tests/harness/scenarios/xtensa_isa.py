@@ -216,12 +216,63 @@ def _fp(x: int) -> int:
     return result ^ _f32(f2) ^ _f32(f4)
 
 
-def _dfpaccel(x: int) -> int:
+def _mac16_halves(x: int) -> int:
+    y = (x >> 16 | x << 16) & _M
+    hl = _s16(x >> 16) * _s16(y)
+    lh = _s16(x) * _s16(y >> 16)
+    # MUL.DA.HL, MUL.DA.LH, MUL.DD.HL, MULA.DA.HL.LDDEC, MULA.DD.LH.LDINC,
+    # MULS.DA.LH
+    accs = [hl, lh, hl, 2 * hl, 2 * hl + lh, 2 * hl]
+    # LDDEC loads x into M1, and LDINC y into M3, leaving the address
+    # register 4 above where it started.
+    return _fold([acc & _M for acc in accs] + [x, y, 4])
+
+
+_MAX = 0x7FFFFFFF
+_MIN = -0x80000000
+
+#: FLOOR.S, CEIL.S, ROUND.S, TRUNC.S and UTRUNC.S at scale 0, then ROUND.S
+#: and UTRUNC.S at scale 1, of each argument's single-precision value. Out
+#: of range, they saturate; a NaN gives the largest result; and UTRUNC.S
+#: converts a negative value as TRUNC.S does.
+_FPCONV = {
+    # 2.5; ROUND.S rounds ties to even.
+    0x40200000: (2, 3, 2, 2, 2, 5, 5),
+    # -46.5
+    0xC23A0000: (-47, -46, -46, -46, -46, -93, -93),
+    # -0.5
+    0xBF000000: (-1, 0, 0, 0, 0, -1, -1),
+    # 3e9
+    0x4F32D05E: (_MAX, _MAX, _MAX, _MAX, 3000000000, _MAX, _M),
+    # -3e9
+    0xCF32D05E: (_MIN,) * 7,
+    # 2**31
+    0x4F000000: (_MAX, _MAX, _MAX, _MAX, 0x80000000, _MAX, _M),
+    # -2**31, in range at scale 0
+    0xCF000000: (_MIN,) * 7,
+    # +infinity
+    0x7F800000: (_MAX, _MAX, _MAX, _MAX, _M, _MAX, _M),
+    # -infinity
+    0xFF800000: (_MIN,) * 7,
+    # NaN
+    0x7FC00000: (_MAX, _MAX, _MAX, _MAX, _M, _MAX, _M),
+}
+
+
+def _fpconv(x: int) -> int:
+    return _fold([result & _M for result in _FPCONV[x]])
+
+
+def _fp_divsqrt(x: int) -> int:
     a = _single(float(_s32(x)))
     result = (_f32(a / 3.0) ^ _f32(math.sqrt(a))) & _M
     result ^= 0x3F800000
     result = (result + 0x40000000) & _M
     return result ^ 0x3F000000
+
+
+def _dfpaccel(x: int) -> int:
+    return _fold([x, x + 1])
 
 
 def _s32c1i(x: int) -> int:
@@ -312,14 +363,18 @@ FAMILIES: dict[str, Family] = {
     "xtensa_minmax": Family(("minmax",), _ESP32, _minmax),
     "xtensa_bool": Family(("bool",), _ESP32, _bool),
     "xtensa_mac16": Family(("mac16",), _ESP32, _mac16),
-    "xtensa_fp": Family(("fp",), _ESP32, _fp, arguments=(0, 5, 37, 0xFFFFFFFB)),
-    "xtensa_dfpaccel": Family(
-        ("dfpaccel",),
+    "xtensa_mac16_halves": Family(
+        ("mac16",),
         _ESP32,
-        _dfpaccel,
-        arguments=(0, 2, 5, 37, 0x12345678),
-        level="Modeled",
+        _mac16_halves,
+        arguments=(0x00030005, 0x12345678, 0xFFFFF123, 0x80027FFF),
     ),
+    "xtensa_fp": Family(("fp",), _ESP32, _fp, arguments=(0, 5, 37, 0xFFFFFFFB)),
+    "xtensa_fpconv": Family(("fp",), _ESP32, _fpconv, arguments=tuple(_FPCONV)),
+    "xtensa_fp_divsqrt": Family(
+        ("fp",), _ESP32, _fp_divsqrt, arguments=(0, 2, 5, 37, 0x12345678)
+    ),
+    "xtensa_dfpaccel": Family(("dfpaccel",), _ESP32, _dfpaccel, level="Registers"),
     "xtensa_s32c1i": Family(("s32c1i",), _ESP32, _s32c1i, arguments=(0, 5, 0x37)),
     "xtensa_threadptr": Family(("threadptr",), _ESP32, _threadptr),
     "xtensa_miscsr": Family(("miscsr",), _ESP32, _miscsr),
@@ -353,10 +408,11 @@ def support_matrix(
         user_options: The options whose instructions compute something.
         models: The options of each processor model, by column heading.
 
-    For each engine, an option is: Yes, Modeled, No-op or Registers (the
+    For each engine, an option is: Yes, No-op or Registers (the
     claim of the families measuring it: Yes for an instruction option,
     Registers for a system option, whose special registers are all SmallWorld
-    models), if every variant of every family measuring it runs; Partial if
+    models, or for an instruction option whose registers are all it models),
+    if every variant of every family measuring it runs; Partial if
     only some do; No if none do; and Untested if no family measures it.
     """
     rows = [[""] + [name for name, _ in MATRIX_ENGINES] + list(models)]

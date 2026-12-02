@@ -14,7 +14,7 @@ minmax,             **Yes**,    **Yes**,    ,         Yes
 bool,               **Yes**,    **Yes**,    ,         Yes
 mac16,              **Yes**,    **Yes**,    ,         Yes
 fp,                 **Yes**,    **Yes**,    ,         Yes
-dfpaccel,           Modeled,    Modeled,    ,         Yes
+dfpaccel,           Registers,  Registers,  ,         Yes
 s32c1i,             **Yes**,    **Yes**,    ,         Yes
 threadptr,          **Yes**,    **Yes**,    ,         Yes
 windowed,           **Yes**,    **Yes**,    ,         Yes

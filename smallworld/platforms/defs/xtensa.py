@@ -37,7 +37,12 @@ class XtensaOption(enum.Enum):
     MINMAX = "minmax"
     BOOLEAN = "bool"
     MAC16 = "mac16"
+    #: The Floating-Point Coprocessor, single precision, with the division
+    #: and square root steps (DIV0.S, MKDADJ.S, MADDN.S and the rest).
     FP = "fp"
+    #: The ESP32's double-precision floating-point acceleration: the user
+    #: registers F64R_LO, F64R_HI and F64S, and instructions (F64ADDC,
+    #: F64ITER and others) that only Cadence documents and no decoder knows.
     DFPACCEL = "dfpaccel"
     S32C1I = "s32c1i"
     THREADPTR = "threadptr"
@@ -177,6 +182,8 @@ def xtensa_option_registers(
         return ("acclo", "acchi", "m0", "m1", "m2", "m3")
     if option is XtensaOption.FP:
         return _levels("f", 0, 15) + ("fcr", "fsr")
+    if option is XtensaOption.DFPACCEL:
+        return ("f64r_lo", "f64r_hi", "f64s")
     if option is XtensaOption.S32C1I:
         return ("scompare1", "atomctl")
     if option is XtensaOption.THREADPTR:
@@ -272,7 +279,14 @@ XTENSA_SPECIAL_REGISTERS = {
 }
 
 #: User register numbers, and the SmallWorld registers that hold them.
-XTENSA_USER_REGISTERS = {231: "threadptr", 232: "fcr", 233: "fsr"}
+XTENSA_USER_REGISTERS = {
+    231: "threadptr",
+    232: "fcr",
+    233: "fsr",
+    234: "f64r_lo",
+    235: "f64r_hi",
+    236: "f64s",
+}
 
 _M32 = 0xFFFFFFFF
 
@@ -564,16 +578,22 @@ def xtensa_rsil(access: XtensaAccess, level: int) -> typing.Any:
     return old
 
 
+_UNNAMED_USER_REGISTERS = {"f64r_lo": 234, "f64r_hi": 235, "f64s": 236}
+
+
 def xtensa_sleigh_register(name: str) -> str:
     """The name Ghidra's Xtensa language gives SmallWorld's register ``name``.
 
     Mostly SmallWorld's name in upper case.  Ghidra's language puts INTERRUPT
     at special register 225; 226, which it calls INTSET, is INTERRUPT when
     read.  The physical address registers live in its user registers 0-63,
-    which no Xtensa SmallWorld supports has.
+    which no Xtensa SmallWorld supports has; and F64R_LO, F64R_HI and F64S,
+    which it doesn't name, in its user registers 234-236.
     """
     if name == "interrupt":
         return "INTSET"
+    if name in _UNNAMED_USER_REGISTERS:
+        return f"user{_UNNAMED_USER_REGISTERS[name]}"
     if name in ("windowbase", "windowstart"):
         return "Window" + name[len("window") :].capitalize()
     if name.startswith("ar"):

@@ -1033,20 +1033,28 @@ says anything else.
     :header-rows: 1
     :stub-columns: 1
 
-- **Yes:** the option's instructions are tested and emulated.
-- **Registers:** a system option. SmallWorld holds its special registers, and
-  RSR, WSR, XSR and RSIL work on them, but it takes no exceptions or
-  interrupts, its timers don't count, and it has no debug hardware: the
-  registers hold what is written to them.
-- **Modeled:** the ESP32's division and square root acceleration (LLVM's
-  ``dfpaccel``). The hardware's instructions give approximations and partial
-  results, which only Cadence's manuals document; SmallWorld models them as
-  QEMU does, so that the toolchain's division and square root sequences
-  (libgcc's ``__divsf3`` and ``__ieee754_sqrtf``) give correctly rounded
-  results. The individual instructions don't give the hardware's
+- **Yes:** the option's instructions are tested and emulated. For ``fp``,
+  one group is modeled rather than emulated: the division and square root
+  steps (DIV0.S, SQRT0.S, RECIP0.S, RSQRT0.S, NEXP01.S, MKDADJ.S, MKSADJ.S,
+  ADDEXP.S, ADDEXPM.S, CONST.S, MADDN.S and DIVN.S). The hardware's steps give
+  approximations and partial results, which only Cadence's manuals document;
+  SmallWorld models them as QEMU does, so that the toolchain's division and
+  square root sequences (libgcc's ``__divsf3`` and ``__ieee754_sqrtf``) give
+  correctly rounded results. The individual steps don't give the hardware's
   intermediate values: MKDADJ.S divides, MKSADJ.S takes the square root,
   RECIP0.S and RSQRT0.S are exact, ADDEXPM.S moves, and DIV0.S, SQRT0.S,
   NEXP01.S, ADDEXP.S, MADDN.S and DIVN.S do nothing.
+- **Registers:** SmallWorld holds the option's registers, and the instructions
+  that read and write them work, but nothing else of the option is emulated:
+  the registers hold what is written to them. For a system option, RSR, WSR,
+  XSR and RSIL work on its special registers, but SmallWorld takes no
+  exceptions or interrupts, its timers don't count, and it has no debug
+  hardware. For ``dfpaccel``, the ESP32's double-precision floating-point
+  acceleration, RUR and WUR work on its user registers F64R_LO, F64R_HI and
+  F64S, but its instructions (F64ADDC, F64ITER and the rest), which only
+  Cadence documents, aren't decoded. The ESP32 toolchain's double-precision
+  arithmetic (libgcc's ``__adddf3``, ``__muldf3`` and ``__divdf3``) doesn't
+  use them.
 - **No-op:** region protection. SmallWorld enforces no protection, so writing
   and invalidating protection entries does nothing; reading or probing them
   is unsupported.
@@ -1070,16 +1078,26 @@ both processor models on angr and on Ghidra**, with these limits:
   loads one as ``xtensa`` unless the harness asks for a processor model's
   platform.
 - Ghidra's language gets several instructions wrong for emulation, which
-  SmallWorld fixes in both emulators (see ``nix/patches/ghidra-xtensa.patch``
-  for the list). The Ghidra emulator needs SmallWorld's build of Ghidra,
-  which applies that patch; with a stock Ghidra those instructions run as
-  the stock language says.
+  SmallWorld patches in both emulators' copies of it
+  (``nix/patches/ghidra-xtensa.patch`` lists them, and
+  ``nix/patches/pypcode-xtensa.patch`` makes the same fixes to pypcode's
+  copy, which angr uses). Both patches come with SmallWorld's Nix build. With
+  a stock Ghidra or pypcode, such as one installed from PyPI, those
+  instructions run as the stock language says; angr logs a warning when its
+  pypcode is unpatched.
 - The MAC16 accumulator keeps 64 bits, not 40; ACCHI reads the top 8 of 40,
   sign-extended, as the hardware's does.
-- angr runs special and user register accesses, register window rotations,
-  zero-overhead loops and the fixed instructions in Python, one instruction
-  per block; those with a symbolic operand they need concrete, such as
-  WindowBase or a floating-point operand, raise ``SymbolicValueError``.
+- angr runs special and user register accesses, register window rotations
+  and zero-overhead loops in Python, one instruction per block; those with a
+  symbolic operand they need concrete, such as WindowBase, raise
+  ``SymbolicValueError``.
+- On big-endian ``xtensa``, angr refuses special and user register accesses
+  and register window rotations with ``EmulationError``: the Python that runs
+  them decodes the little-endian encoding only, and big-endian Xtensa places
+  each instruction field differently. Little-endian Xtensa, which every ESP
+  chip is, is unaffected, as is big-endian Xtensa on Ghidra. No test covers
+  big-endian Xtensa, because no assembler SmallWorld builds tests with
+  produces it.
 
 **Register Windows:** Some ISAs - SPARC64 and the Xtensa Windowed Register
 option - save and restore call frames by changing how the general purpose

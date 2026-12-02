@@ -17298,12 +17298,23 @@ class XtensaTests(unittest.TestCase):
     def test_processor_registers_follow_options(self):
         esp32 = self.xtensa.XtensaESP32.registers
         esp8266 = self.xtensa.XtensaESP8266.registers
-        for name in ("f15", "b15", "acchi", "windowstart", "ar63", "lcount", "epc7"):
+        for name in (
+            "f15",
+            "b15",
+            "acchi",
+            "windowstart",
+            "ar63",
+            "lcount",
+            "epc7",
+            "f64r_hi",
+        ):
             self.assertIn(name, esp32)
             self.assertNotIn(name, esp8266)
         self.assertIn("litbase", esp8266)
         self.assertNotIn("litbase", esp32)
         self.assertEqual(esp32["b0"].size, 1)
+        # Ghidra's language doesn't name the dfpaccel user registers.
+        self.assertEqual(self.xtensa.xtensa_sleigh_register("f64s"), "user236")
 
     def test_esp32_cpu_resets_window_state(self):
         platform = platforms.Platform(
@@ -17398,6 +17409,114 @@ class XtensaTests(unittest.TestCase):
         for platform_def in (self.xtensa.XtensaESP32, self.xtensa.XtensaESP8266):
             for name in platform_def.option_registers:
                 self.assertIn(self.xtensa.xtensa_sleigh_register(name), sleigh, name)
+
+
+class XtensaBigEndianAngrTests(unittest.TestCase):
+    """angr decodes little-endian Xtensa instructions only, so on big-endian
+    Xtensa it must leave every instruction to the language's p-code, and
+    refuse those it runs itself."""
+
+    platform = platforms.Platform(
+        platforms.Architecture.XTENSA, platforms.Byteorder.BIG
+    )
+
+    def _run(self, code):
+        emu = emulators.AngrEmulator(self.platform)
+        emu.map_memory(0x1000, 0x1000)
+        emu.write_code(0x1000, code)
+        for i in range(16):
+            emu.write_register(f"a{i}", 0x1000 * i + 0x34)
+        emu.write_register("sar", 0x11)
+        emu.write_register("pc", 0x1000)
+        emu.add_exit_point(0x1000 + len(code))
+        try:
+            emu.run()
+        except exceptions.EmulationStop:
+            pass
+        return emu
+
+    def test_core_instructions_are_not_fixed(self):
+        # addi a5, a3, 1: op0 5 in little-endian's place would be CALL8
+        emu = self._run(bytes.fromhex("253c01"))
+        self.assertEqual(emu.read_register("a5"), 0x3035)
+        self.assertEqual(emu.read_register("a8"), 0x8034)
+        # addi a4, a3, 1: op0 4 in little-endian's place would be MAC16
+        emu = self._run(bytes.fromhex("243c01"))
+        self.assertEqual(emu.read_register("a4"), 0x3035)
+
+    def test_special_registers_are_refused(self):
+        # rsr a2, sar
+        with self.assertRaises(exceptions.EmulationError) as raised:
+            self._run(bytes.fromhex("020330"))
+        self.assertIn("big-endian", str(raised.exception))
+
+
+class XtensaAngrFunctionHookTests(unittest.TestCase):
+    """angr runs a function hook instead of the function's code, so none of
+    the Xtensa fixes for that code may run after the hook."""
+
+    platform = platforms.Platform(
+        platforms.Architecture.XTENSA_ESP32, platforms.Byteorder.LITTLE
+    )
+
+    def _run(self, code, exit_point, hook):
+        emu = emulators.AngrEmulator(self.platform)
+        emu.map_memory(0x1000, 0x1000)
+        emu.write_code(0x1000, code)
+        emu.map_memory(0x8000, 0x1000)
+        emu.write_register("sp", 0x8800)
+        emu.write_register("ps", 0)
+        emu.write_register("windowbase", 0)
+        emu.write_register("windowstart", 1)
+        emu.write_register("sar", 0x11)
+        emu.write_register("a2", 0)
+        emu.write_register("pc", 0x1000)
+        emu.hook_function(0x100C, hook)
+        emu.add_exit_point(exit_point)
+        try:
+            emu.run()
+        except exceptions.EmulationStop:
+            pass
+        return emu
+
+    def test_hook_over_special_register_read(self):
+        # movi a3, 5; call0 f; add a2, a2, a3; nop
+        # f: rsr a3, sar; ret
+        code = bytes.fromhex("32a005" "850000" "302280" "f02000" "300303" "800000")
+        emu = self._run(code, 0x1009, lambda e: e.write_register("a2", 42))
+        self.assertEqual(emu.read_register("a3"), 5)
+        self.assertEqual(emu.read_register("a2"), 47)
+
+    def test_hook_over_entry(self):
+        # call0 g; movi a2, 7; nop; nop
+        # g: entry a1, 32; retw
+        code = bytes.fromhex("850000" "22a007" "f02000" "f02000" "364100" "900000")
+        emu = self._run(code, 0x1006, lambda e: None)
+        self.assertEqual(emu.read_register("a2"), 7)
+        self.assertEqual(emu.read_register("sp"), 0x8800)
+        self.assertEqual(emu.read_register("windowbase"), 0)
+        self.assertEqual(emu.read_register("windowstart"), 1)
+
+
+class XtensaAngrLanguageTests(unittest.TestCase):
+    """angr warns when pypcode's Xtensa language lacks SmallWorld's fixes,
+    which nix/patches/pypcode-xtensa.patch makes."""
+
+    def test_unpatched_language_warns(self):
+        from smallworld.emulators.angr.machdefs import xtensa
+
+        language = "Xtensa:LE:32:default"
+        # An instruction no Xtensa language decodes stands in for one the
+        # patch adds.
+        probes = {language: bytes.fromhex("ffffff")}
+        xtensa._check_language.cache_clear()
+        try:
+            with mock.patch.object(xtensa, "_PATCHED_PROBES", probes):
+                with self.assertLogs(xtensa.logger, "WARNING") as logs:
+                    xtensa._check_language(language)
+        finally:
+            xtensa._check_language.cache_clear()
+        self.assertIn("unpatched", logs.output[0])
 
 
 class XtensaSupportMatrixTests(unittest.TestCase):
