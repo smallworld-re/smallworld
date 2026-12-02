@@ -95,6 +95,51 @@ skipped:
     sez
     in      r14, 0x3f
 
+    ; adc's V depends on the carry in, and adiw's on its operand; H is the
+    ; carry or borrow from bit 3.  SREG after each lands at data[0x140+].
+    out     0x3f, r1
+    ldi     r16, 0xff
+    ldi     r17, 0x80
+    adc     r16, r17        ; 0xff + 0x80: C, V, S
+    in      r16, 0x3f
+    sts     0x0140, r16
+    out     0x3f, r1
+    sec
+    ldi     r16, 0x7f
+    ldi     r17, 0
+    adc     r16, r17        ; 0x7f + 0 + 1: H, V, N
+    in      r16, 0x3f
+    sts     0x0141, r16
+    out     0x3f, r1
+    ldi     r28, 0xff
+    ldi     r29, 0x7f
+    adiw    r28, 1          ; 0x7fff + 1: V, N
+    in      r16, 0x3f
+    sts     0x0142, r16
+    out     0x3f, r1
+    ldi     r16, 0x10
+    subi    r16, 1          ; 0x10 - 1: H
+    in      r16, 0x3f
+    sts     0x0143, r16
+    out     0x3f, r1
+    sec
+    ldi     r16, 0x1f
+    ldi     r17, 0x0f
+    cpc     r16, r17        ; 0x1f - 0x0f - 1: H, from the carry in
+    in      r16, 0x3f
+    sts     0x0144, r16
+    out     0x3f, r1
+    ldi     r16, 1
+    neg     r16             ; 0 - 1: H, S, N, C
+    in      r16, 0x3f
+    sts     0x0145, r16
+    out     0x3f, r1
+    ldi     r16, 0x08
+    ldi     r17, 0x08
+    add     r16, r17        ; 0x08 + 0x08: H
+    in      r16, 0x3f
+    sts     0x0146, r16
+
     ; icall jumps to the word address in Z.
     ldi     r30, pm_lo8(set_r15)
     ldi     r31, pm_hi8(set_r15)

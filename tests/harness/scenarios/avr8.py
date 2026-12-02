@@ -12,8 +12,9 @@ addresses memory hooks report: an instruction's register operands are not
 memory accesses, but a load through a pointer that reaches the register file
 is.  It also checks the skip instructions, ``icall``'s word-addressed target,
 and what ``nix/patches/ghidra-avr8.patch`` fixes: the byte order of the
-return address a call pushes, ``fmul``/``fmuls``, and a skip that holds
-only for the instruction straight after the skip instruction.  Run against an
+return address a call pushes, ``fmul``/``fmuls``, a skip that holds only
+for the instruction straight after the skip instruction, V after ``adc``
+and ``adiw``, and H.  Run against an
 unpatched Ghidra, it fails, which makes it the check that the patched
 language loaded (see ``nix/ghidra.nix``).
 """
@@ -120,6 +121,13 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
         "r11:r10 (fmul)": (final_cpu.r11r10.get(), 0x2000),
         "r13:r12 (fmuls)": (final_cpu.r13r12.get(), 0xE000),
         "r14 (in SREG)": (final_cpu.r14.get(), 0x03),
+        "SREG after adc 0xff + 0x80": (data(0x140), 0x19),
+        "SREG after adc 0x7f + 0 + carry": (data(0x141), 0x2C),
+        "SREG after adiw 0x7fff + 1": (data(0x142), 0x0C),
+        "SREG after subi 0x10 - 1": (data(0x143), 0x20),
+        "SREG after cpc 0x1f - 0x0f - carry": (data(0x144), 0x20),
+        "SREG after neg 1": (data(0x145), 0x35),
+        "SREG after add 0x08 + 0x08": (data(0x146), 0x20),
         "r15 (icall)": (final_cpu.r15.get(), 0x77),
         "sp": (final_cpu.sp.get(), 0x8FF),
         "memory writes hooked": (writes, [(AVR8_DATA_BASE + 0x100, b"\x5a")]),

@@ -201,13 +201,22 @@ for ``in`` and ``out``: ``in``/``out`` to SPL, SPH and SREG work, as compilers
 emit them, but a load or store at data addresses 0x5D-0x5F does not reach SP
 or the flags.
 
-Ghidra's AVR8 language is written for decompilation and gets two things
+Ghidra's AVR8 language is written for decompilation and gets some things
 wrong when emulated, so SmallWorld's Nix environment applies
 ``nix/patches/ghidra-avr8.patch`` to both Ghidra's and pypcode's copies:
-calls push their return address high byte first, as the hardware does and
-avr-libc's ``setjmp`` and ``longjmp`` expect, and ``fmul``, ``fmuls`` and
-``fmulsu``, which the stock language leaves unimplemented, run. A Ghidra or
-pypcode without the patch fails the ``avr8_isa`` scenario. ``sleep``, ``wdr``
+
+- calls push their return address high byte first, as the hardware does and
+  avr-libc's ``setjmp`` and ``longjmp`` expect;
+- ``fmul``, ``fmuls`` and ``fmulsu``, which the stock language leaves
+  unimplemented, run;
+- ``cpse``, ``sbrc``, ``sbrs``, ``sbic`` and ``sbis`` skip the next
+  instruction only when it follows them, not again when a branch reaches it;
+- ``adc`` and ``adiw`` set V, and so S, correctly;
+- the instructions that set H (``add``, ``adc``, ``sub``, ``subi``, ``sbc``,
+  ``sbci``, ``cp``, ``cpc``, ``cpi`` and ``neg``) do, which the stock
+  language never does.
+
+A Ghidra or pypcode without the patch fails the ``avr8_isa`` scenario. ``sleep``, ``wdr``
 and ``break`` do nothing, as SmallWorld models no interrupts, watchdog or
 debugger. No C library models or calling convention exist for avr-gcc yet.
 

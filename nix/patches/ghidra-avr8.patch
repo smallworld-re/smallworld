@@ -16,6 +16,11 @@ applied:
   them checks, and nothing clears it: once set, that instruction is skipped
   every time a branch reaches it too.  The hardware skips it only straight
   after the skip instruction, so the check now clears SKIP.
+- ADC computes V from the carry it produces rather than the carry in, and
+  ADIW from its sum rather than its operand, so V and S, which BRLT, BRGE,
+  BRVS and BRVC test, are wrong after them.
+- No instruction sets H: ADD, ADC, SUB, SUBI, SBC, SBCI, CP, CPC, CPI and NEG
+  now set it to the carry or borrow from bit 3.
 
 --- a/Ghidra/Processors/Atmel/data/languages/avr8.sinc
 +++ b/Ghidra/Processors/Atmel/data/languages/avr8.sinc
@@ -72,7 +77,35 @@ applied:
  }
  
  @endif
-@@ -439,8 +452,13 @@
+@@ -391,8 +404,19 @@
+ 	setSflag();
+ }
+ 
++# H is the carry from bit 3 of an addition, and the borrow from bit 3 of a
++# subtraction.
++macro setHalfCarry(a,b,c) {
++	$(Hflag) = ((a & 0xf) + (b & 0xf) + c) > 0xf;
++}
++
++macro setHalfBorrow(a,b,c) {
++	$(Hflag) = (a & 0xf) < ((b & 0xf) + c);
++}
++
+ macro doSubtract(pre,sub,res) {
+ 	local x = pre - sub;
++	setHalfBorrow(pre,sub,0);
+ 	$(Vflag) = sborrow(pre,sub);
+ 	$(Cflag) = (pre < sub);
+ 	setResultFlags(x);
+@@ -405,6 +429,7 @@
+ 	local subCarry = sub + $(Cflag);
+ 	local x = pre - subCarry;
+ 	local oldZflag = $(Zflag);
++	setHalfBorrow(pre,sub,$(Cflag));
+ 	$(Vflag) = sborrow(pre,sub) ^^ sborrow(partial, $(Cflag));
+ 	$(Cflag) = (pre < sub) || (partial < $(Cflag));
+ 	setResultFlags(x);
+@@ -439,8 +464,13 @@
  # This next line is a NOP except for the phase, which is never really checked.
  # A better fix may be to use -l, and ensure phase=1 is checked on the base constructors.
  :^instruction                    is phase=0 & useSkipCond=0 & instruction [ phase=1; ] { build instruction; }
@@ -87,7 +120,47 @@ applied:
  	build instruction;
  }
  
-@@ -798,9 +816,28 @@
+@@ -560,15 +590,19 @@
+ @endif
+ # Rd,Rr
+ :adc RdFull,RrFull               is phase=1 & ophi6=0x7 & RdFull & RrFull {
+-	local res = RdFull + RrFull + $(Cflag);
+-	$(Cflag) = carry(RdFull, RrFull) || carry(RdFull + RrFull, $(Cflag));
+-	$(Vflag) = scarry(RdFull, RrFull) ^^ scarry(RdFull + RrFull, $(Cflag));
++	# V, like C, depends on the carry in, not the carry out.
++	local c = $(Cflag);
++	local res = RdFull + RrFull + c;
++	setHalfCarry(RdFull,RrFull,c);
++	$(Cflag) = carry(RdFull, RrFull) || carry(RdFull + RrFull, c);
++	$(Vflag) = scarry(RdFull, RrFull) ^^ scarry(RdFull + RrFull, c);
+ 	setResultFlags(res);
+ 	RdFull = res;
+ }
+ # Rd,Rr
+ :add RdFull,RrFull               is phase=1 & ophi6=0x3 & RdFull & RrFull {
+ 	local res = RdFull + RrFull;
++	setHalfCarry(RdFull,RrFull,0);
+ 	$(Cflag) = carry(RdFull,RrFull);
+ 	$(Vflag) = scarry(RdFull,RrFull);
+ 	setResultFlags(res);
+@@ -579,7 +613,7 @@
+ 	local pre = Rdw2;
+ 	Rdw2 = Rdw2 + zext(K6);
+ 	$(Cflag) = carry(pre,zext(K6));
+-	$(Vflag) = scarry(Rdw2,zext(K6));
++	$(Vflag) = scarry(pre,zext(K6));
+ 	setResultFlags(Rdw2);
+ }
+ # and Rd,Rr
+@@ -689,6 +723,7 @@
+ }
+ :cp RdFull,RrFull                is phase=1 & ophi6=0x05 & RdFull & RrFull {
+ 	local x = RdFull - RrFull;
++	setHalfBorrow(RdFull,RrFull,0);
+ 	$(Cflag) = (RdFull < RrFull);
+ 	$(Vflag) = sborrow(RdFull,RrFull);
+ 	setResultFlags(x);
+@@ -798,9 +833,28 @@
  }
  
  # Manual uses fmul.  I prefer fracmul to distinguish from floating point
@@ -119,3 +192,13 @@ applied:
  
  :icall                           is phase=1 & ophi16=0x9509 {
  	ptr:$(PCBYTESIZE) = inst_next >> 1;
+@@ -982,6 +1036,9 @@
+ }
+ :neg RdFull                      is phase=1 & ophi7=0x4a & oplow4=1 & RdFull {
+ 	RdFull = -RdFull;
++	# 0 - Rd borrows from bit 3 unless Rd's low nibble, and so the
++	# result's, is 0.
++	$(Hflag) = (RdFull & 0xf) != 0;
+ 	$(Vflag) = (RdFull == 0x80);
+ 	$(Cflag) = (RdFull != 0);
+ 	setResultFlags(RdFull);
