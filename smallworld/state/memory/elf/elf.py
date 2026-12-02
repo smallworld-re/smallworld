@@ -970,42 +970,40 @@ class ElfExecutable(Executable):
                         ]
                     )
 
+            if section.type == SHT_NOBITS:
+                # .bss occupies no file space; its offset is just where it
+                # would go, and the bytes there belong to something else.
+                contents = b"\0" * section.original_size
+            else:
+                contents = image[
+                    section.file_offset : section.file_offset + section.original_size
+                ]
+                if len(contents) < section.original_size:
+                    raise ConfigurationError(
+                        f"Section {section.name} runs past the end of the file"
+                    )
+
             if (section.flags & SHF_EXECINSTR) != 0:
                 # Section is executable
                 skew = len(text) % section.alignment
                 if skew != 0:
                     text.extend(b"\0" * (section.alignment - skew))
                 section_text_offsets[index] = len(text)
-                text.extend(
-                    image[
-                        section.file_offset : section.file_offset
-                        + section.original_size
-                    ]
-                )
+                text.extend(contents)
             elif (section.flags & SHF_WRITE) != 0:
                 # Section is writable
                 skew = len(data) % section.alignment
                 if skew != 0:
                     data.extend(b"\0" * (section.alignment - skew))
                 section_data_offsets[index] = len(data)
-                data.extend(
-                    image[
-                        section.file_offset : section.file_offset
-                        + section.original_size
-                    ]
-                )
+                data.extend(contents)
             else:
                 # Section is read-only
                 skew = len(rodata) % section.alignment
                 if skew != 0:
                     rodata.extend(b"\0" * (section.alignment - skew))
                 section_rodata_offsets[index] = len(rodata)
-                rodata.extend(
-                    image[
-                        section.file_offset : section.file_offset
-                        + section.original_size
-                    ]
-                )
+                rodata.extend(contents)
 
         text_offset = 0
         rodata_offset = self._page_align(text_offset + len(text), up=True)
