@@ -5951,6 +5951,66 @@ class AngrMipsRegisterMapTests(unittest.TestCase):
         self.run_test(platforms.Byteorder.LITTLE)
 
 
+class AngrPcodeBlockLimitTests(unittest.TestCase):
+    """A p-code block is lifted from at most so many bytes - 4096 (see
+    PatchedObjectFactory.block), or angr's 400 for an engine that lifts its
+    own blocks - and pypcode decodes an instruction cut off there with zeros
+    for its missing bytes.  A block ends before such an instruction instead,
+    and the next block decodes it whole."""
+
+    def _run(self, arch, byteorder, code_base, nop, store, data, expected):
+        # nops up to byte 4094, then a store that crosses byte 4096.
+        code = nop * (4094 // len(nop)) + store
+        emu = emulators.AngrEmulator(platforms.Platform(arch, byteorder))
+        emu.map_memory(code_base, 0x2000)
+        emu.map_memory(data, 0x100)
+        emu.write_code(code_base, code)
+        emu.write_register("pc", code_base)
+        emu.add_exit_point(code_base + len(code))
+        emu.run()
+        self.assertEqual(emu.read_memory(data, len(expected)), expected)
+
+    def test_m68k(self):
+        # move.l #0x12345678, (0x2000).l: 10 bytes.
+        self._run(
+            platforms.Architecture.M68K,
+            platforms.Byteorder.BIG,
+            0x10000,
+            bytes.fromhex("4e71"),
+            bytes.fromhex("23fc1234567800002000"),
+            0x2000,
+            bytes.fromhex("12345678"),
+        )
+
+    def test_msp430x(self):
+        # mov #0x1234, &0x0200: 6 bytes.
+        self._run(
+            platforms.Architecture.MSP430X,
+            platforms.Byteorder.LITTLE,
+            0x4000,
+            bytes.fromhex("0343"),
+            bytes.fromhex("b24034120002"),
+            0x0200,
+            bytes.fromhex("3412"),
+        )
+
+    def test_mcs51_lifts_its_own_blocks(self):
+        # The 8051's engine lifts blocks itself, from at most angr's 400
+        # bytes: nops up to byte 399, then `mov 0x30, #0x42` (3 bytes).
+        from smallworld.platforms.defs.mcs51 import MCS51_IDATA_BASE
+
+        code = b"\x00" * 399 + bytes.fromhex("753042")
+        emu = emulators.AngrEmulator(
+            platforms.Platform(platforms.Architecture.MCS51, platforms.Byteorder.BIG)
+        )
+        emu.map_memory(0, 0x1000)
+        emu.write_code(0, code)
+        emu.write_register("pc", 0)
+        emu.add_exit_point(len(code))
+        emu.run()
+        self.assertEqual(emu.read_memory(MCS51_IDATA_BASE + 0x30, 1), b"\x42")
+
+
 class AngrPcodeSubRegisterTests(unittest.TestCase):
     """angr's p-code engine used a register varnode that starts partway into
     its register as if it started at the beginning: a big-endian low byte
