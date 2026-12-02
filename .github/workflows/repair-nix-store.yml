@@ -1,0 +1,52 @@
+name: Repair Nix Store
+# One-off: the smallworld-arc runners' shared Nix store registers the wrong
+# NAR hash for the Ghidra path below, so the Cachix action's push step fails
+# every job that touches it, after its tests pass.  The files on disk are
+# right (they match smallworld.cachix.org); the database is not.
+#
+# Runs on a push to this branch only.  Do not merge.
+on:
+  push:
+    branches: [ci/repair-nix-store]
+  workflow_dispatch:
+
+env:
+  STORE_PATH: /nix/store/f7gc1gyspf5wk83xhdgvyyc44jfd7ph2-ghidra-12.2-smallworld
+
+jobs:
+  Repair:
+    runs-on: smallworld-arc
+    # Several runs, one at a time, so they land on whichever runners pick
+    # them up, in case each node keeps its own store; one at a time so no
+    # two repair a shared store at once.
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        attempt: [1, 2, 3, 4, 5, 6]
+    steps:
+      - name: Where is the store?
+        run: |
+          export PATH="$PATH:/nix/var/nix/profiles/default/bin"
+          echo "runner: $(hostname)  node: ${NODE_NAME:-unknown}  uid: $(id -u)"
+          df -h /nix || true
+          grep -E ' /nix( |/)' /proc/mounts || echo "/nix is not a separate mount"
+          # The same filesystem ID on two runners means they share a store.
+          echo "store filesystem id: $(stat -f -c %i /nix/store)  device: $(stat -c %d /nix/store)"
+
+      - name: Verify, repair if needed, verify again
+        run: |
+          export PATH="$PATH:/nix/var/nix/profiles/default/bin"
+          if [ "$(id -u)" -ne 0 ]; then SUDO="sudo -n"; else SUDO=""; fi
+          if [ ! -e "$STORE_PATH" ]; then
+            echo "$STORE_PATH is not in this runner's store; nothing to do."
+            exit 0
+          fi
+          if $SUDO nix-store --verify-path "$STORE_PATH"; then
+            echo "$STORE_PATH verifies; nothing to do."
+            exit 0
+          fi
+          echo "$STORE_PATH fails verification; repairing."
+          $SUDO nix-store --repair-path "$STORE_PATH"
+          $SUDO nix-store --verify-path "$STORE_PATH"
+          echo "Repaired."
