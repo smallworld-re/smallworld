@@ -151,6 +151,12 @@ AVR8_ADDRESS_SPACES: typing.Tuple[typing.Tuple[str, int, int], ...] = (
 AVR8_CODE_BASE = 0x000000
 AVR8_DATA_BASE = 0x800000
 
+#: Where SmallWorld puts a relocatable object's data sections: in data memory,
+#: past the register file and the I/O registers of every classic part, where
+#: SRAM starts on the ATmega328P and most others.  A linker would put them at
+#: the device's own RAM start.
+AVR8_OBJECT_DATA_ADDRESS = AVR8_DATA_BASE + 0x100
+
 #: Where GNU's AVR tools start putting what is in neither memory: EEPROM at
 #: 0x810000, then fuses at 0x820000, lock bits at 0x830000 and the signature
 #: at 0x840000.  The CPU reaches these through peripherals, not addresses.

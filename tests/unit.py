@@ -17125,6 +17125,76 @@ class AVR8Tests(unittest.TestCase):
             machine.add(exe)
             machine.apply(emu)
 
+    def _object(self, name):
+        path = os.path.join(os.path.dirname(__file__), "elf", name)
+        with open(path, "rb") as f:
+            return state.memory.code.Executable.from_elf(
+                f, platform=self.platform, address=0x1000
+            )
+
+    def test_object_relocations_match_avr_ld(self):
+        # Every relocation avr-as emits, against the values the command in
+        # relocations.avr8.o.s gives avr-ld; avr-ld wrote these bytes.
+        exe = self._object("relocations.avr8.o")
+        for name, value in (
+            ("d", 0x800123),
+            ("f", 0x1040),
+            ("q", 0x15),
+            ("port", 0x1F),
+        ):
+            exe.update_symbol_value(name, value)
+        linked = bytes.fromhex(
+            "03e201e000e800e00ded0eef0fe70fef00e208e000e000ee07ef0fef00e208e0"
+            "05e18d8945968fb3f99a0e94200808c039f42301200820081523018023018000"
+            "e3f07f00"
+        )
+        self.assertEqual(exe.read_bytes(0x1000, len(linked)), linked)
+
+    def test_object_data_goes_in_data_memory(self):
+        # A load or store reaches only data memory; .rodata is there too, as
+        # avr-gcc keeps it in RAM, but PROGMEM data stays with the code.
+        from smallworld.platforms.defs.avr8 import AVR8_OBJECT_DATA_ADDRESS
+
+        exe = self._object("globals.avr8.o")
+        table = exe.get_symbol_value("table")
+        counter = exe.get_symbol_value("counter")
+        buf = exe.get_symbol_value("buf")
+        self.assertEqual(table, AVR8_OBJECT_DATA_ADDRESS)
+        self.assertGreater(counter, table)
+        self.assertGreater(buf, counter)
+        self.assertLess(exe.get_symbol_value("bias"), 0x10000)
+        self.assertEqual(exe.read_bytes(table, 3), b"\x10\x20\x30")
+        self.assertEqual(exe.read_bytes(counter, 2), b"\x05\x00")
+        self.assertEqual(exe.read_bytes(buf, 4), bytes(4))
+
+    def test_object_reaches_its_globals(self):
+        from smallworld.platforms.defs.avr8 import AVR8_DATA_BASE
+
+        for cls in (emulators.GhidraEmulator, emulators.AngrEmulator):
+            exe = self._object("globals.avr8.o")
+            machine = state.Machine()
+            cpu = state.cpus.CPU.for_platform(self.platform)
+            machine.add(cpu)
+            machine.add(exe)
+            stack = state.memory.stack.Stack.for_platform(
+                self.platform, AVR8_DATA_BASE + 0x800, 0x100
+            )
+            stack.push_return_address(0x2000)
+            machine.add(stack)
+            cpu.sp.set(stack.get_pointer() - AVR8_DATA_BASE)
+            cpu.pc.set(exe.get_symbol_value("bump"))
+            cpu.r25r24.set(7)
+            cpu.r1r0.set(0)
+            emu = cls(self.platform)
+            emu.add_exit_point(0x2000)
+            final = machine.emulate(emu).get_cpu()
+            # counter = 5 + 7; table[2] = 0x30; bias = 1.
+            self.assertEqual(final.r25r24.get(), 12 + 0x30 + 1, cls.__name__)
+            counter = exe.get_symbol_value("counter")
+            self.assertEqual(emu.read_memory(counter, 2), b"\x0c\x00", cls.__name__)
+            buf = exe.get_symbol_value("buf")
+            self.assertEqual(emu.read_memory(buf, 1), b"\x0c", cls.__name__)
+
     def test_elf_core_families(self):
         from smallworld.state.memory.elf.elf import _avr_architecture
 

@@ -6,7 +6,7 @@ import lief
 
 from ....exceptions import ConfigurationError
 from ....platforms import Architecture, Byteorder, IsaBit, Platform, PlatformDef
-from ....platforms.defs.avr8 import AVR8_NON_MEMORY_BASE
+from ....platforms.defs.avr8 import AVR8_NON_MEMORY_BASE, AVR8_OBJECT_DATA_ADDRESS
 from ....utils import RangeCollection
 from ...state import BytesValue
 from ..code import Executable
@@ -834,13 +834,20 @@ class ElfExecutable(Executable):
             return alignment
         return 1
 
-    def _is_unloaded_segment(self, phdr) -> bool:
-        # Whether a loadable segment is one the CPU can't address.
+    def _is_avr8(self) -> bool:
         return (
             self.platform is not None
             and self.platform.architecture == Architecture.AVR8
-            and phdr.virtual_address >= AVR8_NON_MEMORY_BASE
         )
+
+    def _in_program_memory(self, section) -> bool:
+        # Whether a relocatable object's data section belongs with its code:
+        # an AVR's PROGMEM data and switch tables, which it reads with lpm.
+        return self._is_avr8() and section.name.startswith((".progmem", ".jumptables"))
+
+    def _is_unloaded_segment(self, phdr) -> bool:
+        # Whether a loadable segment is one the CPU can't address.
+        return self._is_avr8() and phdr.virtual_address >= AVR8_NON_MEMORY_BASE
 
     def _keep_unloaded_segment(self, phdr, image) -> None:
         # Keep a segment the CPU can't address in unloaded_segments, by the
@@ -1056,8 +1063,8 @@ class ElfExecutable(Executable):
                         f"Section {section.name} runs past the end of the file"
                     )
 
-            if (section.flags & SHF_EXECINSTR) != 0:
-                # Section is executable
+            if (section.flags & SHF_EXECINSTR) != 0 or self._in_program_memory(section):
+                # Section is executable, or data kept with the code
                 skew = len(text) % section.alignment
                 if skew != 0:
                     text.extend(b"\0" * (section.alignment - skew))
@@ -1079,8 +1086,15 @@ class ElfExecutable(Executable):
                 rodata.extend(contents)
 
         text_offset = 0
-        rodata_offset = self._page_align(text_offset + len(text), up=True)
-        data_offset = self._page_align(rodata_offset + len(rodata), up=True)
+        if self._is_avr8():
+            # The AVR keeps code and data in separate memories, and a load or
+            # store reaches only data memory, so the data sections go there,
+            # read-only ones too, as avr-gcc keeps them in RAM.
+            rodata_offset = AVR8_OBJECT_DATA_ADDRESS - self.address
+            data_offset = rodata_offset + ((len(rodata) + 15) & ~15)
+        else:
+            rodata_offset = self._page_align(text_offset + len(text), up=True)
+            data_offset = self._page_align(rodata_offset + len(rodata), up=True)
 
         for index in section_text_offsets:
             self._section_offsets[index] = section_text_offsets[index] + text_offset

@@ -953,6 +953,15 @@ sysv/sysv.armv7a_thumb.elf : sysv/sysv.elf.c
 
 armv7a : $(ARMV7A_THUMB_ELFS)
 
+# AVR8 object files, assembled but not linked, for loading relocatable
+# objects: every AVR8 test is assembly, so these come from *.avr8.o.s.
+AVR8_ASM_OBJS := $(patsubst %.avr8.o.s,%.avr8.o,$(wildcard */*.avr8.o.s))
+
+%.avr8.o : %.avr8.o.s
+	$(AVR8_ID)-as $(AVR8_ASFLAGS) $< -o $@
+
+avr8 : $(AVR8_ASM_OBJS)
+
 # **********************
 # *** Global Targets ***
 # **********************
