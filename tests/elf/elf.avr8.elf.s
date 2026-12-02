@@ -35,3 +35,11 @@ _start:
 .Ldone:
     ret
     .size _start, .-_start
+
+    ; EEPROM and fuse settings, as avr-gcc writes EEMEM and FUSES: GNU's
+    ; tools put them past data memory, where the CPU doesn't reach, and the
+    ; loader keeps them aside rather than mapping them.
+    .section .eeprom,"aw",@progbits
+    .byte   7
+    .section .fuse,"aw",@progbits
+    .byte   0xff, 0xde, 0xfd

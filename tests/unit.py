@@ -16959,6 +16959,29 @@ class AVR8Tests(unittest.TestCase):
         self.assertEqual(emu.read_register("pc"), 0xA)
         self.assertEqual(emu.read_register("r18"), 0x42)
 
+    def test_elf_keeps_eeprom_and_fuses_aside(self):
+        # GNU's tools put EEPROM at 0x810000 and fuses at 0x820000, past data
+        # memory; the loader keeps them aside instead of mapping them.
+        from smallworld.platforms.defs.avr8 import AVR8_NON_MEMORY_BASE
+
+        path = os.path.join(os.path.dirname(__file__), "elf", "elf.avr8.elf")
+        with open(path, "rb") as f:
+            with self.assertLogs("smallworld.state.memory.elf.elf", "WARNING") as logs:
+                exe = state.memory.code.Executable.from_elf(f, platform=self.platform)
+        self.assertEqual(
+            exe.unloaded_segments,
+            {".eeprom": (0x810000, b"\x07"), ".fuse": (0x820000, b"\xff\xde\xfd")},
+        )
+        self.assertEqual(len(logs.records), 2)
+        self.assertFalse(exe.bounds.contains_value(AVR8_NON_MEMORY_BASE))
+        for emu in (
+            emulators.GhidraEmulator(self.platform),
+            emulators.AngrEmulator(self.platform),
+        ):
+            machine = state.Machine()
+            machine.add(exe)
+            machine.apply(emu)
+
     def test_elf_core_families(self):
         from smallworld.state.memory.elf.elf import _avr_architecture
 

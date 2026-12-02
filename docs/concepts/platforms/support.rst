@@ -183,7 +183,12 @@ The AVR is a Harvard machine: program memory is addressed in 16-bit words and
 data memory in bytes. SmallWorld lays them side by side in one flat map,
 which ``smallworld.platforms.defs.avr8`` defines: program memory at 0, data
 memory at 0x800000, where GNU's tools put it, so an ELF file's sections load
-where it says. Code addresses are byte addresses, as in ELF files and
+where it says. EEPROM, fuses, lock bits and the signature, which GNU's tools
+put from 0x810000 on, are reached through peripherals SmallWorld does not
+model, so the ELF loader does not map them: it warns, and keeps their bytes in
+``ElfExecutable.unloaded_segments`` for a harness that models them. Firmware
+that reads them sees 0s, or flash bytes for fuses and the signature, and one
+that writes EEPROM waits forever for the write to finish. Code addresses are byte addresses, as in ELF files and
 ``avr-objdump``: ``pc``, exit points, bounds and hooks all count bytes, and
 the emulators convert pc to and from the word address the hardware holds.
 Pointers still hold the CPU's own 16-bit data addresses, so SP of 0x08FF

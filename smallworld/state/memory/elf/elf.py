@@ -6,6 +6,7 @@ import lief
 
 from ....exceptions import ConfigurationError
 from ....platforms import Architecture, Byteorder, IsaBit, Platform, PlatformDef
+from ....platforms.defs.avr8 import AVR8_NON_MEMORY_BASE
 from ....utils import RangeCollection
 from ...state import BytesValue
 from ..code import Executable
@@ -547,6 +548,11 @@ class ElfExecutable(Executable):
         self._file_base = 0
         self._segments: typing.Dict[int, typing.Tuple[int, int]] = dict()
         self._section_offsets: typing.Dict[int, int] = dict()
+        # Loadable segments the CPU can't address, so not mapped, by the
+        # names of their sections, as (address, contents): an AVR image's
+        # EEPROM, fuses, lock bits and signature, which a harness modeling
+        # those peripherals can start from.
+        self.unloaded_segments: typing.Dict[str, typing.Tuple[int, bytes]] = dict()
 
         # Lief struct.
         # We can't keep it around forever, since it's not copyable.
@@ -828,6 +834,29 @@ class ElfExecutable(Executable):
             return alignment
         return 1
 
+    def _is_unloaded_segment(self, phdr) -> bool:
+        # Whether a loadable segment is one the CPU can't address.
+        return (
+            self.platform is not None
+            and self.platform.architecture == Architecture.AVR8
+            and phdr.virtual_address >= AVR8_NON_MEMORY_BASE
+        )
+
+    def _keep_unloaded_segment(self, phdr, image) -> None:
+        # Keep a segment the CPU can't address in unloaded_segments, by the
+        # names of its sections, and say so.
+        names = ", ".join(section.name for section in phdr.sections)
+        name = names or hex(phdr.virtual_address)
+        data = bytes(image[phdr.file_offset : phdr.file_offset + phdr.physical_size])
+        self.unloaded_segments[name] = (phdr.virtual_address, data)
+        log.warning(
+            f"{name} ({len(data)} byte{'' if len(data) == 1 else 's'} at "
+            f"{phdr.virtual_address:#x}) is not "
+            "loaded: the AVR8 reaches EEPROM, fuses, lock bits and its "
+            "signature through peripherals SmallWorld doesn't model; see "
+            "ElfExecutable.unloaded_segments"
+        )
+
     def _virtual_to_physical(self, elf, val: int) -> int:
         for vaddr, (paddr, size) in self._segments.items():
             if val >= vaddr and val < vaddr + size:
@@ -848,6 +877,9 @@ class ElfExecutable(Executable):
             log.debug(f"{phdr}")
             phdr_type = phdr.type.value & 0xFFFFFFFF
             if phdr_type == PT_LOAD:
+                if self._is_unloaded_segment(phdr):
+                    self._keep_unloaded_segment(phdr, image)
+                    continue
                 # Loadable segment
                 # Map its data into memory
                 self._segments[phdr.virtual_address] = (

@@ -151,6 +151,11 @@ AVR8_ADDRESS_SPACES: typing.Tuple[typing.Tuple[str, int, int], ...] = (
 AVR8_CODE_BASE = 0x000000
 AVR8_DATA_BASE = 0x800000
 
+#: Where GNU's AVR tools start putting what is in neither memory: EEPROM at
+#: 0x810000, then fuses at 0x820000, lock bits at 0x830000 and the signature
+#: at 0x840000.  The CPU reaches these through peripherals, not addresses.
+AVR8_NON_MEMORY_BASE = 0x810000
+
 #: Where the general registers sit in data memory, as a flat range.
 AVR8_REGISTER_FILE = (AVR8_DATA_BASE, AVR8_DATA_BASE + len(AVR8_GENERAL_REGISTERS))
 
