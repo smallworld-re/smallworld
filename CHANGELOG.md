@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `AngrEmulator` on TriCore saves and restores the upper context on `call`
+  and `ret` (and `rfe`) through the context save area, as the hardware does.
+  Before, it kept only the return address, so after a `ret` the caller saw
+  the callee's `sp`, `a12`-`a15`, `d8`-`d15` and PSW. A `call` with an empty
+  free list, or a `ret` with no saved context, now raises instead of carrying
+  on, so code that calls functions needs a `TriCoreContextSaveArea`.
 - `GhidraSymbolicEmulator` no longer treats a p-code `STORE` into the
   register space as a memory write, which reported it as an unmapped write or
   ran memory hooks on it.

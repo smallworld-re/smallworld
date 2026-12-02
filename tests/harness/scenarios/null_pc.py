@@ -6,6 +6,7 @@ from typing import Sequence
 
 from .common import (
     PlatformSpec,
+    add_tricore_csa,
     build_specs,
     enroll_triton,
     load_raw_code,
@@ -182,6 +183,7 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
         stack.push_bytes(b"\0" * spec.stack_padding_bytes, None)
     stack.push_integer(spec.fake_return, spec.fake_return_size, "fake return address")
     set_register(cpu, spec.stack_pointer_register, stack.get_pointer() + stack_adjust)
+    add_tricore_csa(smallworld, machine, cpu, arch)
 
     emulator = make_emulator(smallworld, platform, engine)
     if engine == "angr" and isinstance(emulator, smallworld.emulators.AngrEmulator):

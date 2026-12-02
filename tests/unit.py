@@ -6032,7 +6032,7 @@ class TriCoreContextSaveAreaTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 state.memory.TriCoreContextSaveArea(address, size, reserve)
 
-    def test_ghidra_call_saves_to_csa(self):
+    def call_and_return(self, emulator_class):
         # mov d8,0x1111; movh.a a12,0x1234; call f; nop; nop
         # f: mov d8,0x2222; movh.a a12,0x5678; sub.a a10,16; ret
         code = bytes.fromhex(
@@ -6049,7 +6049,8 @@ class TriCoreContextSaveAreaTests(unittest.TestCase):
         cpu.pc.set(0x1000)
         cpu.sp.set(0x7000)
         cpu.psw.set(0xB80)
-        emu = emulators.GhidraEmulator(self.platform)
+        cpu.icr.set(0)
+        emu = emulator_class(self.platform)
         emu.add_exit_point(0x100C)
         machine.emulate(emu)
 
@@ -6058,8 +6059,29 @@ class TriCoreContextSaveAreaTests(unittest.TestCase):
         self.assertEqual(emu.read_register("a12"), 0x12340000)
         self.assertEqual(emu.read_register("sp"), 0x7000)
         self.assertEqual(emu.read_register("fcx"), csa.fcx)
+        self.assertEqual(emu.read_register("pcxi"), 0)
         # The saved context is in the first block: d8 is its fifth word.
         self.assertEqual(emu.read_memory(0x8010, 4), (0x1111).to_bytes(4, "little"))
+
+    def test_angr_call_saves_to_csa(self):
+        self.call_and_return(emulators.AngrEmulator)
+
+    def test_ghidra_call_saves_to_csa(self):
+        self.call_and_return(emulators.GhidraEmulator)
+
+    def test_angr_call_without_csa(self):
+        # call; the free list is empty.
+        code = bytes.fromhex("6d000200" "0000")
+        machine = state.Machine()
+        cpu = state.cpus.CPU.for_platform(self.platform)
+        machine.add(cpu)
+        machine.add(state.memory.code.Executable.from_bytes(code, address=0x1000))
+        cpu.pc.set(0x1000)
+        cpu.fcx.set(0)
+        emu = emulators.AngrEmulator(self.platform)
+        emu.add_exit_point(0x1006)
+        with self.assertRaises(exceptions.EmulationExecExceptionFailure):
+            machine.emulate(emu)
 
 
 class UnicornPPC64InitTests(unittest.TestCase):

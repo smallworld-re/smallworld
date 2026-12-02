@@ -7,6 +7,7 @@ from typing import Any, Mapping, Sequence
 from .common import (
     PlatformSpec,
     StringSource,
+    add_tricore_csa,
     enroll_triton,
     load_raw_code,
     make_emulator,
@@ -631,6 +632,7 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     set_register(cpu, spec.pc_register, code.address + spec.pc_offset)
     stack.push_integer(spec.fake_return, spec.pointer_size, "fake return address")
     set_register(cpu, spec.stack_pointer_register, stack.get_pointer() + stack_adjust)
+    add_tricore_csa(smallworld, machine, cpu, arch)
 
     if not install_tricore_panda_hooking_compatibility(
         arch,
