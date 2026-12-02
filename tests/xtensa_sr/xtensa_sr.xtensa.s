@@ -3,8 +3,14 @@
     # the Exception, Interrupt, High-Priority Interrupt (levels 2 and 3),
     # Timer, Debug, Relocatable Vector and Processor ID options'. SmallWorld
     # holds what is written to them, without the hardware's side effects;
-    # the values written fit each register's fields, so the hardware holds
-    # them too. PRID is read-only, and the harness sets it.
+    # the values written fit each register's fields on both processors
+    # (VECBASE's, for one, is 1 KiB aligned on the ESP32), so the hardware
+    # holds them too. INTSET raises only software interrupts, here 7 and not the
+    # level-triggered 1 and 2, and INTCLEAR clears only software and
+    # edge-triggered ones, not 1. PRID is read-only, and the harness sets
+    # it. Last, SAR and ICOUNTLEVEL are written with bits beyond their
+    # fields, which they drop: SAR keeps 6 bits, which SRL shifts by, and
+    # ICOUNTLEVEL 4.
     # a2 holds the argument on entry and the result on exit.
 sr:
     wsr     a2, epc1
@@ -28,8 +34,7 @@ sr:
     wsr     a3, ibreaka0
     addi    a3, a2, 10
     wsr     a3, dbreaka0
-    movi    a3, 0x200
-    addi    a3, a3, 0x3c
+    movi    a3, 0x240
     slli    a3, a3, 4
     wsr     a3, vecbase
     movi    a3, 5
@@ -42,7 +47,7 @@ sr:
     wsr     a3, intenable
     movi    a3, -1
     wsr     a3, intclear
-    movi    a3, 6
+    movi    a3, 0x86
     wsr     a3, intset
     movi    a3, 2
     wsr     a3, intclear
@@ -117,5 +122,23 @@ sr:
     addx2   a2, a2, a2
     add     a2, a2, a4
     rsr     a3, prid
+    addx2   a2, a2, a2
+    add     a2, a2, a3
+    movi    a3, 0x41
+    wsr     a3, sar
+    movi    a4, 0x100
+    srl     a4, a4
+    addx2   a2, a2, a2
+    add     a2, a2, a4
+    movi    a4, 0x7f
+    xsr     a4, sar
+    addx2   a2, a2, a2
+    add     a2, a2, a4
+    rsr     a3, sar
+    addx2   a2, a2, a2
+    add     a2, a2, a3
+    movi    a3, -1
+    wsr     a3, icountlevel
+    rsr     a3, icountlevel
     addx2   a2, a2, a2
     add     a2, a2, a3

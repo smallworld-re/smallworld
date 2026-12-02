@@ -6,6 +6,7 @@ from ....platforms.defs.xtensa import (
     XtensaESP32,
     XtensaESP8266,
     XtensaIllegalInstruction,
+    xtensa_exchange_special,
     xtensa_instruction_length,
     xtensa_is_loop_instruction,
     xtensa_loop_back,
@@ -30,6 +31,7 @@ class _Access:
 
     def __init__(self, emulator):
         self.emulator = emulator
+        self.platform_def = emulator.platdef
 
     def has(self, name: str) -> bool:
         return name in self.emulator.platdef.registers
@@ -53,6 +55,64 @@ class _Access:
         return value
 
 
+class _Moved:
+    """A register's or memory word's value that mentions a label, which the
+    Xtensa helpers can only move: :class:`_SymbolicAccess` writes it back
+    unchanged, concrete and symbolic. They compute only with values that
+    must be concrete, such as the stack pointer a window spills below."""
+
+    def __init__(self, raw):
+        self.raw = raw
+
+    def _refuse(self, *args):
+        raise exceptions.SymbolicValueError(
+            "Xtensa's Python can move this symbolic value, not compute with it"
+        )
+
+    __add__ = __radd__ = __sub__ = __rsub__ = _refuse
+    __and__ = __rand__ = __or__ = __ror__ = __rshift__ = __lshift__ = _refuse
+
+
+class _SymbolicAccess(_Access):
+    """`XtensaAccess` for the symbolic Ghidra emulator: a value that mentions
+    a label moves whole, through the emulator's raw values."""
+
+    def read(self, name: str):
+        try:
+            return super().read(name)
+        except exceptions.SymbolicValueError:
+            return _Moved(self.emulator.read_register_raw(name))
+
+    def write(self, name: str, value) -> None:
+        if isinstance(value, _Moved):
+            self.emulator.write_register_raw(name, value.raw)
+        else:
+            super().write(name, value)
+
+    def load(self, address: int):
+        try:
+            return super().load(address)
+        except exceptions.SymbolicValueError:
+            return _Moved(self.emulator.read_memory_raw(address & _M32, 4))
+
+    def store(self, address: int, value) -> None:
+        if isinstance(value, _Moved):
+            self.emulator.write_memory_raw(address & _M32, value.raw)
+        else:
+            super().store(address, value)
+
+    def concrete(self, value, what: str) -> int:
+        if isinstance(value, _Moved):
+            raise exceptions.SymbolicValueError(f"{what} is symbolic")
+        return value
+
+
+def _access(emulator) -> _Access:
+    if hasattr(emulator, "read_register_raw"):
+        return _SymbolicAccess(emulator)
+    return _Access(emulator)
+
+
 def _instruction(emulator) -> int:
     return int.from_bytes(emulator.current_instruction_bytes(), "little")
 
@@ -65,9 +125,16 @@ def _illegal(emulator, error: XtensaIllegalInstruction):
 def _userop(function) -> Userop:
     def userop(emulator, mnemonic: str, args: typing.Sequence[int]):
         try:
-            return function(_Access(emulator), _instruction(emulator), args)
+            result = function(_access(emulator), _instruction(emulator), args)
         except XtensaIllegalInstruction as e:
             raise _illegal(emulator, e) from e
+        if isinstance(result, _Moved):
+            # A userop's result goes to the p-code as a number.
+            raise exceptions.SymbolicValueError(
+                f"{mnemonic} reads a symbolic register, which this emulator's "
+                "userops can't return"
+            )
+        return result
 
     return userop
 
@@ -85,9 +152,7 @@ def _wsr(access, instruction, args):
 @_userop
 def _xsr(access, instruction, args):
     number = xtensa_rsr_fields(instruction)[0]
-    old = xtensa_read_special(access, number)
-    xtensa_write_special(access, number, args[-1])
-    return old
+    return xtensa_exchange_special(access, number, args[-1])
 
 
 @_userop
@@ -208,36 +273,31 @@ class XTensaESP32MachineDef(XTensaELMachineDef):
         **{name: xtensa_sleigh_register(name) for name in XtensaESP32.option_registers},
     }
 
-    def __init__(self):
-        super().__init__()
-        # (address, length, is a loop instruction) of the last instruction.
-        self._previous: typing.Optional[typing.Tuple[int, int, bool]] = None
-
-    def before_instruction(self, emulator) -> None:
-        """Close a zero-overhead loop.
+    def after_instruction(self, emulator, address: int, fell_through: bool) -> None:
+        """Close a zero-overhead loop, as the instruction that just ran
+        reaches its end.
 
         Ghidra's language loops back through the SLEIGH context that LOOP
         sets at LEND, which its emulator doesn't keep; see
-        :func:`xtensa_loop_back`.
+        :func:`xtensa_loop_back`. Doing it here, rather than before the
+        next instruction, means the emulator never stops at LEND, an exit
+        point or past a bound, while the loop still has iterations to run.
         """
-        pc = emulator.read_register("pc")
-        if self._previous is not None:
-            address, length, was_loop = self._previous
-            exception_mode = bool(emulator.read_register("ps") & 0x10)
-            target = xtensa_loop_back(
-                _Access(emulator), pc, address + length, was_loop, exception_mode
-            )
-            if target is not None:
-                emulator.write_register("pc", target)
-                pc = target
-        try:
-            data = emulator.read_memory_content(pc, 2)
-        except Exception:
-            # Unmapped; the fetch will fail.
-            self._previous = None
+        if not fell_through:
+            # A branch to LEND leaves the loop.
             return
-        self._previous = (
+        data = emulator.read_memory_content(address, 2)
+        end = address + xtensa_instruction_length(data[0])
+        pc = emulator.read_register("pc")
+        if pc != end:
+            return
+        exception_mode = bool(emulator.read_register("ps") & 0x10)
+        target = xtensa_loop_back(
+            _access(emulator),
             pc,
-            xtensa_instruction_length(data[0]),
+            end,
             xtensa_is_loop_instruction(data),
+            exception_mode,
         )
+        if target is not None:
+            emulator.write_register("pc", target)

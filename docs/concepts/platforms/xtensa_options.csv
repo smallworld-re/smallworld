@@ -27,5 +27,5 @@ debug,              Registers,  Registers,  Yes,      Yes
 prid,               Registers,  Registers,  Yes,      Yes
 rvector,            Registers,  Registers,  Yes,      Yes
 regprotect,         No-op,      No-op,      Yes,      Yes
-dcache,             Untested,   Untested,   ,         Yes
+dcache,             Registers,  Registers,  ,         Yes
 coprocessor,        Registers,  Registers,  ,         Yes

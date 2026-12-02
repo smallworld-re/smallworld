@@ -94,6 +94,13 @@ class _XTensaProcessor(XTensaEL):
             # The reset state: the running frame starts at window 0.
             self.windowbase.set(0)
             self.windowstart.set(1)
+        if hasattr(self, "interrupt"):
+            # Nothing is pending at reset, and no device holds a line.
+            self.interrupt.set(0)
+        if hasattr(self, "configid0"):
+            # Hardwired; a harness may set others, as for another revision.
+            self.configid0.set(self._platform_def.config_ids[0])
+            self.configid1.set(self._platform_def.config_ids[1])
 
 
 class XTensaESP8266(_XTensaProcessor):

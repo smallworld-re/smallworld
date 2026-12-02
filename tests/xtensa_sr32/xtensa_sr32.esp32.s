@@ -1,7 +1,11 @@
     .text
     # The ESP32's special registers beyond those of xtensa_sr: interrupt
     # levels 4 to 7, a second and third timer, a second instruction and data
-    # breakpoint, and the Coprocessor and Conditional Store options'.
+    # breakpoint, and the Coprocessor and Conditional Store options'. Last,
+    # PS, WINDOWBASE, WINDOWSTART, CPENABLE, ATOMCTL, VECBASE, EXCCAUSE,
+    # EPS2, DBREAKC0 and IBREAKENABLE are written with every bit set, and
+    # keep only their fields' bits. MEMCTL, the dcache option's register (the
+    # core has no caches), is written 1 and read back.
     # a2 holds the argument on entry and the result on exit.
 sr32:
     wsr     a2, epc4
@@ -93,5 +97,69 @@ sr32:
     addx2   a2, a2, a2
     add     a2, a2, a3
     rsr     a3, atomctl
+    addx2   a2, a2, a2
+    add     a2, a2, a3
+    movi    a4, -1
+    wsr     a4, ps
+    rsr     a3, ps
+    addx2   a2, a2, a2
+    add     a2, a2, a3
+    wsr     a4, windowbase
+    rsr     a3, windowbase
+    addx2   a2, a2, a2
+    add     a2, a2, a3
+    wsr     a4, windowstart
+    rsr     a3, windowstart
+    addx2   a2, a2, a2
+    add     a2, a2, a3
+    wsr     a4, cpenable
+    rsr     a3, cpenable
+    addx2   a2, a2, a2
+    add     a2, a2, a3
+    wsr     a4, atomctl
+    rsr     a3, atomctl
+    addx2   a2, a2, a2
+    add     a2, a2, a3
+    wsr     a4, vecbase
+    rsr     a3, vecbase
+    addx2   a2, a2, a2
+    add     a2, a2, a3
+    wsr     a4, exccause
+    rsr     a3, exccause
+    addx2   a2, a2, a2
+    add     a2, a2, a3
+    wsr     a4, eps2
+    rsr     a3, eps2
+    addx2   a2, a2, a2
+    add     a2, a2, a3
+    wsr     a4, dbreakc0
+    rsr     a3, dbreakc0
+    addx2   a2, a2, a2
+    add     a2, a2, a3
+    wsr     a4, ibreakenable
+    rsr     a3, ibreakenable
+    addx2   a2, a2, a2
+    add     a2, a2, a3
+    movi    a4, 1
+    wsr     a4, memctl
+    rsr     a3, memctl
+    addx2   a2, a2, a2
+    add     a2, a2, a3
+    # MMID: written, to no effect; CONFIGID0: written, to no effect, and
+    # read with CONFIGID1. (wsr a4, mmid: the assemblers don't know MMID.)
+    .byte   0x40, 0x59, 0x13
+    wsr     a4, configid0
+    rsr     a3, configid0
+    addx2   a2, a2, a2
+    add     a2, a2, a3
+    rsr     a3, configid1
+    addx2   a2, a2, a2
+    add     a2, a2, a3
+    # EXPSTATE, written and read back. (wur a3, expstate and rur a3,
+    # expstate: the assemblers don't know EXPSTATE.)
+    movi    a3, 0x5a5
+    .byte   0x30, 0xe6, 0xf3
+    movi    a3, 0
+    .byte   0x60, 0x3e, 0xe3
     addx2   a2, a2, a2
     add     a2, a2, a3

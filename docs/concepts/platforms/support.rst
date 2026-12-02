@@ -1046,7 +1046,13 @@ says anything else.
   NEXP01.S, ADDEXP.S, MADDN.S and DIVN.S do nothing.
 - **Registers:** SmallWorld holds the option's registers, and the instructions
   that read and write them work, but nothing else of the option is emulated:
-  the registers hold what is written to them. For a system option, RSR, WSR,
+  the registers hold what is written to them, less any bits outside their
+  fields, which WSR and XSR drop as the hardware does (for example, SAR keeps
+  6 bits, and the ESP8266's PS has no window fields). Each processor's
+  register widths are its core configuration's, from Espressif's toolchain. INTSET raises only software interrupts
+  and INTCLEAR clears only software and edge-triggered ones, by each chip's
+  interrupt types; INTERRUPT is 0 at reset, and a harness that wants an
+  external interrupt pending sets it directly. For a system option, RSR, WSR,
   XSR and RSIL work on its special registers, but SmallWorld takes no
   exceptions or interrupts, its timers don't count, and it has no debug
   hardware. For ``dfpaccel``, the ESP32's double-precision floating-point
@@ -1058,12 +1064,22 @@ says anything else.
 - **No-op:** region protection. SmallWorld enforces no protection, so writing
   and invalidating protection entries does nothing; reading or probing them
   is unsupported.
-- **Untested:** the data cache operations, which SmallWorld runs as no-ops.
-  No assembler SmallWorld builds tests with accepts them for the ESP32.
+- ``dcache`` is LLVM's name for what, on the ESP32, is only the MEMCTL
+  special register: the ESP32's core has no data or instruction cache, and
+  none of the cache instructions (DHI, DII and the rest), as Espressif's core
+  configuration says. SmallWorld holds MEMCTL's one bit, the loop buffer's
+  enable.
 
 With every option of the ESP8266 and the ESP32 measured, **SmallWorld supports
 both processor models on angr and on Ghidra**, with these limits:
 
+- Each model also has the registers its core has beyond its options, as
+  Espressif's configuration lists them. CONFIGID0 and CONFIGID1 read the
+  configuration IDs Espressif publishes (for the ESP32, its
+  ``esp32_v3_49_prod`` core); another silicon revision may report others,
+  which a harness can set. WSR MMID, which only feeds a trace port, and WSR
+  CONFIGID0 do nothing. The ESP32's EXPSTATE user register holds what is
+  written to it.
 - Nothing refuses an instruction of an option a model lacks: the language
   decodes them all, so ESP8266 code using an ESP32-only instruction runs.
   Special and user registers are the exception: accessing one the model
@@ -1090,6 +1106,14 @@ both processor models on angr and on Ghidra**, with these limits:
 - angr runs special and user register accesses, register window rotations
   and zero-overhead loops in Python, one instruction per block; those with a
   symbolic operand they need concrete, such as WindowBase, raise
+  ``SymbolicValueError``. So does S32C1I when its comparison is symbolic: it
+  stores only if the comparison succeeds, a branch within the instruction
+  that angr follows only when it is concrete. Conditional moves (MOVEQZ,
+  MOVT and the rest) give a symbolic result for a symbolic condition.
+- On the symbolic Ghidra emulator, register window rotation moves values
+  that mention a label unchanged, between the registers and, spilled, the
+  stack; the stack pointer it spills below, and the return address RETW
+  reads its call increment from, must be concrete, or it raises
   ``SymbolicValueError``.
 - On big-endian ``xtensa``, angr refuses special and user register accesses
   and register window rotations with ``EmulationError``: the Python that runs
@@ -1116,8 +1140,11 @@ callee's window overlaps, at ENTRY, so the stack may hold spills the hardware
 wouldn't have made yet. Spilling the outermost frame reads its caller's stack
 pointer from 12 bytes below its own stack pointer, which an RTOS sets up when
 it starts a task; a harness must too, if the program calls deeper than the
-registers hold. MOVSP doesn't force a spill, and ROTW and the window
-exception returns (RFWO, RFWU) are unsupported.
+registers hold. MOVSP moves the stack pointer as the hardware and its Alloca
+exception handler do together: if the caller's frame has been spilled, it
+moves the caller's saved a0-a3 from below the old stack pointer to below the
+new one, where RETW will look for them. ROTW and the window exception returns
+(RFWO, RFWU) are unsupported.
 
 Floating Point and Vector Support
 ---------------------------------

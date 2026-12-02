@@ -19,7 +19,7 @@ from ....platforms.defs.xtensa import (
     XtensaESP32,
     XtensaESP8266,
     XtensaIllegalInstruction,
-    xtensa_instruction_length,
+    xtensa_exchange_special,
     xtensa_is_loop_instruction,
     xtensa_loop_back,
     xtensa_read_special,
@@ -66,6 +66,10 @@ class _XtensaBehaviorFactory(FloatBehaviorFactory):
 
 
 _XTENSA_BEHAVIORS = _XtensaBehaviorFactory()
+
+
+# The SimSuccessors artifact holding the successor that fell through.
+FELL_THROUGH = "xtensa_fell_through"
 
 
 class XtensaPcodeEngine(PcodeEngine):
@@ -132,6 +136,13 @@ class XtensaPcodeEngine(PcodeEngine):
                 exit_stmt_idx=angr.utils.constants.DEFAULT_STATEMENT,
                 exit_ins_addr=scratch.ins_addr,
             )
+            if irsb.jumpkind == "Ijk_Boring":
+                # The one successor that falls through from the block's last
+                # instruction, rather than taking a branch (even one to the
+                # next instruction); see XTensaMachineDef._loop_back.
+                self.successors.artifacts[FELL_THROUGH] = (
+                    self.successors.all_successors[-1]
+                )
 
     def _relative(self) -> typing.Optional[int]:
         assert self._current_op is not None
@@ -172,6 +183,7 @@ class _Access:
     def __init__(self, state: angr.SimState, machdef: "XTensaMachineDef"):
         self.state = state
         self.machdef = machdef
+        self.platform_def = machdef.platform_def
 
     def has(self, name: str) -> bool:
         return name in self.machdef.platform_registers
@@ -226,60 +238,62 @@ def _fields(insn: int) -> typing.Dict[str, int]:
 
 
 # A fix runs after the instruction's remaining p-code, on each successor
-# state. It takes the access to that state, the instruction as an integer,
-# its address and register values from before it ran.
-_Fix = typing.Callable[[_Access, int, int, typing.Dict[str, typing.Any]], None]
+# state. It takes the access to that state, the instruction as an integer
+# and its address.
+_Fix = typing.Callable[[_Access, int, int], None]
 
 
-def _fix_none(access, insn, pc, before) -> None:
+def _fix_none(access, insn, pc) -> None:
     pass
 
 
-def _fix_entry(access, insn, pc, before) -> None:
-    if "ps" not in before:
+def _fix_entry(access, insn, pc) -> None:
+    if not access.has("ps"):
         raise XtensaIllegalInstruction("this core has no register windows")
     # CALL4/8/12 set PS.CALLINC; the rest of PS may never have been set.
     shift = XTENSA_PS_CALLINC_SHIFT
-    callinc = access.concrete(before["ps"][shift + 1 : shift], "PS.CALLINC")
+    # ENTRY's own p-code doesn't run, so the state is as it was before
+    # ENTRY, after any instruction hook there.
+    callinc = access.concrete(access.read("ps")[shift + 1 : shift], "PS.CALLINC")
     frame = ((insn >> 12) & 0xFFF) * 8
     register = (insn >> 8) & 0xF
-    stack_pointer = before["a1"]
+    stack_pointer = access.read("a1")
     xtensa_window_entry(access, callinc)
     access.write(f"a{register}", stack_pointer - frame)
 
 
-def _fix_retw(access, insn, pc, before) -> None:
+def _fix_retw(access, insn, pc) -> None:
     xtensa_window_return(access)
 
 
-def _fix_rsr(access, insn, pc, before) -> None:
+def _fix_rsr(access, insn, pc) -> None:
     number, at = xtensa_rsr_fields(insn)
     access.write(f"a{at}", xtensa_read_special(access, number))
 
 
-def _fix_wsr(access, insn, pc, before) -> None:
+def _fix_wsr(access, insn, pc) -> None:
     number, at = xtensa_rsr_fields(insn)
     xtensa_write_special(access, number, access.read(f"a{at}"))
 
 
-def _fix_xsr(access, insn, pc, before) -> None:
+def _fix_xsr(access, insn, pc) -> None:
     number, at = xtensa_rsr_fields(insn)
-    old = xtensa_read_special(access, number)
-    xtensa_write_special(access, number, access.read(f"a{at}"))
-    access.write(f"a{at}", old)
+    access.write(
+        f"a{at}", xtensa_exchange_special(access, number, access.read(f"a{at}"))
+    )
 
 
-def _fix_rur(access, insn, pc, before) -> None:
+def _fix_rur(access, insn, pc) -> None:
     number, ar = xtensa_rur_fields(insn)
     access.write(f"a{ar}", xtensa_read_user(access, number))
 
 
-def _fix_rsil(access, insn, pc, before) -> None:
+def _fix_rsil(access, insn, pc) -> None:
     f = _fields(insn)
     access.write(f"a{f['t']}", xtensa_rsil(access, f["s"]))
 
 
-def _fix_wur(access, insn, pc, before) -> None:
+def _fix_wur(access, insn, pc) -> None:
     number, at = xtensa_rsr_fields(insn)
     xtensa_write_user(access, number, access.read(f"a{at}"))
 
@@ -353,10 +367,6 @@ _PYTHON_USEROPS: typing.Dict[str, typing.Tuple[_Fix, bool]] = {
 }
 
 
-# Registers a fix needs from before its instruction ran.
-_BEFORE = ("ps", "a1")
-
-
 # Angr doesn't have a syscall calling convention for xtensa.
 # Remedy that situation.
 class SimCCXtensaLinuxSyscall(angr.calling_conventions.SimCCSyscall):
@@ -400,8 +410,9 @@ def _check_language(language: str) -> None:
     if not instructions:
         logger.warning(
             "pypcode's Xtensa language is unpatched, so angr emulates NSA, "
-            "MAC16, the floating-point conversions, CALL4/8/12, Extended L32R "
-            "and the floating-point division and square root steps wrongly; "
+            "MAC16, the floating-point conversions, MADD.S and MSUB.S, "
+            "CALL4/8/12, Extended L32R and the floating-point division and "
+            "square root steps wrongly; "
             "SmallWorld's Nix build patches it (nix/patches/pypcode-xtensa.patch)"
         )
 
@@ -422,7 +433,8 @@ class XTensaMachineDef(GhidraMachineDef):
         "sp": "a1",
     }
 
-    # The registers' sizes, by SmallWorld name.
+    # The platform's definition, and its registers' sizes by SmallWorld name.
+    platform_def: typing.Any = Xtensa
     platform_registers: typing.Dict[str, int] = {
         name: register.size for name, register in Xtensa.registers.items()
     }
@@ -525,23 +537,31 @@ class XTensaMachineDef(GhidraMachineDef):
             rewrite_as_syscall(irsb, end, address + size, jumpkind="Ijk_Boring")
         return address, insn, size, fix
 
-    def _loop_back(self, state: angr.SimState) -> None:
-        """Close a zero-overhead loop; see :func:`xtensa_loop_back`."""
-        globals_map = typing.cast(typing.MutableMapping[str, typing.Any], state.globals)
-        previous = globals_map.get("xtensa_previous")
-        if previous is None:
-            return
+    def _loop_back(self, state: angr.SimState, last) -> None:
+        """Close a zero-overhead loop, as ``last``, the instruction ``state``
+        fell through from, reaches its end; see :func:`xtensa_loop_back`.
+
+        Done here, on the successor, rather than before the next
+        instruction, so angr never stops at LEND, an exit point or past a
+        bound, while the loop still has iterations to run.
+        """
         if _register(state, "lend").symbolic or _register(state, "lcount").symbolic:
             # Never set: no loop is running.
+            return
+        pc = _register(state, "pc")
+        if pc.symbolic:
             return
         # PS.EXCM is set only in exception handlers, so take it as clear
         # if the harness never set PS.
         excm = _register(state, "ps")[4:4]
         exception_mode = not excm.symbolic and state.solver.eval(excm) != 0
-        pc = state.solver.eval(_register(state, "pc"))
-        previous_end, previous_was_loop = previous
+        data = self._instruction(state, last.offset, 2).to_bytes(2, "little")
         target = xtensa_loop_back(
-            _Access(state, self), pc, previous_end, previous_was_loop, exception_mode
+            _Access(state, self),
+            state.solver.eval(pc),
+            last.offset + last.size,
+            xtensa_is_loop_instruction(data),
+            exception_mode,
         )
         if target is not None:
             state.regs.pc = claripy.BVV(target, 32)
@@ -556,28 +576,16 @@ class XTensaMachineDef(GhidraMachineDef):
     def successors(self, state: angr.SimState, **kwargs) -> typing.Any:
         has_loops = "lend" in self.platform_registers
         if has_loops:
-            self._loop_back(state)
             self._stop_at_loop_end(state, kwargs)
 
         pc = state.solver.eval(_register(state, "pc"))
         if state.project is not None and state.project.is_hooked(pc):
             # angr runs the hook instead of the code here, so nothing here
-            # needs a fix; and what runs next, wherever the hook returns
-            # to, doesn't fall through from a loop's last instruction.
-            successors = super().successors(state, **kwargs)
-            for successor in successors.all_successors:
-                globals_map = typing.cast(
-                    typing.MutableMapping[str, typing.Any], successor.globals
-                )
-                globals_map["xtensa_previous"] = None
-            return successors
+            # needs a fix, and a hook ends no loop.
+            return super().successors(state, **kwargs)
 
         irsb = lift_for_rewrite(state, kwargs)
         planned = self._plan(state, irsb)
-        before = {}
-        if planned is not None:
-            access = _Access(state, self)
-            before = {name: access.read(name) for name in _BEFORE if access.has(name)}
         kwargs["irsb"] = irsb
         successors = super().successors(state, **kwargs)
 
@@ -585,24 +593,16 @@ class XTensaMachineDef(GhidraMachineDef):
         for op in irsb._ops:
             if op.opcode == pypcode.OpCode.IMARK:
                 last = op.inputs[0]
+        fell_through = successors.artifacts.get(FELL_THROUGH)
         for successor in successors.all_successors:
             if planned is not None:
                 address, insn, size, fix = planned
                 try:
-                    fix(_Access(successor, self), insn, address, before)
+                    fix(_Access(successor, self), insn, address)
                 except XtensaIllegalInstruction as e:
                     raise EmulationExecInvalidFailure(str(e), address, None) from e
-            if has_loops and last is not None:
-                data = self._instruction(successor, last.offset, 2).to_bytes(
-                    2, "little"
-                )
-                globals_map = typing.cast(
-                    typing.MutableMapping[str, typing.Any], successor.globals
-                )
-                globals_map["xtensa_previous"] = (
-                    last.offset + xtensa_instruction_length(data[0]),
-                    xtensa_is_loop_instruction(data),
-                )
+            if has_loops and last is not None and successor is fell_through:
+                self._loop_back(successor, last)
         return successors
 
 
@@ -623,6 +623,7 @@ class XTensaESP8266MachineDef(XTensaELMachineDef):
         **XTensaMachineDef._registers,
         **{name: _sleigh_name(name) for name in XtensaESP8266.option_registers},
     }
+    platform_def = XtensaESP8266
     platform_registers = {
         name: register.size for name, register in XtensaESP8266.registers.items()
     }
@@ -634,6 +635,7 @@ class XTensaESP32MachineDef(XTensaELMachineDef):
         **XTensaMachineDef._registers,
         **{name: _sleigh_name(name) for name in XtensaESP32.option_registers},
     }
+    platform_def = XtensaESP32
     platform_registers = {
         name: register.size for name, register in XtensaESP32.registers.items()
     }

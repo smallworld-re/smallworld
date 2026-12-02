@@ -16,6 +16,7 @@ docs/concepts/platforms/xtensa_options.csv, which
 from __future__ import annotations
 
 import dataclasses
+import fractions
 import logging
 import math
 import struct
@@ -166,11 +167,15 @@ def _minmax(x: int) -> int:
 
 
 def _bool(x: int) -> int:
+    # In program order: each instruction reads, then writes.
     b = [(x >> i) & 1 for i in range(16)]
+    b[11] = int(all(b[8:16]))
     b[4] = int(any(b[0:4]))
     b[5] = int(all(b[0:4]))
     b[8] = int(any(b[8:16]))
     b[7] = b[4] & b[5]
+    b[12] = b[4] & (1 - b[5])
+    b[13] = b[1] | b[6]
     b[9] = b[1] ^ b[6]
     b[10] = b[2] | (1 - b[3])
     br = sum(v << i for i, v in enumerate(b))
@@ -179,14 +184,22 @@ def _bool(x: int) -> int:
         a4 = 7
     if not b[10]:
         a4 = 9
-    return (br ^ (a4 << 16)) & _M
+    a7 = 1 if b[5] else 0
+    return (br ^ (a4 << 16) ^ (a7 << 24)) & _M
 
 
 def _loop(x: int) -> int:
     # Each loop instruction sets LCOUNT to its count less one, even when it
-    # skips its loop; the last, loopgtz, counts -x.
-    lcount = (-x - 1) & 0xFF
-    return ((3 * x) << 8 | 10 | lcount << 24) & _M
+    # skips its loop, and a loop that runs counts it down to 0. The third,
+    # loopgtz, counts x - 2, and runs only if that is positive; LCOUNT is
+    # read after it.
+    count = x - 2
+    iterations = max(count, 0)
+    lcount = 0 if count > 0 else (count - 1) & 0xFF
+    result = (3 * x) << 8 | 10 | iterations << 16 | lcount << 24
+    # The fourth loop leaves by its branch on its third pass, and the last
+    # adds 3.
+    return ((result | 3 << 4) + 3) & _M
 
 
 def _mac16(x: int) -> int:
@@ -263,6 +276,69 @@ def _fpconv(x: int) -> int:
     return _fold([result & _M for result in _FPCONV[x]])
 
 
+#: The NaN the fused family reports every NaN result as.
+_NAN = 0x7FC00000
+
+
+def _bits_f32(bits: int) -> float:
+    return struct.unpack("<f", struct.pack("<I", bits & _M))[0]
+
+
+def _round_f32(value: fractions.Fraction) -> int:
+    """The bits of ``value`` rounded once to single precision, ties to even."""
+    sign = 0x80000000 if value < 0 else 0
+    value = abs(value)
+    exponent = value.numerator.bit_length() - value.denominator.bit_length()
+    if fractions.Fraction(2) ** exponent > value:
+        exponent -= 1
+    exponent = max(exponent, -126)
+    scaled = value / fractions.Fraction(2) ** (exponent - 23)
+    mantissa = math.floor(scaled)
+    rest = scaled - mantissa
+    if rest > fractions.Fraction(1, 2) or (
+        rest == fractions.Fraction(1, 2) and mantissa & 1
+    ):
+        mantissa += 1
+    if mantissa == 1 << 24:
+        mantissa >>= 1
+        exponent += 1
+    if exponent > 127:
+        return sign | 0x7F800000
+    if mantissa < 1 << 23:
+        return sign | mantissa
+    return sign | (exponent + 127) << 23 | (mantissa - (1 << 23))
+
+
+def _fused(c: int, a: int, b: int, subtract: bool) -> int:
+    """MADD.S, or MSUB.S, of single-precision bits: c + a * b, or c - a * b,
+    rounded once."""
+    fa, fb, fc = _bits_f32(a), _bits_f32(b), _bits_f32(c)
+    sign = -1 if subtract else 1
+    if not all(math.isfinite(f) for f in (fa, fb, fc)):
+        result = fc + sign * (fa * fb)
+        return _NAN if math.isnan(result) else _f32(result)
+    product = sign * fractions.Fraction(fa) * fractions.Fraction(fb)
+    exact = fractions.Fraction(fc) + product
+    if exact == 0:
+        # An exact zero sum is -0 only if both terms are.
+        product_sign = sign * math.copysign(1, fa) * math.copysign(1, fb)
+        negative = fc == 0 and math.copysign(1, fc) < 0
+        return 0x80000000 if negative and product == 0 and product_sign < 0 else 0
+    return _round_f32(exact)
+
+
+def _fp_fused(x: int) -> int:
+    square = _f32(_bits_f32(x) * _bits_f32(x))
+    results = [
+        _fused(square ^ 0x80000000, x, x, False),
+        _fused(square, x, x, True),
+        _fused(0x1C800000, x, x, False),
+        _fused(0x80000000, 0, x, False),
+        _fused(0x80000000, 0, x, True),
+    ]
+    return _fold(results)
+
+
 def _fp_divsqrt(x: int) -> int:
     a = _single(float(_s32(x)))
     result = (_f32(a / 3.0) ^ _f32(math.sqrt(a))) & _M
@@ -272,7 +348,7 @@ def _fp_divsqrt(x: int) -> int:
 
 
 def _dfpaccel(x: int) -> int:
-    return _fold([x, x + 1])
+    return _fold([x, x + 1, x + 1])
 
 
 def _s32c1i(x: int) -> int:
@@ -293,17 +369,45 @@ def _windowed(x: int) -> int:
     return (x * (x + 1) // 2) | ((x * (x + 1)) << 16)
 
 
+def _movsp(x: int) -> int:
+    # The outermost frame's a0, a2, a3, a5, a6, a7, and its stack pointer's
+    # movement, are as it set them.
+    return _fold([0x7A0, x, 0x333, 0x555, 0x666, 0x777, 0])
+
+
 def _sr(x: int) -> int:
     written = [(x + k) & _M for k in range(1, 11)]
-    return _fold([0x77] + written + [0x23C0, 5, 0x22, 0x23, 6, 4, 1, 5, 2, x, PRID])
+    # Then SRL by SAR = 0x41 & 0x3f, XSR's old SAR and the new one, 0x7f &
+    # 0x3f, and ICOUNTLEVEL's 4 bits.
+    masked = [0x100 >> 1, 1, 0x3F, 0xF]
+    return _fold(
+        [0x77] + written + [0x2400, 5, 0x22, 0x23, 6, 0x80, 1, 5, 2, x, PRID] + masked
+    )
 
 
 def _sr32(x: int) -> int:
-    return _fold([(x + k) & _M for k in range(12)] + [0x24, 0x25, 0x26, 0x27, 3, 0x28])
+    # Then PS, WINDOWBASE, WINDOWSTART, CPENABLE, ATOMCTL, VECBASE, EXCCAUSE,
+    # EPS2, DBREAKC0 and IBREAKENABLE's fields' bits.
+    masked = [0x70F3F, 0xF, 0xFFFF, 0xFF, 0x3F]
+    masked += [0xFFFFFC00, 0x3F, 0x70F3F, 0xC000003F, 0x3]
+    # Then MEMCTL, written 1, the bit every source agrees it keeps; the
+    # configuration IDs, which writing CONFIGID0 doesn't change; and EXPSTATE.
+    masked += [1, 0xC2BCFFFE, 0x1CC5FE96, 0x5A5]
+    return _fold(
+        [(x + k) & _M for k in range(12)] + [0x24, 0x25, 0x26, 0x27, 3, 0x28] + masked
+    )
 
 
 def _extendedl32r(x: int) -> int:
     return ((x + 1) & _M) ^ 0x12345678
+
+
+def _sr8266(x: int) -> int:
+    # VECBASE, PS, EPS2, EXCCAUSE, INTENABLE, LITBASE, DBREAKC0 and
+    # IBREAKENABLE's fields' bits.
+    masked = [0xFFFFFF80, 0x3F, 0x3F, 0x3F, 0x7FFF, 0xFFFFF001, 0xC000003F, 0x1]
+    # Then the configuration IDs, which writing CONFIGID0 doesn't change.
+    return _fold([x] + masked + [0xC28CDAFA, 0x1082B6F6])
 
 
 def _increment(x: int) -> int:
@@ -330,13 +434,17 @@ _BOTH = ("esp8266", "esp32")
 _ESP32 = ("esp32",)
 
 FAMILIES: dict[str, Family] = {
-    "xtensa_core": Family(("core",), _BOTH, _core),
+    # 0x80000845 makes MOVEQZ move, as its condition and SSL's amount are 0.
+    "xtensa_core": Family(
+        ("core",), _BOTH, _core, arguments=(5, 0x12345678, 0xFFFFF123, 0, 0x80000845)
+    ),
     "xtensa_density": Family(("density",), _BOTH, _density),
     "xtensa_mul16": Family(("mul16",), _BOTH, _mul16),
     "xtensa_mul32": Family(("mul32",), _BOTH, _mul32),
     "xtensa_nsa": Family(("nsa",), _BOTH, _nsa),
     "xtensa_sr": Family(
         (
+            "core",
             "exception",
             "interrupt",
             "highpriinterrupts",
@@ -350,18 +458,45 @@ FAMILIES: dict[str, Family] = {
     ),
     "xtensa_regprotect": Family(("regprotect",), _BOTH, _increment, level="No-op"),
     "xtensa_extendedl32r": Family(("extendedl32r",), ("esp8266",), _extendedl32r),
+    "xtensa_sr8266": Family(
+        (
+            "exception",
+            "interrupt",
+            "highpriinterrupts",
+            "debug",
+            "rvector",
+            "extendedl32r",
+        ),
+        ("esp8266",),
+        _sr8266,
+    ),
     "xtensa_sr32": Family(
-        ("highpriinterrupts", "timers", "debug", "coprocessor", "s32c1i"),
+        (
+            "highpriinterrupts",
+            "timers",
+            "debug",
+            "coprocessor",
+            "s32c1i",
+            "exception",
+            "windowed",
+            "dcache",
+        ),
         _ESP32,
         _sr32,
     ),
-    "xtensa_loop": Family(("loop",), _ESP32, _loop, arguments=(0, 1, 5, 37)),
+    "xtensa_loop": Family(("loop",), _ESP32, _loop, arguments=(0, 1, 2, 5, 37)),
     "xtensa_mul32high": Family(("mul32high",), _ESP32, _mul32high),
     "xtensa_div32": Family(("div32",), _ESP32, _div32),
     "xtensa_sext": Family(("sext",), _ESP32, _sext_family),
     "xtensa_clamps": Family(("clamps",), _ESP32, _clamps),
     "xtensa_minmax": Family(("minmax",), _ESP32, _minmax),
-    "xtensa_bool": Family(("bool",), _ESP32, _bool),
+    # 0xFF0F makes ALL4 and ALL8 true, so MOVT moves and BF falls through.
+    "xtensa_bool": Family(
+        ("bool",),
+        _ESP32,
+        _bool,
+        arguments=(5, 0x12345678, 0xFFFFF123, 0, 0xFF0F, 0xFFFF),
+    ),
     "xtensa_mac16": Family(("mac16",), _ESP32, _mac16),
     "xtensa_mac16_halves": Family(
         ("mac16",),
@@ -371,6 +506,21 @@ FAMILIES: dict[str, Family] = {
     ),
     "xtensa_fp": Family(("fp",), _ESP32, _fp, arguments=(0, 5, 37, 0xFFFFFFFB)),
     "xtensa_fpconv": Family(("fp",), _ESP32, _fpconv, arguments=tuple(_FPCONV)),
+    "xtensa_fp_fused": Family(
+        ("fp",),
+        _ESP32,
+        _fp_fused,
+        arguments=(
+            0x3F800800,
+            0x3FC00001,
+            0x40490FDB,
+            0xBF800800,
+            0x00000000,
+            0x00800001,
+            0x7F800000,
+            0x7FC00000,
+        ),
+    ),
     "xtensa_fp_divsqrt": Family(
         ("fp",), _ESP32, _fp_divsqrt, arguments=(0, 2, 5, 37, 0x12345678)
     ),
@@ -378,6 +528,8 @@ FAMILIES: dict[str, Family] = {
     "xtensa_s32c1i": Family(("s32c1i",), _ESP32, _s32c1i, arguments=(0, 5, 0x37)),
     "xtensa_threadptr": Family(("threadptr",), _ESP32, _threadptr),
     "xtensa_miscsr": Family(("miscsr",), _ESP32, _miscsr),
+    # 6 calls deep or more, g's calls spill the outermost frame.
+    "xtensa_movsp": Family(("windowed",), _ESP32, _movsp, arguments=(0, 1, 6, 8, 20)),
     # 20 calls deep, the frames overflow the 64 physical registers.
     "xtensa_windowed": Family(
         ("windowed",), _ESP32, _windowed, arguments=(0, 1, 3, 20)
@@ -386,10 +538,7 @@ FAMILIES: dict[str, Family] = {
 
 
 #: Options of the processor models no family measures, and why.
-UNTESTED = {
-    "dcache": "no assembler SmallWorld builds with accepts the data cache "
-    "operations for the ESP32; SmallWorld runs them as no-ops",
-}
+UNTESTED: dict[str, str] = {}
 
 #: The support matrix's engine columns, and the variant suffix of each.
 MATRIX_ENGINES = (("angr", "angr"), ("ghidra", "pcode"))

@@ -615,6 +615,7 @@ class GhidraEmulator(AbstractGhidraEmulator):
         else:
             skip = False
             frame = None
+            fell_through = True
             # We need to step individual pcode ops to capture hooks
             # There is an exception-based hooking mechanism,
             # but it's unworkable for SmallWorld's purpose.
@@ -649,6 +650,7 @@ class GhidraEmulator(AbstractGhidraEmulator):
 
                 if frame.isFinished():
                     # Frame is finished; this is the end of the instruction
+                    fell_through = frame.isFallThrough()
                     self._thread.finishInstruction()
                     break
 
@@ -758,6 +760,9 @@ class GhidraEmulator(AbstractGhidraEmulator):
                 elif self.machdef.userop(op) is not None:
                     self._run_userop(op)
                     skip = True
+
+            # The machine may redirect where the instruction went.
+            self.machdef.after_instruction(self, pc, fell_through)
 
         if self._tracks_writes:
             self._update_derived_state()

@@ -59,6 +59,8 @@ class XtensaOption(enum.Enum):
     PRID = "prid"
     RVECTOR = "rvector"
     REGPROTECT = "regprotect"
+    #: LLVM's name. On the ESP32, whose core has no caches, it is only the
+    #: MEMCTL special register.
     DCACHE = "dcache"
     COPROCESSOR = "coprocessor"
 
@@ -172,6 +174,9 @@ def xtensa_option_registers(
         timers: How many CCOMPARE registers the core has.
         debug_pairs: How many instruction and data breakpoints it has.
     """
+    if option is XtensaOption.CORE:
+        # Hardwired configuration IDs, which LLVM gates on nothing.
+        return ("configid0", "configid1")
     if option is XtensaOption.LOOP:
         return ("lbeg", "lend", "lcount")
     if option is XtensaOption.EXTENDEDL32R:
@@ -217,6 +222,9 @@ def xtensa_option_registers(
         return ("vecbase",)
     if option is XtensaOption.COPROCESSOR:
         return ("cpenable",)
+    if option is XtensaOption.DCACHE:
+        # LLVM's dcache option gates MEMCTL; see XtensaESP32.write_masks.
+        return ("memctl",)
     return ()
 
 
@@ -243,7 +251,11 @@ XTENSA_SPECIAL_REGISTERS = {
     35: "m3",
     72: "windowbase",
     73: "windowstart",
+    89: "mmid",
     96: "ibreakenable",
+    97: "memctl",
+    176: "configid0",
+    208: "configid1",
     99: "atomctl",
     104: "ddr",
     128: "ibreaka0",
@@ -283,6 +295,7 @@ XTENSA_USER_REGISTERS = {
     231: "threadptr",
     232: "fcr",
     233: "fsr",
+    230: "expstate",
     234: "f64r_lo",
     235: "f64r_hi",
     236: "f64s",
@@ -298,6 +311,9 @@ class XtensaAccess(typing.Protocol):
     bitvectors on a symbolic engine: the helpers only add, mask and shift
     them, except where they say they need a concrete value.
     """
+
+    #: The platform's definition.
+    platform_def: typing.Any
 
     def has(self, name: str) -> bool:
         """Whether this platform has the register."""
@@ -340,6 +356,9 @@ def _special_name(access: XtensaAccess, table, number: int, kind: str) -> str:
 
 def xtensa_read_special(access: XtensaAccess, number: int) -> typing.Any:
     """What ``rsr`` reads from special register ``number``."""
+    if XTENSA_SPECIAL_REGISTERS.get(number) in access.platform_def.write_ignored:
+        if number == 89:
+            raise XtensaIllegalInstruction("MMID is write-only")
     name = _special_name(access, XTENSA_SPECIAL_REGISTERS, number, "special")
     if name == "br":
         # Ghidra keeps the Boolean registers apart from BR; BR is them.
@@ -360,19 +379,41 @@ def xtensa_read_special(access: XtensaAccess, number: int) -> typing.Any:
 
 def xtensa_write_special(access: XtensaAccess, number: int, value: typing.Any) -> None:
     """What ``wsr`` writes to special register ``number``."""
+    if XTENSA_SPECIAL_REGISTERS.get(number) in access.platform_def.write_ignored:
+        return
     name = _special_name(access, XTENSA_SPECIAL_REGISTERS, number, "special")
     if name == "br":
         for i in range(16):
             access.write(f"b{i}", (value >> i) & 1)
     elif name == "interrupt":
-        # Written, special register 226 is INTSET: it raises the bits it sets.
-        access.write("interrupt", access.read("interrupt") | value)
+        # Written, special register 226 is INTSET: it raises the software
+        # interrupts it sets; nothing else can be raised from software.
+        raised = value & access.platform_def.software_interrupts
+        access.write("interrupt", access.read("interrupt") | raised)
     elif name == "intclear":
-        access.write("interrupt", access.read("interrupt") & ~value & _M32)
-    elif name in ("prid", "debugcause"):
+        # INTCLEAR clears software and edge-triggered interrupts: a
+        # level-triggered one clears when its device lets go of the line, and
+        # a timer's when its CCOMPARE is written.
+        cleared = value & access.platform_def.clearable_interrupts
+        access.write("interrupt", access.read("interrupt") & ~cleared & _M32)
+    elif name in ("prid", "debugcause", "configid1"):
         raise XtensaIllegalInstruction(f"{name.upper()} is read-only")
     else:
-        access.write(name, value)
+        mask = access.platform_def.write_masks.get(name, _M32)
+        access.write(name, value & mask)
+
+
+def xtensa_exchange_special(
+    access: XtensaAccess, number: int, value: typing.Any
+) -> typing.Any:
+    """What ``xsr`` does to special register ``number``: writes ``value``,
+    and returns what was there."""
+    if XTENSA_SPECIAL_REGISTERS.get(number) == "configid0":
+        # RSR and WSR reach it, but no XSR.
+        raise XtensaIllegalInstruction("CONFIGID0 has no XSR")
+    old = xtensa_read_special(access, number)
+    xtensa_write_special(access, number, value)
+    return old
 
 
 def xtensa_read_user(access: XtensaAccess, number: int) -> typing.Any:
@@ -537,21 +578,21 @@ def xtensa_loop_back(
     previous_was_loop: bool,
     exception_mode: bool,
 ) -> typing.Optional[int]:
-    """Where a zero-overhead loop sends execution after the instruction
-    that ended at ``pc``, or None if it doesn't.
+    """Where a zero-overhead loop sends execution after an instruction
+    that fell through to ``pc``, or None if it doesn't.
 
     The Loop option goes back to LBEG, and counts LCOUNT down, when an
     instruction that ends at LEND falls through to it with LCOUNT not zero
     and PS.EXCM clear. A branch to LEND leaves the loop, as LOOPNEZ and
-    LOOPGTZ do to skip it. An instruction that ends at LEND and branches
-    there anyway is taken for one that falls through.
+    LOOPGTZ do to skip it, even one to the very next instruction; so only
+    call this for an instruction that fell through.
 
     Arguments:
         access: The emulator's state.
         pc: The next instruction's address.
-        previous_end: Where the instruction before it ended.
+        previous_end: Where the instruction that fell through ended.
         previous_was_loop: Whether that was LOOP, LOOPNEZ or LOOPGTZ, which
-            branch to LEND to skip their loop.
+            set up a loop rather than end one.
         exception_mode: Whether PS.EXCM is set.
     """
     if previous_end != pc or previous_was_loop:
@@ -578,7 +619,7 @@ def xtensa_rsil(access: XtensaAccess, level: int) -> typing.Any:
     return old
 
 
-_UNNAMED_USER_REGISTERS = {"f64r_lo": 234, "f64r_hi": 235, "f64s": 236}
+_UNNAMED_USER_REGISTERS = {"expstate": 230, "f64r_lo": 234, "f64r_hi": 235, "f64s": 236}
 
 
 def xtensa_sleigh_register(name: str) -> str:
@@ -587,8 +628,8 @@ def xtensa_sleigh_register(name: str) -> str:
     Mostly SmallWorld's name in upper case.  Ghidra's language puts INTERRUPT
     at special register 225; 226, which it calls INTSET, is INTERRUPT when
     read.  The physical address registers live in its user registers 0-63,
-    which no Xtensa SmallWorld supports has; and F64R_LO, F64R_HI and F64S,
-    which it doesn't name, in its user registers 234-236.
+    which no Xtensa SmallWorld supports has; and EXPSTATE, F64R_LO, F64R_HI
+    and F64S, which it doesn't name, in its user registers 230 and 234-236.
     """
     if name == "interrupt":
         return "INTSET"
@@ -618,6 +659,17 @@ class Xtensa(PlatformDef):
     architecture = Architecture.XTENSA
     byteorder = Byteorder.LITTLE
     ghidra_language_id = "Xtensa:LE:32:default"
+
+    #: The bits WSR and XSR keep in special registers narrower than 32 bits:
+    #: the core's SAR, and for a processor model, the registers its
+    #: configuration (Espressif's dynconfig library for it, in the toolchain)
+    #: gives narrower widths.
+    write_masks: typing.Dict[str, int] = {"sar": 0x3F}
+
+    #: Special registers WSR writes to no effect, on a processor model:
+    #: MMID, which only feeds a trace port (no register holds it, and RSR
+    #: can't read it), and CONFIGID0, a hardwired ID.
+    write_ignored: typing.FrozenSet[str] = frozenset()
 
     address_size = 4
 
@@ -730,6 +782,22 @@ class _XtensaProcessor(Xtensa):
     timers = 0
     debug_pairs = 0
 
+    #: Registers the core has beyond its options', as its configuration
+    #: (Espressif's, in the toolchain) lists them.
+    extra_registers: typing.Tuple[str, ...] = ()
+
+    #: CONFIGID0 and CONFIGID1, the core's hardwired configuration IDs, as
+    #: Espressif's core-isa.h gives them (XCHAL_HW_CONFIGID0 and 1).
+    config_ids = (0, 0)
+
+    write_ignored = frozenset({"mmid", "configid0"})
+
+    #: The interrupts INTSET can raise, the software ones; and those INTCLEAR
+    #: can clear, the software, edge-triggered and write-error ones; as
+    #: Espressif's core-isa.h (XCHAL_INTTYPE_MASK_*) gives the core's types.
+    software_interrupts = 0
+    clearable_interrupts = 0
+
     #: The option-defined registers, in declaration order.
     option_registers: typing.Tuple[str, ...] = ()
 
@@ -743,6 +811,7 @@ class _XtensaProcessor(Xtensa):
                         option, cls.interrupt_levels, cls.timers, cls.debug_pairs
                     )
                 )
+        names.extend(cls.extra_registers)
         cls.option_registers = tuple(names)
         cls.registers = {
             **Xtensa.registers,
@@ -761,6 +830,24 @@ class XtensaESP8266(_XtensaProcessor):
     interrupt_levels = 3
     timers = 1
     debug_pairs = 1
+    software_interrupts = 0x00000080
+    clearable_interrupts = 0x00003F80
+    # ESP8266_RTOS_SDK's core-isa.h, core "lx106".
+    config_ids = (0xC28CDAFA, 0x1082B6F6)
+    # PS and EPSn have no window fields: INTLEVEL, EXCM and UM.
+    write_masks = {
+        "sar": 0x3F,
+        "ps": 0x3F,
+        "eps2": 0x3F,
+        "eps3": 0x3F,
+        "exccause": 0x3F,
+        "vecbase": 0xFFFFFF80,
+        "litbase": 0xFFFFF001,
+        "intenable": 0x7FFF,
+        "dbreakc0": 0xC000003F,
+        "ibreakenable": 0x1,
+        "icountlevel": 0xF,
+    }
 
 
 class XtensaESP32(_XtensaProcessor):
@@ -771,6 +858,32 @@ class XtensaESP32(_XtensaProcessor):
     interrupt_levels = 7
     timers = 3
     debug_pairs = 2
+    software_interrupts = 0x20000080
+    clearable_interrupts = 0x70400480
+    # ESP-IDF's core-isa.h, core "esp32_v3_49_prod".
+    config_ids = (0xC2BCFFFE, 0x1CC5FE96)
+    # A 32-bit user register Espressif's core adds, which LLVM doesn't know.
+    extra_registers = ("expstate",)
+    # PS and EPSn: WOE, CALLINC, OWB, UM, EXCM and INTLEVEL.
+    write_masks = {
+        "sar": 0x3F,
+        "ps": 0x70F3F,
+        **{f"eps{level}": 0x70F3F for level in range(2, 8)},
+        "exccause": 0x3F,
+        "vecbase": 0xFFFFFC00,
+        "windowbase": 0xF,
+        "windowstart": 0xFFFF,
+        "dbreakc0": 0xC000003F,
+        "dbreakc1": 0xC000003F,
+        "ibreakenable": 0x3,
+        "icountlevel": 0xF,
+        "cpenable": 0xFF,
+        "atomctl": 0x3F,
+        # One bit, which the configuration doesn't name. The core has no
+        # caches, so none of MEMCTL's cache fields, but a loop buffer, whose
+        # enable is MEMCTL's bit 0 (QEMU's MEMCTL_IL0EN).
+        "memctl": 0x1,
+    }
 
     conditional_branch_mnemonics = Xtensa.conditional_branch_mnemonics | {
         # Boolean option

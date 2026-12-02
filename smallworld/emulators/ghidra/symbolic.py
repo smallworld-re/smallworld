@@ -47,6 +47,39 @@ log = logging.getLogger(__name__)
 _WRITE_CHUNK_BYTES = 8
 
 
+class GhidraRawValue:
+    """The whole value of a register or memory word in a
+    :class:`GhidraSymbolicEmulator`, as SymZ3 keeps it: concrete bytes, and
+    beside them the symbolic expression, if any.
+
+    Only :meth:`GhidraSymbolicEmulator.read_register_raw` and
+    :meth:`GhidraSymbolicEmulator.read_memory_raw` make one, and only the
+    matching ``write_*_raw`` methods of the same emulator take one. It is
+    for moving a value unchanged, as an instruction does that a machine
+    definition runs in Python: see those methods for why the other
+    accessors can't.
+
+    Attributes:
+        concrete: The concrete bytes, in the platform's byte order: what
+            drives execution, and what a label was bound to.
+        symbolic: Whether the symbolic expression mentions a user label, so
+            that ``read_register_content`` or ``read_memory_content`` would
+            raise ``SymbolicValueError`` for it.
+    """
+
+    __slots__ = ("concrete", "symbolic", "_expression")
+
+    def __init__(self, concrete: bytes, expression: typing.Any, symbolic: bool):
+        self.concrete = concrete
+        self.symbolic = symbolic
+        # The Java SymValueZ3, or None; opaque outside this module.
+        self._expression = expression
+
+    def __repr__(self) -> str:
+        kind = "symbolic" if self.symbolic else "concrete"
+        return f"GhidraRawValue({kind}, concrete={self.concrete.hex()})"
+
+
 class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
     """Z3-backed symbolic emulator using Ghidra's SymZ3PcodeEmulator.
 
@@ -366,6 +399,144 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
         elif bv.size() > expected_bits:
             bv = bv[expected_bits - 1 : 0]
         return bv
+
+    # ------------------------------------------------------------------
+    # Raw values: moving a register or memory word unchanged
+    # ------------------------------------------------------------------
+    #
+    # A machine definition that runs an instruction in Python, rather than
+    # as p-code, sometimes only moves values: Xtensa's register-window
+    # rotation copies a0-a15 to and from the physical registers and the
+    # stack. A move must keep both halves of a value. The ``*_content``
+    # accessors can't: they raise SymbolicValueError for a value that
+    # mentions a label. Nor can a claripy round trip through
+    # ``read_*_symbolic`` and ``write_*_content``, which keeps the
+    # destination's old concrete bytes, not the source's, so execution,
+    # which follows the concrete side, would diverge from the expression.
+
+    def _raw_register(self, name: str):
+        """The SLEIGH register for a raw access to ``name``, refusing those a
+        raw value can't stand for."""
+        if name == "pc":
+            name = self.platdef.pc_register
+        reg = self.machdef.pcode_reg(name)
+        if (
+            reg.isProcessorContext()
+            or name in self.machdef.swapped_halves
+            or name in self.machdef.split_bits
+        ):
+            # Their values are assembled from more than one place, which a
+            # raw value doesn't carry.
+            raise exceptions.ConfigurationError(
+                f"Register {name} has no raw value: use read_register_symbolic"
+            )
+        return reg
+
+    def read_register_raw(self, name: str) -> GhidraRawValue:
+        """Read a register's whole value, concrete and symbolic, to move it
+        unchanged with :meth:`write_register_raw` or :meth:`write_memory_raw`.
+
+        Unlike :meth:`read_register_content`, it doesn't raise for a value
+        that mentions a label; unlike :meth:`read_register_symbolic`, what it
+        returns keeps the concrete side too. It is meant for machine
+        definitions that move values in Python, as Xtensa's window rotation
+        does; anything that computes with a value should read it with
+        :meth:`read_register_content` or :meth:`read_register_symbolic`.
+
+        Arguments:
+            name: The register, by SmallWorld name. Registers whose value the
+                machine definition assembles from more than one place
+                (decoding context, swapped halves, split-out bits) have no
+                raw value, and raise ``ConfigurationError``.
+
+        Returns:
+            The value, valid only for this emulator's ``write_*_raw``.
+        """
+        reg = self._raw_register(name)
+        pair = self._thread.getState().getVar(
+            reg, PcodeExecutorStatePiece.Reason.INSPECT
+        )
+        expression = pair.getRight()
+        return GhidraRawValue(
+            self.bytes_java_to_py(pair.getLeft()),
+            expression,
+            expression is not None and self._sym_references_user_input(expression),
+        )
+
+    def write_register_raw(self, name: str, value: GhidraRawValue) -> None:
+        """Write a value :meth:`read_register_raw` or :meth:`read_memory_raw`
+        read, unchanged, concrete and symbolic.
+
+        No hook runs and nothing is converted: the register must be the
+        value's size, and the value from this emulator.
+
+        Arguments:
+            name: The register, by SmallWorld name; see
+                :meth:`read_register_raw` for those that have no raw value.
+            value: The value.
+        """
+        reg = self._raw_register(name)
+        if len(value.concrete) != reg.getMinimumByteSize():
+            raise ValueError(
+                f"A {len(value.concrete)}-byte raw value doesn't fit register "
+                f"{name}, of {reg.getMinimumByteSize()} bytes"
+            )
+        if value._expression is None:
+            # Only concrete: the concrete path writes both sides.
+            self._write_register(
+                reg, name, int.from_bytes(value.concrete, self._byteorder_str())
+            )
+            return
+        pair = JPair.of(self.bytes_py_to_java(value.concrete), value._expression)
+        self._thread.getState().setVar(reg, pair)
+
+    def read_memory_raw(self, address: int, size: int) -> GhidraRawValue:
+        """Read ``size`` bytes of memory as one whole value, concrete and
+        symbolic, to move it unchanged with :meth:`write_memory_raw` or
+        :meth:`write_register_raw`.
+
+        As :meth:`read_register_raw` is for registers: it doesn't raise for
+        a value that mentions a label, and keeps the concrete side. The
+        bytes are read as one value in the platform's byte order, as a
+        load instruction of that size would read them.
+
+        Arguments:
+            address: The address.
+            size: How many bytes.
+
+        Returns:
+            The value, valid only for this emulator's ``write_*_raw``.
+        """
+        pair = self._read_memory_pair(address, size)
+        expression = pair.getRight()
+        return GhidraRawValue(
+            self.bytes_java_to_py(pair.getLeft()),
+            expression,
+            expression is not None and self._sym_references_user_input(expression),
+        )
+
+    def write_memory_raw(self, address: int, value: GhidraRawValue) -> None:
+        """Write a value :meth:`read_memory_raw` or :meth:`read_register_raw`
+        read to memory, unchanged, concrete and symbolic, as a store
+        instruction of its size would.
+
+        No memory hook runs, as for :meth:`write_memory_content`. A value
+        that mentions a label is recorded as stored there, so a later
+        :meth:`read_memory_content` of that memory still checks for it.
+
+        Arguments:
+            address: The address.
+            value: The value, from this emulator.
+        """
+        size = len(value.concrete)
+        if value._expression is None:
+            # Only concrete: the concrete path writes both sides.
+            self.write_memory_content(address, value.concrete)
+            return
+        self._setvar_memory(address, size, value.concrete, value._expression)
+        self._written_memory.add_range((address, address + size))
+        if value.symbolic:
+            self._symbolic_store_ranges.append((address, address + size))
 
     def write_register_content(
         self,
@@ -721,6 +892,10 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
                 f"for {self.platform}"
             )
 
+        # The machine may redirect execution between instructions, as the
+        # 8051 does taking an interrupt and Xtensa closing a loop.
+        self.machdef.before_instruction(self)
+
         pc = self.read_register_content(self.platdef.pc_register)
         log.debug("Stepping at %#x", pc)
         if not self._memory_map.contains_value(pc):
@@ -738,13 +913,14 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
 
         if pc in self._function_hooks:
             self._function_hooks[pc](self)
+            pc_went = self.read_register_content(self.platdef.pc_register)
         else:
             # The first step of an instruction decodes it, which fails if the
             # language has no such instruction. Ghidra raises a different
             # exception when the instruction decodes but its delay slot does
             # not.
             try:
-                self._step_pcode_ops()
+                fell_through = self._step_pcode_ops()
             except (
                 DecodePcodeExecutionException,
                 InstructionDecodeException,
@@ -754,6 +930,11 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
                     pc,
                     None,
                 ) from e
+            # Where the instruction itself went, for the check below, before
+            # the machine may redirect it, as a zero-overhead loop does back
+            # to the start of a one-instruction body.
+            pc_went = self.read_register_content(self.platdef.pc_register)
+            self.machdef.after_instruction(self, pc, fell_through)
 
         # Cache invalidation: anything we ran may have changed preconditions.
         self._cached_preconditions = None
@@ -763,7 +944,7 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
             raise exceptions.EmulationExitpoint()
         if not self._bounds.is_empty() and not self._bounds.contains_value(pc_after):
             raise exceptions.EmulationBounds()
-        if pc_after == pc:
+        if pc_went == pc:
             # The instruction did not advance the program counter. The most
             # common cause is an unhandled CALLOTHER userop (e.g. ``hlt`` on
             # amd64): Ghidra's executor silently marks the frame as not
@@ -839,8 +1020,12 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
         self._fork_constraints = [taken, not_taken]
         raise exceptions.EmulationStop("Path diverged at symbolic CBRANCH")
 
-    def _step_pcode_ops(self) -> None:
-        """Per-pcode-op step loop with LOAD/STORE/COPY interception for hooks."""
+    def _step_pcode_ops(self) -> bool:
+        """Per-pcode-op step loop with LOAD/STORE/COPY interception for hooks.
+
+        Returns whether the instruction fell through, rather than taking a
+        branch.
+        """
         skip = False
         default_space = self.machdef.language.getDefaultSpace()
         default_space_id = default_space.getSpaceID()
@@ -853,10 +1038,11 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
 
             frame = self._thread.getFrame()
             if frame is None:
-                break
+                return True
             if frame.isFinished():
+                fell_through = frame.isFallThrough()
                 self._thread.finishInstruction()
-                break
+                return fell_through
 
             code = frame.getCode()
             op = code[frame.index()]

@@ -17375,9 +17375,35 @@ class XtensaTests(unittest.TestCase):
         self.assertEqual(self.xtensa.xtensa_read_special(access, 4), 0x8005)
         access.write("acchi", 0x80)
         self.assertEqual(self.xtensa.xtensa_read_special(access, 17), 0xFFFFFF80)
-        self.xtensa.xtensa_write_special(access, 226, 6)  # INTSET
-        self.xtensa.xtensa_write_special(access, 227, 2)  # INTCLEAR
-        self.assertEqual(self.xtensa.xtensa_read_special(access, 226), 4)
+        # MMID and CONFIGID0 take writes to no effect; MMID can't be read,
+        # CONFIGID1 can't be written, and CONFIGID0 has no XSR.
+        access.write("configid0", 0xC2BCFFFE)
+        self.xtensa.xtensa_write_special(access, 89, 5)  # MMID
+        self.xtensa.xtensa_write_special(access, 176, 5)  # CONFIGID0
+        self.assertEqual(self.xtensa.xtensa_read_special(access, 176), 0xC2BCFFFE)
+        for illegal in (
+            lambda: self.xtensa.xtensa_read_special(access, 89),
+            lambda: self.xtensa.xtensa_write_special(access, 208, 5),
+            lambda: self.xtensa.xtensa_exchange_special(access, 176, 5),
+        ):
+            with self.assertRaises(self.xtensa.XtensaIllegalInstruction):
+                illegal()
+        # EXPSTATE, an ESP32 user register with no SLEIGH name of its own.
+        self.xtensa.xtensa_write_user(access, 230, 0x5A5)
+        self.assertEqual(self.xtensa.xtensa_read_user(access, 230), 0x5A5)
+        self.assertEqual(self.xtensa.xtensa_sleigh_register("expstate"), "user230")
+        # WSR keeps only a register's fields' bits.
+        self.xtensa.xtensa_write_special(access, 3, 0x41)  # SAR
+        self.assertEqual(self.xtensa.xtensa_read_special(access, 3), 1)
+        self.xtensa.xtensa_write_special(access, 230, 0xFFFFFFFF)  # PS
+        self.assertEqual(self.xtensa.xtensa_read_special(access, 230), 0x70F3F)
+        # INTSET raises only software interrupts (7, not the level-triggered
+        # 1 and 2), and INTCLEAR clears only software and edge-triggered ones.
+        self.xtensa.xtensa_write_special(access, 226, 0x86)  # INTSET
+        self.assertEqual(self.xtensa.xtensa_read_special(access, 226), 0x80)
+        access.write("interrupt", 0x482)  # 1 level, 7 software, 10 edge
+        self.xtensa.xtensa_write_special(access, 227, 0x482)  # INTCLEAR
+        self.assertEqual(self.xtensa.xtensa_read_special(access, 226), 2)
         with self.assertRaises(self.xtensa.XtensaIllegalInstruction):
             self.xtensa.xtensa_write_special(access, 235, 1)  # PRID
         with self.assertRaises(self.xtensa.XtensaIllegalInstruction):
@@ -17409,6 +17435,215 @@ class XtensaTests(unittest.TestCase):
         for platform_def in (self.xtensa.XtensaESP32, self.xtensa.XtensaESP8266):
             for name in platform_def.option_registers:
                 self.assertIn(self.xtensa.xtensa_sleigh_register(name), sleigh, name)
+
+
+class XtensaAngrInstructionHookTests(unittest.TestCase):
+    """An instruction hook runs before its instruction, which sees what the
+    hook wrote, also when SmallWorld runs the instruction in Python."""
+
+    def test_entry_sees_hook(self):
+        platform = platforms.Platform(
+            platforms.Architecture.XTENSA_ESP32, platforms.Byteorder.LITTLE
+        )
+        emu = emulators.AngrEmulator(platform)
+        emu.map_memory(0x1000, 0x1000)
+        # entry a1, 32
+        emu.write_code(0x1000, bytes.fromhex("364100"))
+        for name, value in (
+            ("ps", 0),
+            ("windowbase", 0),
+            ("windowstart", 1),
+            ("sp", 0x8800),
+            ("pc", 0x1000),
+        ):
+            emu.write_register(name, value)
+
+        def hook(emu):
+            emu.write_register("sp", 0x9000)
+            # PS.CALLINC = 1, as a call4 would leave it.
+            emu.write_register("ps", 1 << 16)
+
+        emu.hook_instruction(0x1000, hook)
+        emu.add_exit_point(0x1003)
+        try:
+            emu.run()
+        except exceptions.EmulationStop:
+            pass
+        self.assertEqual(emu.read_register("windowbase"), 1)
+        self.assertEqual(emu.read_register("sp"), 0x9000 - 32)
+
+
+class XtensaAngrConditionalMoveTests(unittest.TestCase):
+    """A conditional move with a symbolic condition gives a symbolic result
+    on angr, which follows no branch for it."""
+
+    def test_symbolic_condition(self):
+        import claripy
+
+        platform = platforms.Platform(
+            platforms.Architecture.XTENSA_ESP32, platforms.Byteorder.LITTLE
+        )
+        emu = emulators.AngrEmulator(platform)
+        emu.map_memory(0x1000, 0x1000)
+        # moveqz a2, a3, a4; movt a5, a6, b0; a4 and b0 are left symbolic.
+        emu.write_code(0x1000, bytes.fromhex("402383" "0056d3"))
+        for name, value in (("a2", 0x22), ("a3", 0x33), ("a5", 0x55), ("a6", 0x66)):
+            emu.write_register(name, value)
+        emu.write_register("pc", 0x1000)
+        emu.add_exit_point(0x1006)
+        try:
+            emu.run()
+        except exceptions.EmulationStop:
+            pass
+        a4 = emu.read_register_symbolic("a4")
+        b0 = emu.read_register_symbolic("b0")
+        # A Boolean register holds 0 or 1.
+        for result, moves, stays, moved, kept in (
+            ("a2", a4 == 0, a4 != 0, 0x33, 0x22),
+            ("a5", b0 == 1, b0 == 0, 0x66, 0x55),
+        ):
+            with self.subTest(result=result):
+                value = emu.read_register_symbolic(result)
+                self.assertTrue(value.symbolic)
+                solver = claripy.Solver()
+                self.assertEqual(
+                    solver.eval(value, 2, extra_constraints=[moves]), (moved,)
+                )
+                self.assertEqual(
+                    solver.eval(value, 2, extra_constraints=[stays]), (kept,)
+                )
+
+
+class XtensaGhidraSymbolicLoopTests(unittest.TestCase):
+    """The symbolic Ghidra emulator closes zero-overhead loops, as the
+    concrete one does, through the machine definition's before_instruction."""
+
+    @classmethod
+    def setUpClass(cls):
+        _ensure_pyghidra_started()
+
+    def test_loop_runs_count_times(self):
+        platform = platforms.Platform(
+            platforms.Architecture.XTENSA_ESP32, platforms.Byteorder.LITTLE
+        )
+        # movi a3, 0; movi a5, 5; loop a5, 1f; addi a3, a3, 1; 1: mov a2, a3
+        code = bytes.fromhex("32a000" "52a005" "768502" "32c301" "302320")
+        emu = emulators.GhidraSymbolicEmulator(platform)
+        emu.map_memory(0x1000, 0x1000)
+        emu.write_code(0x1000, code)
+        emu.write_register("pc", 0x1000)
+        emu.write_register("ps", 0)
+        emu.add_exit_point(0x1000 + len(code))
+        try:
+            emu.run()
+        except exceptions.EmulationStop:
+            pass
+        self.assertEqual(emu.read_register("a2"), 5)
+
+
+class XtensaGhidraSymbolicWindowTests(unittest.TestCase):
+    """The symbolic Ghidra emulator rotates register windows holding
+    labelled values, moving them whole: expression and concrete bytes."""
+
+    @classmethod
+    def setUpClass(cls):
+        _ensure_pyghidra_started()
+
+    def test_label_survives_spill_and_fill(self):
+        platform = platforms.Platform(
+            platforms.Architecture.XTENSA_ESP32, platforms.Byteorder.LITTLE
+        )
+        # The outermost frame puts its caller's stack pointer 12 bytes below
+        # its own, as spilling it needs, and call8s deep, which calls itself
+        # 6 times: 7 frames, deep enough that the outermost frame is spilled
+        # and, on the way back, filled. (A call8 directly before retw would
+        # return to the same address, which this emulator takes as a halt.)
+        #     addi a3, a1, 64; addi a4, a1, -16; s32i a3, a4, 4
+        #     movi a10, 6; call8 deep; movi a2, 0x55
+        #     .align 4
+        # deep:
+        #     entry a1, 32; beqz a2, 1f; addi a10, a2, -1; call8 deep
+        #     add a2, a2, a10
+        # 1:  retw
+        code = bytes.fromhex(
+            "32c140"
+            "42c1f0"
+            "326401"
+            "a2a006"
+            "250100"
+            "22a055"
+            "f02000"
+            "f02000"
+            "f02000"
+            "f02000"
+            "3df0"
+            "364100"
+            "168200"
+            "a2c2ff"
+            "65ffff"
+            "a02280"
+            "900000"
+        )
+        emu = emulators.GhidraSymbolicEmulator(platform)
+        emu.map_memory(0x1000, 0x1000)
+        emu.write_code(0x1000, code)
+        emu.map_memory(0x8000, 0x8000)
+        for name, value in (
+            ("ps", 0),
+            ("windowbase", 0),
+            ("windowstart", 1),
+            ("sp", 0xFF00),
+            ("a6", 0x66),
+            ("pc", 0x1000),
+        ):
+            emu.write_register(name, value)
+        emu.write_register_label("a6", "secret")
+        emu.add_exit_point(0x1012)
+        try:
+            emu.run()
+        except exceptions.EmulationStop:
+            pass
+        self.assertEqual(emu.read_register("a2"), 0x55)
+        self.assertEqual(emu.read_register("windowbase"), 0)
+        self.assertIn("secret", emu.read_register_symbolic("a6").variables)
+        raw = emu.read_register_raw("a6")
+        self.assertTrue(raw.symbolic)
+        self.assertEqual(raw.concrete, (0x66).to_bytes(4, "little"))
+
+
+class XtensaLoopEndTests(unittest.TestCase):
+    """A zero-overhead loop closes as its last instruction ends, so an
+    emulator stopping at LEND, an exit point or the edge of a bound, stops
+    only once the loop has run."""
+
+    # movi a2, 0; movi a3, 5; loop a3, 1f; addi a2, a2, 1; addi a2, a2, 1; 1:
+    CODE = bytes.fromhex("22a000" "32a005" "768305" "22c201" "22c201")
+
+    def _run(self, emulator_class):
+        platform = platforms.Platform(
+            platforms.Architecture.XTENSA_ESP32, platforms.Byteorder.LITTLE
+        )
+        emu = emulator_class(platform)
+        emu.map_memory(0x1000, 0x1000)
+        emu.write_code(0x1000, self.CODE)
+        emu.write_register("pc", 0x1000)
+        emu.write_register("ps", 0)
+        # LEND is the end of the code, and of the bound.
+        emu.add_bound(0x1000, 0x1000 + len(self.CODE))
+        emu.add_exit_point(0x1100)
+        try:
+            emu.run()
+        except exceptions.EmulationStop:
+            pass
+        self.assertEqual(emu.read_register("a2"), 10)
+        self.assertEqual(emu.read_register("lcount"), 0)
+
+    def test_angr(self):
+        self._run(emulators.AngrEmulator)
+
+    def test_ghidra(self):
+        _ensure_pyghidra_started()
+        self._run(emulators.GhidraEmulator)
 
 
 class XtensaBigEndianAngrTests(unittest.TestCase):

@@ -136,6 +136,74 @@ def halves_taken(body: str) -> str:
     return taken
 
 
+MADD = """:madd.s fr, fs, ft is op2 = 0b0100 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
+\tfr = fr f+ (fs f* ft);
+}"""
+MSUB = """:msub.s fr, fs, ft is op2 = 0b0101 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
+\tfr = fr f- (fs f* ft);
+}"""
+# MADD.S and MSUB.S round once, after adding the exact product. The product
+# of two singles is exact in double precision. The double-precision sum is
+# rounded, so it is rounded to odd before rounding to single, which then
+# rounds as the exact sum would (53 bits being at least 2 * 24 + 2): TwoSum
+# gives the sum's exact error, and if it isn't zero and the sum's last bit is
+# even, the sum moves one place towards it. An infinite or NaN sum has no
+# error to correct.
+FUSED = """macro fusedAdd(acc, product) {
+\tlocal addend:8 = float2float(acc);
+\tlocal sum:8 = addend f+ product;
+\tlocal virtual:8 = sum f- addend;
+\tlocal error:8 = (addend f- (sum f- virtual)) f+ (product f- virtual);
+\tlocal bits:8 = sum;
+\tlocal inexact:1 = !nan(error) && (error f!= 0) && ((bits & 1) == 0);
+\tlocal away:1 = (error f> 0) == (sum f> 0);
+\tbits = bits + zext(inexact && away) - zext(inexact && !away);
+\tacc = float2float(bits);
+}
+
+:madd.s fr, fs, ft is op2 = 0b0100 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
+\tlocal product:8 = float2float(fs) f* float2float(ft);
+\tfusedAdd(fr, product);
+}"""
+FUSED_MSUB = """:msub.s fr, fs, ft is op2 = 0b0101 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
+\tlocal product:8 = f- (float2float(fs) f* float2float(ft));
+\tfusedAdd(fr, product);
+}"""
+
+MOVSP = """:movsp at, as is op2 = 0 & op1 = 0 & ar = 0b0001 & as & at & op0 = 0 {
+\tat = (zext(WindowStart == 0) * at) + (zext(WindowStart != 0) * as);
+}"""
+# MOVSP raises an Alloca exception when the caller's frame is in memory
+# (WindowStart's three bits below WindowBase are clear), and the handler
+# moves the caller's a0-a3, which the spill left in the 16 bytes below this
+# frame's stack pointer, to below the new one. Without exceptions, MOVSP
+# makes the move itself.
+FIXED_MOVSP = """:movsp at, as is op2 = 0 & op1 = 0 & ar = 0b0001 & as & at & op0 = 0 {
+\tlocal new:4 = as;
+\tlocal old:4 = a1;
+\tlocal starts:4 = zext(WindowStart:2) | (zext(WindowStart:2) << 16);
+\tlocal below:4 = (starts >> ((WindowBase & 15) + 13)) & 7;
+\tif (below != 0) goto <move>;
+\tlocal a0save:4 = *:4 (old - 16);
+\tlocal a1save:4 = *:4 (old - 12);
+\tlocal a2save:4 = *:4 (old - 8);
+\tlocal a3save:4 = *:4 (old - 4);
+\t*:4 (new - 16) = a0save;
+\t*:4 (new - 12) = a1save;
+\t*:4 (new - 8) = a2save;
+\t*:4 (new - 4) = a3save;
+\t<move>
+\tat = new;
+}"""
+
+# MOVEQZ, MOVNEZ, MOVLTZ, MOVGEZ, MOVT and MOVF, and their .S forms: the
+# constructor's head, the condition that skips the move, and the move.
+CONDITIONAL_MOVE = re.compile(
+    r"^(:mov(?:eqz|nez|ltz|gez|t|f)(?:\.s)? .*? \{)\n"
+    r"\tif \((.*)\) ?goto <end>;\n\t(\w+) = (\w+);\n\t<end>\n\}",
+    re.M,
+)
+
 L32R = """:l32r at, srel_oex_sh2 is srel_oex_sh2 & at & op0 = 0b0001 {
     at = srel_oex_sh2;
 }"""
@@ -262,6 +330,20 @@ def fix(language: Language) -> None:
     language.files[instructions] = text
 
     language.sub(instructions, L32R, FIXED_L32R)
+    language.sub(instructions, MADD, FUSED)
+    language.sub(instructions, MOVSP, FIXED_MOVSP)
+
+    # The conditional moves branch within their p-code, which angr can only
+    # follow when the condition is concrete. As selects, they need no branch,
+    # so a symbolic condition gives a symbolic result.
+    text, moves = CONDITIONAL_MOVE.subn(
+        lambda m: f"{m.group(1)}\n\t{m.group(3)} = zext({m.group(2)}) * {m.group(3)}"
+        f" + zext(!({m.group(2)})) * {m.group(4)};\n}}",
+        language.files[instructions],
+    )
+    assert moves == 12, moves
+    language.files[instructions] = text
+    language.sub(instructions, MSUB, FUSED_MSUB)
 
     # ANY4, ALL4, ANY8 and ALL8 load the next Boolean register's value plus
     # one, rather than the next Boolean register, as * binds before +.
@@ -315,6 +397,26 @@ def fix(language: Language) -> None:
             f"loc = ((inst_start + 3) & 0x3fffffff) | 0x{window}0000000;",
         )
 
+    # Special registers 176 and 208, CONFIGID0 and CONFIGID1, are named by
+    # number and left out of the special register operand, so RSR and WSR
+    # of them don't decode.
+    for number, name in ((176, "CONFIGID0"), (208, "CONFIGID1")):
+        text, renamed = re.subn(
+            rf"\bsr{number}\b", name, language.files["xtensaArch.sinc"]
+        )
+        assert renamed == 1, number
+        language.files["xtensaArch.sinc"] = text
+    language.sub(
+        "xtensaMain.sinc",
+        "     _              EPC1        EPC2        EPC3        # 0x2c_",
+        "     CONFIGID0      EPC1        EPC2        EPC3        # 0x2c_",
+    )
+    language.sub(
+        "xtensaMain.sinc",
+        "     _              EXCSAVE1    EXCSAVE2    EXCSAVE3    # 0x34_",
+        "     CONFIGID1      EXCSAVE1    EXCSAVE2    EXCSAVE3    # 0x34_",
+    )
+
     # PS.CALLINC is PS[17:16] and PS.WOE PS[18].
     language.sub(
         "xtensaArch.sinc",
@@ -359,11 +461,22 @@ decompilation, so they are SmallWorld's own rather than Ghidra's.
   load and increment are named as DA ones.
 - MAC16's multiply/subtracts, MULS.*, are missing; the patch adds them.
 - CALL4/8/12 and CALLX4/8/12 drop bits 28 and 29 of the return address.
+- Special registers 176 and 208, CONFIGID0 and CONFIGID1, are left out of
+  the special register operand, so RSR and WSR of them don't decode.
 - PS.CALLINC and PS.WOE are put in PS bits 13:12 and 14, where the ISA has
   them in 17:16 and 18.
 - L32R ignores LITBASE, so with the Extended L32R option enabled it loads
   from the wrong address.
 - NEG.S subtracts from zero, which gives +0 rather than -0 for +0.
+- MADD.S and MSUB.S round the product before adding it, where Xtensa fuses
+  them, rounding once.
+- The conditional moves (MOVEQZ, MOVNEZ, MOVLTZ, MOVGEZ, MOVT, MOVF and their
+  .S forms) branch within their p-code, which angr can't follow on a
+  symbolic condition; the patch makes them selects.
+- MOVSP moves whenever any window is live, where the hardware raises an
+  Alloca exception if the caller's frame is in memory, whose handler moves
+  the caller's saved a0-a3 to below the new stack pointer; the patch makes
+  that move itself.
 - The floating-point division and square root steps (DIV0.S, RECIP0.S,
   SQRT0.S, RSQRT0.S, NEXP01.S, MKDADJ.S, MKSADJ.S, ADDEXP.S, ADDEXPM.S,
   CONST.S, MADDN.S, DIVN.S) are missing. The hardware's

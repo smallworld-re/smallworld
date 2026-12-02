@@ -14,6 +14,18 @@ emulated by smallworld/emulators/angr/machdefs/xtensa.py.
 
 --- a/Ghidra/Processors/Xtensa/data/languages/xtensaArch.sinc
 +++ b/Ghidra/Processors/Xtensa/data/languages/xtensaArch.sinc
+@@ -63,9 +63,9 @@
+ 	IBREAKA0	IBREAKA1	sr130	sr131	sr132	sr133	sr134	sr135	sr136	sr137	sr138	sr139	sr140	sr141	sr142	sr143
+ 	DBREAKA0	DBREAKA1	sr146	sr147	sr148	sr149	sr150	sr151	sr152	sr153	sr154	sr155	sr156	sr157	sr158	sr159
+ 	DBREAKC0	DBREAKC1	sr162	sr163	sr164	sr165	sr166	sr167	sr168	sr169	sr170	sr171	sr172	sr173	sr174	sr175
+-	sr176		EPC1		EPC2	EPC3	EPC4	EPC5	EPC6	EPC7	sr184	sr185	sr186	sr187	sr188	sr189	sr190	sr191
++	CONFIGID0		EPC1		EPC2	EPC3	EPC4	EPC5	EPC6	EPC7	sr184	sr185	sr186	sr187	sr188	sr189	sr190	sr191
+ 	DEPC		sr193		EPS2	EPS3	EPS4	EPS5	EPS6	EPS7	sr200	sr201	sr202	sr203	sr204	sr205	sr206	sr207
+-	sr208	EXCSAVE1	EXCSAVE2	EXCSAVE3	EXCSAVE4	EXCSAVE5	EXCSAVE6	EXCSAVE7	sr216	sr217	sr218	sr219	sr220	sr221	sr222	sr223
++	CONFIGID1	EXCSAVE1	EXCSAVE2	EXCSAVE3	EXCSAVE4	EXCSAVE5	EXCSAVE6	EXCSAVE7	sr216	sr217	sr218	sr219	sr220	sr221	sr222	sr223
+ #TODO: REVIEW NEEDED! - INTSET / INTERRUPT placement/address (also review related attach)
+ 	CPENABLE	INTERRUPT	INTSET	INTCLEAR	INTENABLE	sr229	PS	VECBASE	EXCCAUSE	DEBUGCAUSE	CCOUNT	PRID	ICOUNT	ICOUNTLEVEL	EXCVADDR	sr239
+ 	CCOMPARE0	CCOMPARE1	CCOMPARE2	sr243	MISC0	MISC1	MISC2	MISC3	sr248	sr249	sr250	sr251	sr252	sr253	sr254	sr255
 @@ -81,8 +81,8 @@
  @define PS_UM		"PS[5,1]"
  @define	PS_RING		"PS[6,2]"
@@ -138,7 +150,159 @@ emulated by smallworld/emulators/angr/machdefs/xtensa.py.
  }
  
  # LDCT - Load Data Cache Tag, pg. 384.
-@@ -875,7 +893,7 @@
+@@ -683,8 +701,21 @@
+ }
+ 
+ # MADD.S - Multiply and Add Single, pg. 406.
++macro fusedAdd(acc, product) {
++	local addend:8 = float2float(acc);
++	local sum:8 = addend f+ product;
++	local virtual:8 = sum f- addend;
++	local error:8 = (addend f- (sum f- virtual)) f+ (product f- virtual);
++	local bits:8 = sum;
++	local inexact:1 = !nan(error) && (error f!= 0) && ((bits & 1) == 0);
++	local away:1 = (error f> 0) == (sum f> 0);
++	bits = bits + zext(inexact && away) - zext(inexact && !away);
++	acc = float2float(bits);
++}
++
+ :madd.s fr, fs, ft is op2 = 0b0100 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
+-	fr = fr f+ (fs f* ft);
++	local product:8 = float2float(fs) f* float2float(ft);
++	fusedAdd(fr, product);
+ }
+ 
+ # MAX - Maximum Value, pg. 407.
+@@ -728,44 +759,32 @@
+ 
+ # MOVEQZ - Move if Equal to Zero, pg. 415.
+ :moveqz ar, as, at is op2 = 0b1000 & op1 = 0b0011 & ar & as & at & op0 = 0 {
+-	if (at != 0) goto <end>;
+-	ar = as;
+-	<end>
++	ar = zext(at != 0) * ar + zext(!(at != 0)) * as;
+ }
+ 
+ # MOVEQZ.S - Move Single if Equal to Zero, pg. 416.
+ :moveqz.s fr, fs, at is op2 = 0b1000 & op1 = 0b1011 & fr & fs & at & op0 = 0 {
+-	if (at != 0) goto <end>;
+-	fr = fs;
+-	<end>
++	fr = zext(at != 0) * fr + zext(!(at != 0)) * fs;
+ }
+ 
+ # MOVF - Move if False, pg. 417.
+ :movf ar, as, bt is op2 = 0b1100 & op1 = 0b0011 & ar & as & bt & op0 = 0 {
+-	if (bt) goto <end>;
+-	ar = as;
+-	<end>
++	ar = zext(bt) * ar + zext(!(bt)) * as;
+ }
+ 
+ # MOVF.S - Move Single if False, pg. 418.
+ :movf.s fr, fs, bt is op2 = 0b1100 & op1 = 0b1011 & fr & fs & bt & op0 = 0 {
+-	if (bt)goto <end>;
+-	fr = fs;
+-	<end>
++	fr = zext(bt) * fr + zext(!(bt)) * fs;
+ }
+ 
+ # MOVGEZ - Move if Greater Than or Equal to Zero, pg. 419.
+ :movgez ar, as, at is op2 = 0b1011 & op1 = 0b0011 & ar & as & at & op0 = 0 {
+-	if (at s< 0) goto <end>;
+-	ar = as;
+-	<end>
++	ar = zext(at s< 0) * ar + zext(!(at s< 0)) * as;
+ }
+ 
+ # MOVGEZ.S - Move Single if Greater Than or Equal to Zero, pg. 420.
+ :movgez.s fr, fs, at is op2 = 0b1011 & op1 = 0b1011 & fr & fs & at & op0 = 0 {
+-	if (at s< 0) goto <end>;
+-	fr = fs;
+-	<end>
++	fr = zext(at s< 0) * fr + zext(!(at s< 0)) * fs;
+ }
+ 
+ # MOVI - Move Immediate, pg. 421.
+@@ -782,54 +801,57 @@
+ 
+ # MOVLTZ - Move if Less Than Zero, pg. 423.
+ :movltz ar, as, at is op2 = 0b1010 & op1 = 0b0011 & ar & as & at & op0 = 0 {
+-	if (at s>= 0) goto <end>;
+-	ar = as;
+-	<end>
++	ar = zext(at s>= 0) * ar + zext(!(at s>= 0)) * as;
+ }
+ 
+ # MOVLTZ.S - Move Single if Less Than Zero, pg. 424.
+ :movltz.s fr, fs, at is op2 = 0b1010 & op1 = 0b1011 & fr & fs & at & op0 = 0 {
+-	if (at s>= 0) goto <end>;
+-	fr = fs;
+-	<end>
++	fr = zext(at s>= 0) * fr + zext(!(at s>= 0)) * fs;
+ }
+ 
+ # MOVNEZ - Move if Not Equal to Zero, pg. 425.
+ :movnez ar, as, at is op2 = 0b1001 & op1 = 0b0011 & ar & as & at & op0 = 0 {
+-	if (at == 0) goto <end>;
+-	ar = as;
+-	<end>
++	ar = zext(at == 0) * ar + zext(!(at == 0)) * as;
+ }
+ 
+ # MOVNEZ.S - Move Single if Not Equal to Zero, pg. 426.
+ :movnez.s fr, fs, at is op2 = 0b1001 & op1 = 0b1011 & fr & fs & at & op0 = 0 {
+-	if (at == 0) goto <end>;
+-	fr = fs;
+-	<end>
++	fr = zext(at == 0) * fr + zext(!(at == 0)) * fs;
+ }
+ 
+ # MOVSP - Move to Stack Pointer, pg. 427.
+ :movsp at, as is op2 = 0 & op1 = 0 & ar = 0b0001 & as & at & op0 = 0 {
+-	at = (zext(WindowStart == 0) * at) + (zext(WindowStart != 0) * as);
++	local new:4 = as;
++	local old:4 = a1;
++	local starts:4 = zext(WindowStart:2) | (zext(WindowStart:2) << 16);
++	local below:4 = (starts >> ((WindowBase & 15) + 13)) & 7;
++	if (below != 0) goto <move>;
++	local a0save:4 = *:4 (old - 16);
++	local a1save:4 = *:4 (old - 12);
++	local a2save:4 = *:4 (old - 8);
++	local a3save:4 = *:4 (old - 4);
++	*:4 (new - 16) = a0save;
++	*:4 (new - 12) = a1save;
++	*:4 (new - 8) = a2save;
++	*:4 (new - 4) = a3save;
++	<move>
++	at = new;
+ }
+ 
+ # MOVT - Move if True, pg. 428.
+ :movt ar, as, bt is op2 = 0b1101 & op1 = 0b0011 & ar & as & bt & op0 = 0 {
+-	if (!bt) goto <end>;
+-	ar = as;
+-	<end>
++	ar = zext(!bt) * ar + zext(!(!bt)) * as;
+ }
+ 
+ # MOVT.S - Move Single if True, pg. 429.
+ :movt.s fr, fs, bt is op2 = 0b1101 & op1 = 0b1011 & fr & fs & bt & op0 = 0 {
+-	if (!bt) goto <end>;
+-	fr = fs;
+-	<end>
++	fr = zext(!bt) * fr + zext(!(!bt)) * fs;
+ }
+ 
+ # MSUB.S - Multiply and Subtract Single, pg. 430.
+ :msub.s fr, fs, ft is op2 = 0b0101 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
+-	fr = fr f- (fs f* ft);
++	local product:8 = f- (float2float(fs) f* float2float(ft));
++	fusedAdd(fr, product);
+ }
+ 
+ # MUL.S - Multiply Single, pg. 435.
+@@ -875,7 +897,7 @@
  
  # NEG.S - Negate Single, pg. 458.
  :neg.s fr, fs is op2 = 0b1111 & op1 = 0b1010 & fr & fs & at = 0b0110 & op0 = 0 {
@@ -147,7 +311,7 @@ emulated by smallworld/emulators/angr/machdefs/xtensa.py.
  }
  
  # NOP - No Operation, pg. 459.
-@@ -886,7 +904,9 @@
+@@ -886,7 +908,9 @@
  
  # NSA - Normalization Shift Amount, pg. 461.
  :nsa at, as is op2 = 0b0100 & op1 = 0 & ar = 0b1110 & as & at & op0 = 0 {
@@ -158,7 +322,7 @@ emulated by smallworld/emulators/angr/machdefs/xtensa.py.
  }
  
  # NSAU - Normalization Shift Amount Unsigned, pg. 462. (Count leading zeros)
-@@ -1076,16 +1096,20 @@
+@@ -1076,16 +1100,20 @@
  # ROUND.S - Round Single to Fixed, pg. 497.
  :round.s ar, fs, u4_4_7 is op2 = 0b1000 & op1 = 0b1010 & ar & fs & u4_4_7 & op0 = 0 {
  	local scale:4 = 1 << u4_4_7;
@@ -189,7 +353,7 @@ emulated by smallworld/emulators/angr/machdefs/xtensa.py.
  }
  
  # RSIL - Read and Set Interrupt Level, pg. 498.
-@@ -1314,16 +1338,13 @@
+@@ -1314,16 +1342,13 @@
  # TRUNC.S - Truncate Single to Fixed, pg. 548
  :trunc.s ar, fs, u4_4_7 is op2 = 0b1001 & op1 = 0b1010 & ar & fs & u4_4_7 & op0 = 0 {
  	local scale:4 = 1 << u4_4_7;
@@ -213,7 +377,7 @@ emulated by smallworld/emulators/angr/machdefs/xtensa.py.
  }
  
  # UEQ.S - Compare Single Unordered or Equal, pg. 549.
-@@ -1355,12 +1376,16 @@
+@@ -1355,12 +1380,16 @@
  
  # UTRUNC.S - Truncate Single to Fixed Unsigned, pg. 555.
  :utrunc.s ar, fs, u4_4_7 is op2 = 0b1110 & op1 = 0b1010 & ar & fs & u4_4_7 & op0 = 0 {
@@ -236,7 +400,7 @@ emulated by smallworld/emulators/angr/machdefs/xtensa.py.
  }
  
  # WAITI - Wait Interrupt, pg. 556.
-@@ -1433,255 +1458,191 @@
+@@ -1433,255 +1462,191 @@
  :mul.aa.ll as, at is op2 = 0x7 & op1 = 0x4 & ar = 0 & as & at & op0 = 0x4 {
  	tm1:2 = as:2;
  	tm2:2 = at:2;
@@ -534,7 +698,7 @@ emulated by smallworld/emulators/angr/machdefs/xtensa.py.
  }
  
  # Signed Mult/Accum, Ld/Autodec MULA.DA.*.LDDEC, pg. 441.
-@@ -1689,31 +1650,25 @@
+@@ -1689,31 +1654,25 @@
  	local vaddr:4 = as - 4;
  	tm1:2 = m0m1_14_14:2;
  	tm2:2 = at:2;
@@ -577,7 +741,7 @@ emulated by smallworld/emulators/angr/machdefs/xtensa.py.
  	as = vaddr;
  	mw_12_13 = *:4 vaddr;
  }
-@@ -1722,9 +1677,7 @@
+@@ -1722,9 +1681,7 @@
  	local vaddr:4 = as - 4;
  	tm1:2 = m0m1_14_14(2);
  	tm2:2 = at(2);
@@ -588,7 +752,7 @@ emulated by smallworld/emulators/angr/machdefs/xtensa.py.
  	as = vaddr;
  	mw_12_13 = *:4 vaddr;
  }
-@@ -1734,31 +1687,25 @@
+@@ -1734,31 +1691,25 @@
  	local vaddr:4 = as + 4;
  	tm1:2 = m0m1_14_14:2;
  	tm2:2 = at:2;
@@ -631,7 +795,7 @@ emulated by smallworld/emulators/angr/machdefs/xtensa.py.
  	as = vaddr;
  	mw_12_13 = *:4 vaddr;
  }
-@@ -1767,9 +1714,7 @@
+@@ -1767,9 +1718,7 @@
  	local vaddr:4 = as + 4;
  	tm1:2 = m0m1_14_14(2);
  	tm2:2 = at(2);
@@ -642,7 +806,7 @@ emulated by smallworld/emulators/angr/machdefs/xtensa.py.
  	as = vaddr;
  	mw_12_13 = *:4 vaddr;
  }
-@@ -1779,31 +1724,25 @@
+@@ -1779,31 +1728,25 @@
  	local vaddr:4 = as - 4;
  	tm1:2 = m0m1_14_14:2;
  	tm2:2 = m2m3_6_6:2;
@@ -685,7 +849,7 @@ emulated by smallworld/emulators/angr/machdefs/xtensa.py.
  	as = vaddr;
  	mw_12_13 = *:4 vaddr;
  }
-@@ -1812,54 +1751,44 @@
+@@ -1812,54 +1755,44 @@
  	local vaddr:4 = as - 4;
  	tm1:2 = m0m1_14_14(2);
  	tm2:2 = m2m3_6_6(2);
@@ -756,7 +920,7 @@ emulated by smallworld/emulators/angr/machdefs/xtensa.py.
  	as = vaddr;
  	mw_12_13 = *:4 vaddr;
  }
-@@ -1868,33 +1797,174 @@
+@@ -1868,33 +1801,174 @@
  :umul.aa.ll as, at is op2 = 0x7 & op1 = 0x0 & ar = 0 & as & at & op0 = 0x4 {
  	tm1:2 = as:2;
  	tm2:2 = at:2;
@@ -946,6 +1110,24 @@ emulated by smallworld/emulators/angr/machdefs/xtensa.py.
  
 --- a/Ghidra/Processors/Xtensa/data/languages/xtensaMain.sinc
 +++ b/Ghidra/Processors/Xtensa/data/languages/xtensaMain.sinc
+@@ -47,7 +47,7 @@
+      _              _           _           _           # 0x29_
+      _              _           _           _           # 0x2a_
+      _              _           _           _           # 0x2b_
+-     _              EPC1        EPC2        EPC3        # 0x2c_
++     CONFIGID0      EPC1        EPC2        EPC3        # 0x2c_
+      EPC4           EPC5        EPC6        EPC7        # 0x2d_
+      _              _           _           _           # 0x2e_
+      _              _           _           _           # 0x2f_
+@@ -56,7 +56,7 @@
+      EPS4           EPS5        EPS6        EPS7        # 0x31_
+      _              _           _           _           # 0x32_
+      _              _           _           _           # 0x33_
+-     _              EXCSAVE1    EXCSAVE2    EXCSAVE3    # 0x34_
++     CONFIGID1      EXCSAVE1    EXCSAVE2    EXCSAVE3    # 0x34_
+      EXCSAVE4       EXCSAVE5    EXCSAVE6    EXCSAVE7    # 0x35_
+      _              _           _           _           # 0x36_
+      _              _           _           _           # 0x37_
 @@ -277,9 +277,9 @@
  r_b4constu: tmp is ar = 14        [ tmp = 0x80; ]   { export *[const]:4 tmp; }
  r_b4constu: tmp is ar = 15        [ tmp = 0x100; ]  { export *[const]:4 tmp; }
