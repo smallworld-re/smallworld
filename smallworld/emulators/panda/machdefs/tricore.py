@@ -1,5 +1,6 @@
 from ....platforms import Architecture, Byteorder
 from ....platforms.defs.tricore import (
+    TRICORE_CONTEXT_REGISTERS,
     TRICORE_PROGRAM_COUNTER_REGISTER,
     TRICORE_REGISTER_ALIASES,
     TRICORE_STATUS_REGISTER,
@@ -20,4 +21,15 @@ class TriCoreMachineDef(PandaMachineDef):
         **TRICORE_REGISTER_ALIASES,
         TRICORE_PROGRAM_COUNTER_REGISTER: TRICORE_PROGRAM_COUNTER_REGISTER,
         TRICORE_STATUS_REGISTER: TRICORE_STATUS_REGISTER,
+        **{name: None for name in TRICORE_CONTEXT_REGISTERS},
     }
+
+    # pandare2's TriCore registers stop at the GPRs, pc and psw, so the
+    # context and trap registers come from their fields in CPUTriCoreState.
+    _state_registers = frozenset(TRICORE_CONTEXT_REGISTERS)
+
+    def read_state_register(self, name: str, panda_obj, panda_cpu) -> int:
+        return int(getattr(panda_obj.cpu_env(panda_cpu), name.upper()))
+
+    def write_state_register(self, name: str, value: int, panda_obj, panda_cpu) -> None:
+        setattr(panda_obj.cpu_env(panda_cpu), name.upper(), value & 0xFFFFFFFF)

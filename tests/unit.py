@@ -5998,6 +5998,70 @@ class AngrPcodeSubRegisterTests(unittest.TestCase):
         self.assertEqual(emu.read_memory(0x2000, 2), b"\xef\xbe")
 
 
+class TriCoreContextSaveAreaTests(unittest.TestCase):
+    platform = platforms.Platform(
+        platforms.Architecture.TRICORE, platforms.Byteorder.LITTLE
+    )
+
+    def test_links(self):
+        self.assertEqual(state.memory.TriCoreContextSaveArea.link(0xD0008040), 0xD0201)
+        self.assertEqual(
+            state.memory.TriCoreContextSaveArea.address_of(0xD0201), 0xD0008040
+        )
+        for address in (0x8020, 0x00400000):
+            with self.assertRaises(ValueError):
+                state.memory.TriCoreContextSaveArea.link(address)
+
+    def test_free_list(self):
+        csa = state.memory.TriCoreContextSaveArea(0x8000, 0x100)
+        self.assertEqual(csa.fcx, 0x200)
+        # Two blocks follow the one LCX names.
+        self.assertEqual(csa.lcx, 0x201)
+        words = [
+            int.from_bytes(csa.to_bytes()[i : i + 4], "little")
+            for i in range(0, 0x100, 0x40)
+        ]
+        self.assertEqual(words, [0x201, 0x202, 0x203, 0])
+
+    def test_bad_shapes(self):
+        for address, size, reserve in (
+            (0x8010, 0x100, 2),
+            (0x8000, 0x110, 2),
+            (0x8000, 0x80, 2),
+        ):
+            with self.assertRaises(ValueError):
+                state.memory.TriCoreContextSaveArea(address, size, reserve)
+
+    def test_ghidra_call_saves_to_csa(self):
+        # mov d8,0x1111; movh.a a12,0x1234; call f; nop; nop
+        # f: mov d8,0x2222; movh.a a12,0x5678; sub.a a10,16; ret
+        code = bytes.fromhex(
+            "3b101181914023c16d00040000000000" "3b202282918067c520100090"
+        )
+        machine = state.Machine()
+        cpu = state.cpus.CPU.for_platform(self.platform)
+        machine.add(cpu)
+        machine.add(state.memory.code.Executable.from_bytes(code, address=0x1000))
+        machine.add(state.memory.RawMemory.from_bytes(b"\x00" * 0x100, 0x6F00))
+        csa = state.memory.TriCoreContextSaveArea(0x8000, 0x1000)
+        machine.add(csa)
+        csa.set_registers(cpu)
+        cpu.pc.set(0x1000)
+        cpu.sp.set(0x7000)
+        cpu.psw.set(0xB80)
+        emu = emulators.GhidraEmulator(self.platform)
+        emu.add_exit_point(0x100C)
+        machine.emulate(emu)
+
+        # ret restored the caller's upper context and freed the block.
+        self.assertEqual(emu.read_register("d8"), 0x1111)
+        self.assertEqual(emu.read_register("a12"), 0x12340000)
+        self.assertEqual(emu.read_register("sp"), 0x7000)
+        self.assertEqual(emu.read_register("fcx"), csa.fcx)
+        # The saved context is in the first block: d8 is its fifth word.
+        self.assertEqual(emu.read_memory(0x8010, 4), (0x1111).to_bytes(4, "little"))
+
+
 class UnicornPPC64InitTests(unittest.TestCase):
     """PPC64MachineDef.__init__ used `super(...)` without calling __init__."""
 

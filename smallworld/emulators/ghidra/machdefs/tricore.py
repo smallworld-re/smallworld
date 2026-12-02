@@ -2,6 +2,7 @@ import typing
 
 from ....platforms import Architecture, Byteorder
 from ....platforms.defs.tricore import (
+    TRICORE_CONTEXT_REGISTERS,
     TRICORE_PROGRAM_COUNTER_REGISTER,
     TRICORE_REGISTER_ALIASES,
     TRICORE_STATUS_REGISTER,
@@ -19,4 +20,5 @@ class TriCoreMachineDef(GhidraMachineDef):
         **TRICORE_REGISTER_ALIASES,
         TRICORE_PROGRAM_COUNTER_REGISTER: "PC",
         TRICORE_STATUS_REGISTER: "PSW",
+        **{name: name.upper() for name in TRICORE_CONTEXT_REGISTERS},
     }

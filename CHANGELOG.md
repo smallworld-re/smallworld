@@ -180,6 +180,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- TriCore's context and trap registers (`pcxi`, `fcx`, `lcx`, `btv`, `biv`,
+  `isp`, `icr` and `syscon`) on every backend, and
+  `TriCoreContextSaveArea`, which builds the free list of context save
+  blocks that `call` and `ret` use and points FCX and LCX at it. The raw
+  TriCore integration tests that call functions now set one up, so `call` no
+  longer traps on PANDA, and the PANDA harness no longer steps over `call` and
+  `ret` for them.
 - 32-bit SPARC V8 support: `Architecture.SPARC32` (big-endian) across the
   angr, Ghidra and Unicorn backends, with CPU state, a stack, ELF loading and
   relocation, and function-model returns (to `%o7 + 8`). Only the registers

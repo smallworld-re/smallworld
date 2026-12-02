@@ -6,48 +6,10 @@ from .common import read_c_string, resolve_string_pointer
 
 _TRICORE_ARCH = "tricore"
 _PANDA_ENGINE = "panda"
-_TRICORE_PANDA_CALL_MNEMONICS = frozenset({"call", "calla", "fcall", "fcalla"})
-_TRICORE_PANDA_RETURN_MNEMONIC = "ret"
 
 
 def _uses_tricore_panda_compatibility(arch: str, engine: str) -> bool:
     return arch == _TRICORE_ARCH and engine == _PANDA_ENGINE
-
-
-def _iter_code_instructions(emulator, code):
-    for offset, value in code.items():
-        instructions, _ = emulator.disassemble(value.to_bytes(), code.address + offset)
-        yield from instructions
-
-
-def install_tricore_panda_raw_binary_call_return_compatibility(
-    arch: str,
-    engine: str,
-    emulator,
-    code,
-) -> None:
-    if not _uses_tricore_panda_compatibility(arch, engine):
-        return
-
-    # PANDA's TriCore support does not yet expose the architectural call stack
-    # that raw binaries use for `call`/`ret`, so the harness tracks return PCs
-    # until upstream TriCore call-frame support makes this removable.
-    shadow_returns: list[int] = []
-
-    def record_return_address(inner_emulator) -> None:
-        instruction = inner_emulator.current_instruction()
-        shadow_returns.append(inner_emulator.read_register("pc") + instruction.size)
-
-    def restore_return_address(inner_emulator) -> None:
-        if not shadow_returns:
-            raise RuntimeError("TriCore PANDA shadow return stack underflow")
-        inner_emulator.write_register("pc", shadow_returns.pop())
-
-    for instruction in _iter_code_instructions(emulator, code):
-        if instruction.mnemonic in _TRICORE_PANDA_CALL_MNEMONICS:
-            emulator.hook_instruction(instruction.address, record_return_address)
-        elif instruction.mnemonic == _TRICORE_PANDA_RETURN_MNEMONIC:
-            emulator.hook_instruction(instruction.address, restore_return_address)
 
 
 def install_tricore_panda_hooking_compatibility(

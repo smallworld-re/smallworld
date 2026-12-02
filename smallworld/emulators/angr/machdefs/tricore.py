@@ -7,6 +7,7 @@ import pypcode
 from ....exceptions import EmulationError
 from ....platforms import Architecture, Byteorder
 from ....platforms.defs.tricore import (
+    TRICORE_CONTEXT_REGISTERS,
     TRICORE_INTEGER_ARGUMENT_REGISTERS,
     TRICORE_POINTER_ARGUMENT_REGISTERS,
     TRICORE_PROGRAM_COUNTER_REGISTER,
@@ -143,6 +144,7 @@ class TriCoreMachineDef(GhidraMachineDef):
         **TRICORE_REGISTER_ALIASES,
         TRICORE_PROGRAM_COUNTER_REGISTER: TRICORE_PROGRAM_COUNTER_REGISTER,
         TRICORE_STATUS_REGISTER: TRICORE_STATUS_REGISTER,
+        **{name: name for name in TRICORE_CONTEXT_REGISTERS},
     }
 
     def successors(self, state: angr.SimState, **kwargs) -> typing.Any:

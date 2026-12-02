@@ -8,6 +8,7 @@ from typing import Any, Sequence
 from .common import (
     ARCH_REGISTERS,
     PlatformSpec,
+    add_tricore_csa,
     build_specs,
     concrete,
     enroll_triton,
@@ -18,7 +19,6 @@ from .common import (
     split_variant,
 )
 from .spec import ScenarioInfo, assert_outputs, from_arch_table
-from .tricore_panda import install_tricore_panda_raw_binary_call_return_compatibility
 
 NATIVE_PARITY = True
 
@@ -300,11 +300,9 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
         spec.stack_pointer_register,
         stack.get_pointer() + spec.stack_pointer_adjust,
     )
+    add_tricore_csa(smallworld, machine, cpu, arch)
 
     emulator = make_emulator(smallworld, platform, engine)
-    install_tricore_panda_raw_binary_call_return_compatibility(
-        arch, engine, emulator, code
-    )
     emulator.add_exit_point(code.address + code.get_capacity())
     final_cpu = machine.emulate(emulator).get_cpu()
     print(hex(concrete(getattr(final_cpu, spec.result_register).get())))
