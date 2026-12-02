@@ -183,12 +183,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   memory share one flat map, with data memory at 0x800000 as GNU's tools put
   it, and pc is a byte address; the register file and SREG are memory-mapped,
   and the general registers are held in pairs (`r25r24`, `x`...) with
-  `r0`-`r31` as aliases. `nix/patches/ghidra-avr8.patch` fixes the return
-  address's byte order and implements `fmul`/`fmuls`/`fmulsu` in Ghidra's and
-  pypcode's copies of the language. ELF images (`EM_AVR`, classic core
-  families only) load and relocate, Intel HEX images load through
-  `AVR8IHexLayout`, `AVR8Stack` builds stacks, and `Model` returns from AVR
-  function hooks. The test suite builds AVR code with GNU binutils and
+  `r0`-`r31` as aliases. Program memory is 64 KiB, as the supported cores
+  have. `nix/patches/ghidra-avr8.patch` fixes Ghidra's and pypcode's copies of
+  the language: the return address's byte order, `fmul`/`fmuls`/`fmulsu`,
+  skip instructions that skipped again when a branch reached the instruction
+  they skipped, V after `adc` and `adiw`, and H, which no instruction set.
+  ELF images (`EM_AVR`, classic core families only) load and relocate,
+  Intel HEX images load through `AVR8IHexLayout`, `AVR8Stack` builds stacks,
+  and `Model` returns from AVR function hooks. The test suite builds AVR code with GNU binutils and
   avr-gcc from nixpkgs, and runs the generic integration scenarios and a new
   `avr8_isa` one.
 - `GhidraEmulator` supports a word-addressed default space (pc stays a byte
