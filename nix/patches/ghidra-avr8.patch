@@ -12,6 +12,10 @@ applied:
 - FMUL, FMULS and FMULSU are unimplemented (they call the `todo` userop), and
   decode their operands from the wrong bits: the hardware takes them from
   r16-r23, as MULSU does.
+- CPSE, SBRC, SBRS, SBIC and SBIS set SKIP, which the instruction after
+  them checks, and nothing clears it: once set, that instruction is skipped
+  every time a branch reaches it too.  The hardware skips it only straight
+  after the skip instruction, so the check now clears SKIP.
 
 --- a/Ghidra/Processors/Atmel/data/languages/avr8.sinc
 +++ b/Ghidra/Processors/Atmel/data/languages/avr8.sinc
@@ -68,7 +72,22 @@ applied:
  }
  
  @endif
-@@ -798,9 +811,28 @@
+@@ -439,8 +452,13 @@
+ # This next line is a NOP except for the phase, which is never really checked.
+ # A better fix may be to use -l, and ensure phase=1 is checked on the base constructors.
+ :^instruction                    is phase=0 & useSkipCond=0 & instruction [ phase=1; ] { build instruction; }
++# The flag a skip instruction sets applies only to the instruction straight
++# after it, so the check clears it: reached again by a branch, the
++# instruction runs.
+ :^instruction                    is phase=0 & useSkipCond=1 & instruction [ phase=1; ] {
+-	if (SKIP) goto inst_next;
++	local skip:1 = SKIP;
++	SKIP = 0;
++	if (skip) goto inst_next;
+ 	build instruction;
+ }
+ 
+@@ -798,9 +816,28 @@
  }
  
  # Manual uses fmul.  I prefer fracmul to distinguish from floating point

@@ -69,6 +69,16 @@ after:
     sbrs    r16, 0
     sts     0x0130, r16
 
+    ; A skip applies only straight after the skip instruction: reached again
+    ; by a branch, the instruction it skipped runs.
+    clr     r18
+    ldi     r19, 3
+    cpse    r18, r18
+skipped:
+    inc     r18             ; skipped once, then run twice: r18 = 2
+    dec     r19
+    brne    skipped
+
     ; fmul and fmuls shift their product left one bit.
     ldi     r16, 0x40
     ldi     r17, 0x40

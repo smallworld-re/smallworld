@@ -16861,6 +16861,24 @@ class AVR8Tests(unittest.TestCase):
         with self.assertRaises(exceptions.ConfigurationError):
             state.memory.stack.Stack.for_platform(self.platform, 0x100, 0x100)
 
+    def test_angr_skip_check_left_by_another_emulator(self):
+        # angr's lifter remembers, for every AVR8 emulator in the process,
+        # that the instruction after a skip instruction checks SKIP.  One
+        # emulator runs cpse at 0x6, so another's ldi at 0x8 gets the check
+        # too, with no skip instruction before it.
+        nop = b"\x00\x00"
+        cpse_r16_r17 = b"\x01\x13"
+        ldi_r18_0x42 = b"\x22\xe4"
+        for code in (nop * 3 + cpse_r16_r17 + nop, nop * 4 + ldi_r18_0x42):
+            emu = emulators.AngrEmulator(self.platform)
+            emu.map_memory(0, 0x1000)
+            emu.write_code(0, code)
+            emu.write_register("pc", 0)
+            emu.add_exit_point(len(code))
+            emu.run()
+        self.assertEqual(emu.read_register("pc"), 0xA)
+        self.assertEqual(emu.read_register("r18"), 0x42)
+
     def test_elf_core_families(self):
         from smallworld.state.memory.elf.elf import _avr_architecture
 

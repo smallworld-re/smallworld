@@ -12,7 +12,8 @@ addresses memory hooks report: an instruction's register operands are not
 memory accesses, but a load through a pointer that reaches the register file
 is.  It also checks the skip instructions, ``icall``'s word-addressed target,
 and what ``nix/patches/ghidra-avr8.patch`` fixes: the byte order of the
-return address a call pushes, and ``fmul``/``fmuls``.  Run against an
+return address a call pushes, ``fmul``/``fmuls``, and a skip that holds
+only for the instruction straight after the skip instruction.  Run against an
 unpatched Ghidra, it fails, which makes it the check that the patched
 language loaded (see ``nix/ghidra.nix``).
 """
@@ -84,11 +85,12 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
         AVR8_DATA_BASE + 0x20,
         lambda emu, addr, size, data: writes.append((addr, bytes(data))),
     )
-    emulator.hook_memory_read(
-        AVR8_DATA_BASE,
-        AVR8_DATA_BASE + 0x20,
-        lambda emu, addr, size, data: reads.append(addr) and None,
-    )
+
+    def note_read(emu, addr, size, data):
+        reads.append(addr)
+        return None
+
+    emulator.hook_memory_read(AVR8_DATA_BASE, AVR8_DATA_BASE + 0x20, note_read)
 
     final_cpu = machine.emulate(emulator).get_cpu()
 
@@ -114,6 +116,7 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
         ),
         "r9 (cpse skips)": (final_cpu.r9.get(), 7),
         "data[0x130] (sbrs skips sts)": (data(0x130), 0),
+        "r18 (a branch back runs what cpse skipped)": (final_cpu.r18.get(), 2),
         "r11:r10 (fmul)": (final_cpu.r11r10.get(), 0x2000),
         "r13:r12 (fmuls)": (final_cpu.r13r12.get(), 0xE000),
         "r14 (in SREG)": (final_cpu.r14.get(), 0x03),

@@ -184,6 +184,16 @@ class AVR8MachineDef(GhidraMachineDef):
         # angr sizes memory addresses by the architecture's bit width, which
         # the AVR's 16-bit pointers would make too narrow for the flat map.
         self._angr_arch.bits = _FLAT_BITS
+        # The instruction after a skip instruction checks SKIP, which the
+        # hardware does not have, so start it clear.  angr's lifter keeps
+        # which instructions check it for every AVR8 emulator in the process,
+        # so another emulator's code can leave a check where this one's code
+        # has no skip instruction before it; left unconstrained, SKIP would
+        # fork the state there.
+        self._angr_arch.default_register_values = [
+            *self._angr_arch.default_register_values,
+            ("skip", 0, False, None),
+        ]
 
 
 __all__ = ["AVR8MachineDef"]
