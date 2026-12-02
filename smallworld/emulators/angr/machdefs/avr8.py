@@ -126,6 +126,7 @@ class AVR8MachineDef(GhidraMachineDef):
     # registers of their own; the language sets SREG itself only for `in`
     # and `out`.
     synthesized_registers = frozenset({*_REGISTERS_IN_MEMORY, AVR8_STATUS_REGISTER})
+    labeled_synthesized_registers = synthesized_registers
 
     def read_synthesized(self, state: angr.SimState, name: str) -> claripy.ast.bv.BV:
         if name == AVR8_STATUS_REGISTER:

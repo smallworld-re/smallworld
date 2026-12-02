@@ -16861,6 +16861,46 @@ class AVR8Tests(unittest.TestCase):
         with self.assertRaises(exceptions.ConfigurationError):
             state.memory.stack.Stack.for_platform(self.platform, 0x100, 0x100)
 
+    def test_angr_labels_reach_registers_in_data_memory(self):
+        # The general registers live in data memory and sreg in the flags, so
+        # a label has to be stored there for instructions to see it; before
+        # and after the emulator builds its state.
+        inc_r24 = b"\x83\x95"
+        for early in (True, False):
+            for name, value, label in (
+                ("r24", 0x10, "arg"),
+                ("r25r24", 0x1210, "pair"),
+                ("sreg", 0x01, "flags"),
+            ):
+                emu = emulators.AngrEmulator(self.platform)
+                emu.map_memory(0, 0x1000)
+                emu.write_code(0, inc_r24)
+                emu.write_register("pc", 0)
+                emu.write_register(name, value)
+                if not early:
+                    emu.initialize()
+                emu.write_register_label(name, label)
+                emu.add_exit_point(len(inc_r24))
+                emu.run()
+                result = emu.read_register_symbolic(name)
+                self.assertIn(label, str(result), name)
+                expected = value if name == "sreg" else value + 1
+                if name == "sreg":
+                    # inc leaves C alone.
+                    result = result & 0x01
+                self.assertEqual(emu.state.solver.eval(result), expected, name)
+
+    def test_angr_label_refused_on_a_register_that_cannot_hold_one(self):
+        # cpsr is built from the flags and the pc's Thumb bit; a label there
+        # would make the pc symbolic.
+        emu = emulators.AngrEmulator(
+            platforms.Platform(
+                platforms.Architecture.ARM_V7A, platforms.Byteorder.LITTLE
+            )
+        )
+        with self.assertRaises(exceptions.UnsupportedRegisterError):
+            emu.write_register_label("cpsr", "psr")
+
     def test_angr_skip_check_left_by_another_emulator(self):
         # angr's lifter remembers, for every AVR8 emulator in the process,
         # that the instruction after a skip instruction checks SKIP.  One

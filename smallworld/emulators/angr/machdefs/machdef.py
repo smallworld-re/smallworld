@@ -40,6 +40,12 @@ class AngrMachineDef:
     # write_synthesized().
     synthesized_registers: typing.FrozenSet[str] = frozenset()
 
+    # The synthesized registers that can hold a label: write_synthesized()
+    # stores a symbolic value where read_synthesized() and the engine find
+    # it (AVR8: the general registers, in data memory). A label on any other
+    # synthesized register is refused.
+    labeled_synthesized_registers: typing.FrozenSet[str] = frozenset()
+
     # The angr execution engine.
     # Setting this to "none" uses the default Vex engine.
     # This only needs to be overridden if you're a pcode machine, or a VEX
