@@ -12165,6 +12165,102 @@ class GhidraMemoryHookRangeGuardTests(unittest.TestCase):
             emu.hook_memory_write_symbolic(0x3000, 0x3000, self._cb)  # empty
 
 
+class GhidraDirectMemoryAccessTests(unittest.TestCase):
+    """Any p-code op may reach memory at a fixed address through a varnode,
+    not only LOAD, STORE and COPY; the Ghidra emulators treat each such
+    instruction as one read and one write."""
+
+    INC_0X2000 = bytes.fromhex("ff0500200000")  # inc dword [0x2000]
+    MOV_0X2000_EAX = bytes.fromhex("a300200000")  # mov [0x2000], eax
+    INC_0X9000 = bytes.fromhex("ff0500900000")  # inc dword [0x9000]
+
+    def _emulators(self, code):
+        for cls in (emulators.GhidraEmulator, emulators.GhidraSymbolicEmulator):
+            emu = cls(
+                platforms.Platform(
+                    platforms.Architecture.X86_32, platforms.Byteorder.LITTLE
+                )
+            )
+            emu.map_memory(0x1000, 0x1000)
+            emu.map_memory(0x2000, 0x1000)
+            emu.write_code(0x1000, code)
+            emu.write_register("pc", 0x1000)
+            yield cls.__name__, emu
+
+    def _hook(self, emu, start, end, read=None):
+        accesses = []
+
+        def on_read(emu, addr, size, data):
+            accesses.append(("R", addr, bytes(data)))
+            return read
+
+        def on_write(emu, addr, size, data):
+            accesses.append(("W", addr, bytes(data)))
+
+        emu.hook_memory_read(start, end, on_read)
+        emu.hook_memory_write(start, end, on_write)
+        return accesses
+
+    def test_read_modify_write_is_one_read_and_one_write(self):
+        # inc's p-code reads the varnode to add and for its flags, and again
+        # once written.
+        for name, emu in self._emulators(self.INC_0X2000):
+            emu.write_memory(0x2000, (5).to_bytes(4, "little"))
+            accesses = self._hook(emu, 0x2000, 0x2004)
+            emu.step_instruction()
+            self.assertEqual(
+                accesses,
+                [
+                    ("R", 0x2000, (5).to_bytes(4, "little")),
+                    ("W", 0x2000, (6).to_bytes(4, "little")),
+                ],
+                name,
+            )
+            self.assertEqual(emu.read_memory(0x2000, 4), (6).to_bytes(4, "little"))
+
+    def test_read_hook_supplies_what_the_instruction_reads(self):
+        for name, emu in self._emulators(self.INC_0X2000):
+            emu.write_memory(0x2000, (5).to_bytes(4, "little"))
+            accesses = self._hook(emu, 0x2000, 0x2004, read=b"\xff\xff\xff\xff")
+            emu.step_instruction()
+            self.assertEqual(accesses[-1], ("W", 0x2000, b"\0\0\0\0"), name)
+            self.assertEqual(emu.read_memory(0x2000, 4), b"\0\0\0\0", name)
+            # ZF, from the incremented value, not from a second hooked read.
+            self.assertEqual(emu.read_sleigh_register("ZF"), 1, name)
+
+    def test_direct_write_lands(self):
+        # The symbolic emulator once ran the write hooks and dropped the
+        # write.
+        for name, emu in self._emulators(self.MOV_0X2000_EAX):
+            emu.write_register("eax", 0x11223344)
+            accesses = self._hook(emu, 0x2000, 0x2004)
+            emu.step_instruction()
+            self.assertEqual(accesses, [("W", 0x2000, bytes.fromhex("44332211"))])
+            self.assertEqual(emu.read_memory(0x2000, 4), bytes.fromhex("44332211"))
+
+    def test_unmapped_read_modify_write_is_refused(self):
+        for name, emu in self._emulators(self.INC_0X9000):
+            with self.assertRaises(exceptions.EmulationReadUnmappedFailure, msg=name):
+                emu.step_instruction()
+
+    def test_harvard_read_modify_write(self):
+        # 8051 `orl 0x30, #0x01` ORs into internal RAM directly.
+        from smallworld.platforms.defs.mcs51 import MCS51_IDATA_BASE
+
+        emu = emulators.GhidraEmulator(
+            platforms.Platform(platforms.Architecture.MCS51, platforms.Byteorder.BIG)
+        )
+        emu.map_memory(0, 0x100)
+        emu.write_code(0, bytes.fromhex("433001"))
+        emu.write_register("pc", 0)
+        address = MCS51_IDATA_BASE + 0x30
+        emu.write_memory(address, b"\x04")
+        accesses = self._hook(emu, address, address + 1)
+        emu.step_instruction()
+        self.assertEqual(accesses, [("R", address, b"\x04"), ("W", address, b"\x05")])
+        self.assertEqual(emu.read_memory(address, 1), b"\x05")
+
+
 class GhidraArmFramePointerAliasTests(unittest.TestCase):
     """The ghidra ARM machdef bound "fp" to r10; ARM's frame pointer is r11."""
 
