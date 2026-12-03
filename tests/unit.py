@@ -12170,6 +12170,68 @@ class GhidraSymbolicUseropTests(unittest.TestCase):
         )
 
 
+class GhidraSymbolicSelfLoopTests(unittest.TestCase):
+    """The symbolic Ghidra emulator halts on an instruction that jumps to
+    itself and changes nothing else, which would run the same way forever.
+
+    An instruction that returns to its own address having changed something
+    keeps running, as the concrete emulator does.
+    """
+
+    CODE = 0x1000
+    STACK = 0x8000
+
+    @classmethod
+    def setUpClass(cls):
+        _ensure_pyghidra_started()
+
+    def _emulator(self, code):
+        emu = _ghidra_symbolic_amd64_emulator()
+        emu.map_memory(self.CODE, 0x1000)
+        emu.write_memory_content(self.CODE, code)
+        emu.map_memory(self.STACK, 0x1000)
+        emu.write_register("rsp", self.STACK + 0x1000)
+        emu.write_register("rip", self.CODE)
+        return emu
+
+    def _run(self, emu, exit_point):
+        emu.add_exit_point(exit_point)
+        try:
+            emu.run()
+        except exceptions.EmulationStop:
+            pass
+
+    def test_halts_on_jump_to_itself(self):
+        for name, code in (("hlt", "f4"), ("jmp .", "ebfe")):
+            with self.subTest(name):
+                emu = self._emulator(bytes.fromhex(code))
+                with self.assertRaises(exceptions.EmulationExitpoint):
+                    emu.step_instruction()
+                self.assertEqual(emu.read_register("rip"), self.CODE)
+
+    def test_rep_runs_every_iteration(self):
+        # rep stosb repeats itself with goto inst_start, once per byte.
+        emu = self._emulator(bytes.fromhex("f3aa"))  # rep stosb
+        emu.write_register("rcx", 4)
+        emu.write_register("rdi", self.STACK)
+        emu.write_register("rax", 0x41)
+        self._run(emu, self.CODE + 2)
+        self.assertEqual(emu.read_register("rip"), self.CODE + 2)
+        self.assertEqual(emu.read_register("rcx"), 0)
+        self.assertEqual(emu.read_memory_content(self.STACK, 5), b"AAAA\x00")
+
+    def test_return_to_an_identical_return(self):
+        # A recursive call directly before its ret returns, from the inner
+        # ret, to the outer one at the same address.
+        #     call f; nop; f: dec rdi; jz 1f; call f; 1: ret
+        code = bytes.fromhex("e801000000" "90" "48ffcf" "7405" "e8f6ffffff" "c3")
+        emu = self._emulator(code)
+        emu.write_register("rdi", 3)
+        self._run(emu, self.CODE + 5)
+        self.assertEqual(emu.read_register("rip"), self.CODE + 5)
+        self.assertEqual(emu.read_register("rsp"), self.STACK + 0x1000)
+
+
 class GhidraUpstreamCanaryTests(unittest.TestCase):
     """Ghidra still has the userops SmallWorld runs, and still can't run them.
 
@@ -17568,8 +17630,7 @@ class XtensaGhidraSymbolicWindowTests(unittest.TestCase):
         # The outermost frame puts its caller's stack pointer 12 bytes below
         # its own, as spilling it needs, and call8s deep, which calls itself
         # 6 times: 7 frames, deep enough that the outermost frame is spilled
-        # and, on the way back, filled. (A call8 directly before retw would
-        # return to the same address, which this emulator takes as a halt.)
+        # and, on the way back, filled.
         #     addi a3, a1, 64; addi a4, a1, -16; s32i a3, a4, 4
         #     movi a10, 6; call8 deep; movi a2, 0x55
         #     .align 4
@@ -17621,6 +17682,58 @@ class XtensaGhidraSymbolicWindowTests(unittest.TestCase):
         raw = emu.read_register_raw("a6")
         self.assertTrue(raw.symbolic)
         self.assertEqual(raw.concrete, (0x66).to_bytes(4, "little"))
+
+
+class XtensaGhidraSymbolicSelfReturnTests(unittest.TestCase):
+    """The symbolic Ghidra emulator runs a retw that returns to an identical
+    retw at the same address, rather than taking it as a halt."""
+
+    @classmethod
+    def setUpClass(cls):
+        _ensure_pyghidra_started()
+
+    def test_call8_directly_before_retw(self):
+        platform = platforms.Platform(
+            platforms.Architecture.XTENSA_ESP32, platforms.Byteorder.LITTLE
+        )
+        #     movi a10, 3; call8 deep; movi a2, 0x55
+        #     .align 4
+        # deep:
+        #     entry a1, 32; beqz a2, 1f; addi a10, a2, -1; call8 deep
+        # 1:  retw
+        code = bytes.fromhex(
+            "a2a003"
+            "e50000"
+            "22a055"
+            "f02000"
+            "f02000"
+            "00"
+            "364100"
+            "165200"
+            "a2c2ff"
+            "65ffff"
+            "900000"
+        )
+        emu = emulators.GhidraSymbolicEmulator(platform)
+        emu.map_memory(0x1000, 0x1000)
+        emu.write_code(0x1000, code)
+        emu.map_memory(0x8000, 0x8000)
+        for name, value in (
+            ("ps", 0),
+            ("windowbase", 0),
+            ("windowstart", 1),
+            ("sp", 0xFF00),
+            ("pc", 0x1000),
+        ):
+            emu.write_register(name, value)
+        emu.add_exit_point(0x1009)
+        try:
+            emu.run()
+        except exceptions.EmulationStop:
+            pass
+        self.assertEqual(emu.read_register("pc"), 0x1009)
+        self.assertEqual(emu.read_register("a2"), 0x55)
+        self.assertEqual(emu.read_register("windowbase"), 0)
 
 
 class XtensaLoopEndTests(unittest.TestCase):

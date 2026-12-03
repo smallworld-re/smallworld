@@ -916,13 +916,15 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
         if pc in self._function_hooks:
             self._function_hooks[pc](self)
             pc_went = self.read_register_content(self.platdef.pc_register)
+            # A model that leaves the PC alone would run again forever.
+            wrote_state = False
         else:
             # The first step of an instruction decodes it, which fails if the
             # language has no such instruction. Ghidra raises a different
             # exception when the instruction decodes but its delay slot does
             # not.
             try:
-                fell_through = self._step_pcode_ops()
+                fell_through, wrote_state = self._step_pcode_ops()
             except (
                 DecodePcodeExecutionException,
                 InstructionDecodeException,
@@ -950,14 +952,16 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
             raise exceptions.EmulationExitpoint()
         if not self._bounds.is_empty() and not self._bounds.contains_value(pc_after):
             raise exceptions.EmulationBounds()
-        if pc_went == pc:
-            # The instruction did not advance the program counter. The most
-            # common cause is an unhandled CALLOTHER userop (e.g. ``hlt`` on
-            # amd64): Ghidra's executor silently marks the frame as not
-            # fall-through, the parent thread leaves the counter where it is,
-            # and our loop would re-enter the same instruction forever.
-            # Treat this as a halt instead.
-            log.info("PC did not advance past %#x; halting emulation.", pc)
+        if pc_went == pc and not wrote_state:
+            # The instruction jumped to itself and changed nothing else, as
+            # amd64's ``hlt`` (``goto inst_start``) and ``jmp .`` do, so it
+            # would run the same way forever. Treat this as a halt instead.
+            #
+            # An instruction that returns to its own address having changed
+            # something is still running: amd64's ``rep`` prefix repeats its
+            # instruction this way, and a return can land on an identical
+            # return at the same address in recursion.
+            log.info("Instruction at %#x loops on itself; halting emulation.", pc)
             raise exceptions.EmulationExitpoint()
 
     def _maybe_fork_on_symbolic_cbranch(self, op) -> None:
@@ -1026,13 +1030,15 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
         self._fork_constraints = [taken, not_taken]
         raise exceptions.EmulationStop("Path diverged at symbolic CBRANCH")
 
-    def _step_pcode_ops(self) -> bool:
+    def _step_pcode_ops(self) -> tuple[bool, bool]:
         """Per-pcode-op step loop with LOAD/STORE/COPY interception for hooks.
 
         Returns whether the instruction fell through, rather than taking a
-        branch.
+        branch, and whether it wrote anything besides temporaries: a register,
+        memory, or whatever a userop changes.
         """
         skip = False
+        wrote_state = False
         default_space = self.machdef.language.getDefaultSpace()
         default_space_id = default_space.getSpaceID()
         while True:
@@ -1044,15 +1050,22 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
 
             frame = self._thread.getFrame()
             if frame is None:
-                return True
+                return True, wrote_state
             if frame.isFinished():
                 fell_through = frame.isFallThrough()
                 self._thread.finishInstruction()
-                return fell_through
+                return fell_through, wrote_state
 
             code = frame.getCode()
             op = code[frame.index()]
             opcode = op.getOpcode()
+            # The op about to run, whether Ghidra or SmallWorld runs it.
+            out = op.getOutput()
+            if (
+                opcode in (op.STORE, op.CALLOTHER)
+                or (out is not None and not out.isUnique())
+            ) and not self.machdef.is_nop_userop(op):
+                wrote_state = True
 
             if opcode == op.STORE:
                 _, addr_var, data_var = op.getInputs()
