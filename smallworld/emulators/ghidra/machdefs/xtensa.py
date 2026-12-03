@@ -6,6 +6,7 @@ from ....platforms.defs.xtensa import (
     XtensaESP32,
     XtensaESP8266,
     XtensaIllegalInstruction,
+    xtensa_entry_fields,
     xtensa_exchange_special,
     xtensa_instruction_length,
     xtensa_is_loop_instruction,
@@ -173,6 +174,7 @@ def _rsil(access, instruction, args):
 @_userop
 def _rotate_window(access, instruction, args):
     # ENTRY's rotation; ENTRY then sets the callee's stack pointer itself.
+    xtensa_entry_fields(instruction)
     xtensa_window_entry(access, args[0])
 
 
@@ -180,6 +182,32 @@ def _rotate_window(access, instruction, args):
 def _restore_window(access, instruction, args):
     # RETW's rotation; RETW has already read where it returns to.
     xtensa_window_return(access)
+
+
+def _ill(emulator, mnemonic: str, args: typing.Sequence[int]):
+    # ILL and ILL.N: an IllegalInstructionCause exception.
+    pc = emulator.read_register_content("pc")
+    raise exceptions.EmulationExecInvalidFailure(
+        f"{mnemonic} at {pc:#x} is an illegal instruction", pc, None
+    )
+
+
+# Instructions that take an exception or wait for an interrupt, which
+# SmallWorld doesn't emulate; nor do the Ghidra emulators hook syscalls.
+_TRAPS = {
+    "break": "takes a debug exception",
+    "syscall": "takes a syscall exception",
+    "waiti": "waits for an interrupt",
+}
+
+
+def _trap(emulator, mnemonic: str, args: typing.Sequence[int]):
+    pc = emulator.read_register_content("pc")
+    # BREAK and BREAK.N both call breakpoint.
+    what = _TRAPS[mnemonic.lower().split(".")[0]]
+    raise exceptions.EmulationExecExceptionFailure(
+        f"{mnemonic} at {pc:#x} {what}, which isn't emulated", pc
+    )
 
 
 class XTensaMachineDef(GhidraMachineDef):
@@ -244,6 +272,10 @@ class XTensaMachineDef(GhidraMachineDef):
         "rsil": _rsil,
         "rotateRegWindow": _rotate_window,
         "restoreRegWindow": _restore_window,
+        "ill": _ill,
+        "breakpoint": _trap,
+        "syscall": _trap,
+        "waiti": _trap,
     }
 
 

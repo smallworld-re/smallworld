@@ -27,16 +27,33 @@ decompilation, so they are SmallWorld's own rather than Ghidra's.
   high half times the second's low half. The DD multiply/accumulates with
   load and increment are named as DA ones.
 - MAC16's multiply/subtracts, MULS.*, are missing; the patch adds them.
+- MAC16's DD multiplies and multiply/accumulates need the r field, which
+  holds mx, to be 0, rather than the s field, so those with mx = M1 don't
+  decode.
 - CALL4/8/12 and CALLX4/8/12 drop bits 28 and 29 of the return address.
 - Special registers 176 and 208, CONFIGID0 and CONFIGID1, are left out of
   the special register operand, so RSR and WSR of them don't decode.
 - PS.CALLINC and PS.WOE are put in PS bits 13:12 and 14, where the ISA has
   them in 17:16 and 18.
+- CALL0 and CALLX0 clear PS.CALLINC, which the ISA leaves alone. With
+  PS.CALLINC in the wrong bits this was harmless; in the right ones it
+  isn't.
 - L32R ignores LITBASE, so with the Extended L32R option enabled it loads
   from the wrong address.
-- NEG.S subtracts from zero, which gives +0 rather than -0 for +0.
+- NEG.S and ABS.S only flip or clear the sign bit, but are written as float
+  operations: NEG.S subtracts from zero, which gives +0 rather than -0 for
+  +0, and both turn any NaN into Ghidra's canonical NaN.
+- ENTRY sets the callee's register as from the caller's a1, where the ISA
+  has it from the caller's as.
 - MADD.S and MSUB.S round the product before adding it, where Xtensa fuses
   them, rounding once.
+- The floating-point operations always round to nearest, ignoring the
+  rounding mode in FCR, which QEMU honours. The patch rounds ADD.S, SUB.S,
+  MUL.S, MADD.S, MSUB.S, FLOAT.S, UFLOAT.S, MKDADJ.S and MKSADJ.S as FCR
+  says.
+- LSIU, LSXU, SSIU and SSXU access the updated address. In their encodings,
+  the ESP32 has LSIP, LSXP, SSIP and SSXP, which access the base address
+  and then update it; the patch gives them those names and semantics.
 - The conditional moves (MOVEQZ, MOVNEZ, MOVLTZ, MOVGEZ, MOVT, MOVF and their
   .S forms) branch within their p-code, which angr can't follow on a
   symbolic condition; the patch makes them selects.
@@ -84,7 +101,67 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
  define register offset=0xf000 size=4 contextreg;
 --- a/Ghidra/Processors/Xtensa/data/languages/xtensaInstructions.sinc
 +++ b/Ghidra/Processors/Xtensa/data/languages/xtensaInstructions.sinc
-@@ -60,21 +60,21 @@
+@@ -10,7 +10,7 @@
+ 
+ # ABS.S - Absolute Single Value (RRR), pg. 247.
+ :abs.s fr, fs is op2 = 0b1111 & op1 = 0b1010 & fr & fs & at = 0b0001 & op0 = 0b0000 {
+-	fr = abs(fs);
++	fr = fs & 0x7fffffff;
+ }
+ 
+ # ADD - Add (RRR), pg. 248.
+@@ -24,8 +24,49 @@
+ }
+ 
+ # ADD.S - Add Single (RRR), pg. 250.
++## Rounding as FCR says ##
++
++# Move y, rounded to nearest, one place towards the exact result when FCR's
++# rounding mode says to: above or below says it is above or below that.
++macro roundSided(y, above, below) {
++	local mode:4 = FCR & 3;
++	local negative:1 = (y & 0x80000000) != 0;
++	local up:1 = below && ((mode == 2) || ((mode == 1) && negative));
++	local down:1 = above && ((mode == 3) || ((mode == 1) && !negative));
++	y = y + zext((up && !negative) || (down && negative))
++		- zext((up && negative) || (down && !negative));
++}
++
++# Round a double that is exact, or rounded to odd, to single.
++macro roundToSingle(value, result) {
++	local rounded:4 = float2float(value);
++	local back:8 = float2float(rounded);
++	local isAbove:1 = back f> value;
++	local isBelow:1 = back f< value;
++	roundSided(rounded, isAbove, isBelow);
++	result = rounded;
++}
++
++# Round the sum of two doubles that are exact to single. An exact zero sum
++# is +0 unless both terms are -0; but rounding toward -infinity, it is -0
++# unless both are +0.
++macro roundedSum(a, b, result) {
++	local sum:8 = a f+ b;
++	local virtual:8 = sum f- a;
++	local error:8 = (a f- (sum f- virtual)) f+ (b f- virtual);
++	local odd:8 = sum;
++	local inexact:1 = !nan(error) && (error f!= 0) && ((odd & 1) == 0);
++	local away:1 = (error f> 0) == (sum f> 0);
++	odd = odd + zext(inexact && away) - zext(inexact && !away);
++	roundToSingle(odd, result);
++	local negativeZero:1 = (sum f== 0) && ((FCR & 3) == 3) && ((a != 0) || (b != 0));
++	result = result | zext(negativeZero) * 0x80000000;
++}
++
+ :add.s fr, fs, ft is op2 = 0 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
+-	fr = fs f+ ft;
++	local a:8 = float2float(fs);
++	local b:8 = float2float(ft);
++	roundedSum(a, b, fr);
+ }
+ 
+ # ADDI - Add Immediate (RRI8), pg. 251.
+@@ -60,21 +101,21 @@
  
  # ALL4 - All 4 Booleans True (RRR), pg. 257.
  :all4 bt, bs is op2 = 0 & op1 = 0 & ar = 0b1001 & bs & bt & op0 = 0 {
@@ -116,7 +193,7 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
  	bt = bs && b && c && d && e && f && g && h;
  }
  
-@@ -95,21 +95,21 @@
+@@ -95,21 +136,21 @@
  
  # ANY4 - Any 4 Booleans True (RRR), pg. 262.
  :any4 bt, bs is op2 = 0 & op1 = 0 & ar = 0b1000 & bs & bt & op0 = 0 {
@@ -148,7 +225,23 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
  	bt = bs || b || c || d || e || f || g || h;
  }
  
-@@ -388,7 +388,13 @@
+@@ -315,7 +356,6 @@
+ 
+ # CALL0 - Non-windowed Call (CALL), pg. 297.
+ :call0 call_srel_sh2 is call_srel_sh2 & bri8_n = 0 & op0 = 0b0101 {
+-	$(PS_CALLINC) = 0;
+ 	a0 = inst_next;
+ 	call call_srel_sh2;
+ }
+@@ -349,7 +389,6 @@
+ 
+ # CALLX0 - Non-windowed Call Register (CALLX), pg. 304.
+ :callx0 as is op2 = 0 & op1 = 0 & ar = 0 & as & bri8_m = 0b11 & bri8_n = 0 & op0 = 0 {
+-	$(PS_CALLINC) = 0;
+ 	local dst = as;
+ 	a0 = inst_next;
+ 	call [dst];
+@@ -388,7 +427,13 @@
  # CEIL.S - Ceiling Single to Fixed (RRR), pg. 311.
  :ceil.s ar, fs, op_t is op2 = 0b1011 & op1 = 0b1010 & ar & fs & op_t & op0 = 0 {
  	local scale:4 = 1 << op_t;
@@ -163,7 +256,26 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
  }
  
  # CLAMPS - Signed Clamp (RRR), pg. 312.
-@@ -511,7 +517,13 @@
+@@ -474,7 +519,7 @@
+ 
+ # ENTRY - Subroutine Entry (BRI12), pg. 340.
+ :entry as, bri12_i12_sh3 is bri12_i12_sh3 & as & bri8_m = 0b00 & bri8_n = 0b11 & op0 = 0b0110 {
+-	local callSP = a1;
++	local callSP = as;
+ 	callinc:1 = $(PS_CALLINC);
+ 	rotateRegWindow(callinc);
+ 	as = callSP - zext(bri12_i12_sh3);
+@@ -504,14 +549,21 @@
+ 
+ # FLOAT.S - Convert Fixed to Single (RRR), pg. 346.
+ :float.s fr, as, op_t is op2 = 0b1100 & op1 = 0b1010 & fr & as & op_t & op0 = 0 {
+-	local scale:4 = 1 << op_t;
+-	fr = int2float(as) f/ int2float(scale);
++	local scale:8 = 1 << op_t;
++	local value:8 = int2float(as) f/ int2float(scale);
++	roundToSingle(value, fr);
+ }
+ 
  # FLOOR.S - Floor Single to Fixed (RRR), pg. 347.
  :floor.s ar, fs, op_t is op2 = 0b1010 & op1 = 0b1010 & ar & fs & op_t & op0 = 0 {
  	local scale:4 = 1 << op_t;
@@ -178,7 +290,7 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
  }
  
  # IDTLB - Invalidate Data TLB Entry (RRR), pg. 348.
-@@ -637,8 +649,14 @@
+@@ -637,8 +689,14 @@
  }
  
  # L32R - Load 32-bit PC-relative (RI6), pg. 382.
@@ -195,30 +307,43 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
  }
  
  # LDCT - Load Data Cache Tag (RRR), pg. 384.
-@@ -683,8 +701,21 @@
+@@ -663,10 +721,9 @@
+ }
+ 
+ # LSIU - Load Single Immediate with Update (RRI8), pg. 400.
+-:lsiu ft, as, ri8_i8_sh2 is ri8_i8_sh2 & ar = 0b1000 & as & ft & op0 = 0b0011 {
+-	local addr:4 = as + ri8_i8_sh2;
+-	ft = *:4 addr;
+-	as = addr;
++:lsip ft, as, ri8_i8_sh2 is ri8_i8_sh2 & ar = 0b1000 & as & ft & op0 = 0b0011 {
++	ft = *:4 as;
++	as = as + ri8_i8_sh2;
+ }
+ 
+ # LSX - Load Single Indexed (RRR), pg. 402.
+@@ -676,15 +733,16 @@
+ }
+ 
+ # LSXU - Load Single Indexed with Update (RRR), pg. 404.
+-:lsxu fr, as, at is op2 = 0b0001 & op1 = 0b1000 & fr & as & at & op0 = 0 {
+-	local addr:4 = as+at;
+-	fr = *:4 addr;
+-	as = addr;
++:lsxp fr, as, at is op2 = 0b0001 & op1 = 0b1000 & fr & as & at & op0 = 0 {
++	fr = *:4 as;
++	as = as + at;
  }
  
  # MADD.S - Multiply and Add Single (RRR), pg. 406.
-+macro fusedAdd(acc, product) {
-+	local addend:8 = float2float(acc);
-+	local sum:8 = addend f+ product;
-+	local virtual:8 = sum f- addend;
-+	local error:8 = (addend f- (sum f- virtual)) f+ (product f- virtual);
-+	local bits:8 = sum;
-+	local inexact:1 = !nan(error) && (error f!= 0) && ((bits & 1) == 0);
-+	local away:1 = (error f> 0) == (sum f> 0);
-+	bits = bits + zext(inexact && away) - zext(inexact && !away);
-+	acc = float2float(bits);
-+}
-+
  :madd.s fr, fs, ft is op2 = 0b0100 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
 -	fr = fr f+ (fs f* ft);
++	local addend:8 = float2float(fr);
 +	local product:8 = float2float(fs) f* float2float(ft);
-+	fusedAdd(fr, product);
++	roundedSum(addend, product, fr);
  }
  
  # MAX - Maximum Value (RRR), pg. 407.
-@@ -728,44 +759,32 @@
+@@ -728,44 +786,32 @@
  
  # MOVEQZ - Move if Equal to Zero (RRR), pg. 415.
  :moveqz ar, as, at is op2 = 0b1000 & op1 = 0b0011 & ar & as & at & op0 = 0 {
@@ -269,7 +394,7 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
  }
  
  # MOVI - Move Immediate (RRI8), pg. 421.
-@@ -782,54 +801,57 @@
+@@ -782,59 +828,64 @@
  
  # MOVLTZ - Move if Less Than Zero (RRR), pg. 423.
  :movltz ar, as, at is op2 = 0b1010 & op1 = 0b0011 & ar & as & at & op0 = 0 {
@@ -342,21 +467,29 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
  # MSUB.S - Multiply and Subtract Single (RRR), pg. 430.
  :msub.s fr, fs, ft is op2 = 0b0101 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
 -	fr = fr f- (fs f* ft);
++	local addend:8 = float2float(fr);
 +	local product:8 = f- (float2float(fs) f* float2float(ft));
-+	fusedAdd(fr, product);
++	roundedSum(addend, product, fr);
  }
  
  # MUL.S - Multiply Single (RRR), pg. 435.
-@@ -875,7 +897,7 @@
+ :mul.s fr, fs, ft is op2 = 0b0010 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
+-	fr = fs f* ft;
++	local product:8 = float2float(fs) f* float2float(ft);
++	roundToSingle(product, fr);
+ }
+ 
+ # MUL16S - Multiply 16-bit Signed (RRR), pg. 436.
+@@ -875,7 +926,7 @@
  
  # NEG.S - Negate Single (RRR), pg. 458.
  :neg.s fr, fs is op2 = 0b1111 & op1 = 0b1010 & fr & fs & at = 0b0110 & op0 = 0 {
 -	fr = 0 f- fs;
-+	fr = f- fs;
++	fr = fs ^ 0x80000000;
  }
  
  # NOP - No Operation (RRR), pg. 459.
-@@ -886,7 +908,9 @@
+@@ -886,7 +937,9 @@
  
  # NSA - Normalization Shift Amount (RRR), pg. 461.
  :nsa at, as is op2 = 0b0100 & op1 = 0 & ar = 0b1110 & as & at & op0 = 0 {
@@ -367,7 +500,7 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
  }
  
  # NSAU - Normalization Shift Amount Unsigned (RRR), pg. 462. (Count leading zeros)
-@@ -1076,16 +1100,20 @@
+@@ -1076,16 +1129,20 @@
  # ROUND.S - Round Single to Fixed (RRR), pg. 497.
  :round.s ar, fs, op_t is op2 = 0b1000 & op1 = 0b1010 & ar & fs & op_t & op0 = 0 {
  	local scale:4 = 1 << op_t;
@@ -398,7 +531,46 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
  }
  
  # RSIL - Read and Set Interrupt Level (RRR), pg. 498.
-@@ -1315,16 +1343,13 @@
+@@ -1253,10 +1310,9 @@
+ }
+ 
+ # SSIU - Store Single Immediate with Update (RRI8), pg. 536.
+-:ssiu ft, as, ri8_i8_sh2 is ri8_i8_sh2 & ar = 0b1100 & as & ft & op0 = 0b0011 {
+-	local addr:4 = as + ri8_i8_sh2;
+-	*:4 addr = ft;
+-	as = addr;
++:ssip ft, as, ri8_i8_sh2 is ri8_i8_sh2 & ar = 0b1100 & as & ft & op0 = 0b0011 {
++	*:4 as = ft;
++	as = as + ri8_i8_sh2;
+ }
+ 
+ # SSL - Set Shift Amount for Left Shift (RRR), pg. 538.
+@@ -1276,10 +1332,9 @@
+ }
+ 
+ # SSXU - Store Single Indexed with Update (RRR), pg. 541.
+-:ssxu fr, as, at is op2 = 0b0101 & op1 = 0b1000 & fr & as & at & op0 = 0 {
+-	local addr:4 = as+at;
+-	*:4 addr = fr;
+-	as = addr;
++:ssxp fr, as, at is op2 = 0b0101 & op1 = 0b1000 & fr & as & at & op0 = 0 {
++	*:4 as = fr;
++	as = as + at;
+ }
+ 
+ # SUB - Subtract (RRR), pg. 542.
+@@ -1289,7 +1344,9 @@
+ 
+ # SUB.S - Subtract Single (RRR), pg. 543.
+ :sub.s fr, fs, ft is op2 = 0b0001 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
+-	fr = fs f- ft;
++	local a:8 = float2float(fs);
++	local b:8 = f- float2float(ft);
++	roundedSum(a, b, fr);
+ }
+ 
+ # SUBX2 - Subtract with Shift by 1 (RRR), pg. 544.
+@@ -1315,16 +1372,13 @@
  # TRUNC.S - Truncate Single to Fixed (RRR), pg. 548
  :trunc.s ar, fs, op_t is op2 = 0b1001 & op1 = 0b1010 & ar & fs & op_t & op0 = 0 {
  	local scale:4 = 1 << op_t;
@@ -422,7 +594,19 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
  }
  
  # UEQ.S - Compare Single Unordered or Equal (RRR), pg. 549.
-@@ -1356,12 +1381,16 @@
+@@ -1335,8 +1389,9 @@
+ # UFLOAT.S - Convert Unsigned Fixed to Single (RRR), pg. 550.
+ :ufloat.s fr, as, op_t is op2 = 0b1101 & op1 = 0b1010 & fr & as & op_t & op0 = 0 {
+ 	local tmp:8 = zext(as);
+-	local scale:4 = 1 << op_t;
+-	fr = int2float(tmp) f/ int2float(scale);
++	local scale:8 = 1 << op_t;
++	local value:8 = int2float(tmp) f/ int2float(scale);
++	roundToSingle(value, fr);
+ }
+ 
+ # ULE.S - Compare Single Unordered or Less Than or Equal (RRR), pg. 551.
+@@ -1356,12 +1411,16 @@
  
  # UTRUNC.S - Truncate Single to Fixed Unsigned (RRR), pg. 555.
  :utrunc.s ar, fs, op_t is op2 = 0b1110 & op1 = 0b1010 & ar & fs & op_t & op0 = 0 {
@@ -445,7 +629,7 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
  }
  
  # WAITI - Wait Interrupt (RRR), pg. 556.
-@@ -1434,255 +1463,191 @@
+@@ -1434,255 +1493,191 @@
  :mul.aa.ll as, at is op2 = 0x7 & op1 = 0x4 & ar = 0 & as & at & op0 = 0x4 {
  	tm1:2 = as:2;
  	tm2:2 = at:2;
@@ -559,34 +743,44 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
  }
  
  # MUL.AD.* - Signed Multiply (RRR), pg. 434.
- :mul.dd.ll mx, my is op2 = 0x2 & op1 = 0x4 & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
+-:mul.dd.ll mx, my is op2 = 0x2 & op1 = 0x4 & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
++:mul.dd.ll mx, my is op2 = 0x2 & op1 = 0x4 & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
  	tm1:2 = mx:2;
  	tm2:2 = my:2;
 -	M1 = zext(tm1);
 -	M2 = zext(tm2);
 -	ACC = sext(M1:2) * sext(M2:2);
+-}
+-
+-:mul.dd.hl mx, my is op2 = 0x2 & op1 = 0x5 & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
 +	ACC = sext(tm1) * sext(tm2);
- }
- 
- :mul.dd.hl mx, my is op2 = 0x2 & op1 = 0x5 & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
++}
++
++:mul.dd.hl mx, my is op2 = 0x2 & op1 = 0x5 & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
  	tm1:2 = mx(2);
  	tm2:2 = my:2;
 -	M1 = zext(tm1);
 -	M2 = zext(tm2);
 -	ACC = sext(M1:2) * sext(M2:2);
+-}
+-
+-:mul.dd.lh mx, my is op2 = 0x2 & op1 = 0x6 & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
 +	ACC = sext(tm1) * sext(tm2);
- }
- 
- :mul.dd.lh mx, my is op2 = 0x2 & op1 = 0x6 & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
++}
++
++:mul.dd.lh mx, my is op2 = 0x2 & op1 = 0x6 & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
  	tm1:2 = mx:2;
  	tm2:2 = my(2);
 -	M1 = zext(tm1);
 -	M2 = zext(tm2);
 -	ACC = sext(M1:2) * sext(M2:2);
+-}
+-
+-:mul.dd.hh mx, my is op2 = 0x2 & op1 = 0x7 & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
 +	ACC = sext(tm1) * sext(tm2);
- }
- 
- :mul.dd.hh mx, my is op2 = 0x2 & op1 = 0x7 & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
++}
++
++:mul.dd.hh mx, my is op2 = 0x2 & op1 = 0x7 & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
  	tm1:2 = mx(2);
  	tm2:2 = my(2);
 -	M1 = zext(tm1);
@@ -703,37 +897,49 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
 -	M1 = zext(tm1);
 -	M2 = zext(tm2);
 -	ACC = ACC + (sext(M1:2) * sext(M2:2));
+-}
+-
+-:mula.dd.ll mx, my is op2 = 0x2 & op1 = 0x8 & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
 +	ACC = ACC + (sext(tm1) * sext(tm2));
- }
- 
- :mula.dd.ll mx, my is op2 = 0x2 & op1 = 0x8 & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
++}
++
++:mula.dd.ll mx, my is op2 = 0x2 & op1 = 0x8 & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
  	tm1:2 = mx:2;
  	tm2:2 = my:2;
 -	M1 = zext(tm1);
 -	M2 = zext(tm2);
 -	ACC = ACC + (sext(M1:2) * sext(M2:2));
+-}
+-
+-:mula.dd.hl mx, my is op2 = 0x2 & op1 = 0x9 & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
 +	ACC = ACC + (sext(tm1) * sext(tm2));
- }
- 
- :mula.dd.hl mx, my is op2 = 0x2 & op1 = 0x9 & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
++}
++
++:mula.dd.hl mx, my is op2 = 0x2 & op1 = 0x9 & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
  	tm1:2 = mx(2);
  	tm2:2 = my:2;
 -	M1 = zext(tm1);
 -	M2 = zext(tm2);
 -	ACC = ACC + (sext(M1:2) * sext(M2:2));
+-}
+-
+-:mula.dd.lh mx, my is op2 = 0x2 & op1 = 0xa & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
 +	ACC = ACC + (sext(tm1) * sext(tm2));
- }
- 
- :mula.dd.lh mx, my is op2 = 0x2 & op1 = 0xa & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
++}
++
++:mula.dd.lh mx, my is op2 = 0x2 & op1 = 0xa & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
  	tm1:2 = mx:2;
  	tm2:2 = my(2);
 -	M1 = zext(tm1);
 -	M2 = zext(tm2);
 -	ACC = ACC + (sext(M1:2) * sext(M2:2));
+-}
+-
+-:mula.dd.hh mx, my is op2 = 0x2 & op1 = 0xb & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
 +	ACC = ACC + (sext(tm1) * sext(tm2));
- }
- 
- :mula.dd.hh mx, my is op2 = 0x2 & op1 = 0xb & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
++}
++
++:mula.dd.hh mx, my is op2 = 0x2 & op1 = 0xb & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
  	tm1:2 = mx(2);
  	tm2:2 = my(2);
 -	M1 = zext(tm1);
@@ -743,7 +949,7 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
  }
  
  # Signed Mult/Accum, Ld/Autodec MULA.DA.*.LDDEC (RRR), pg. 441.
-@@ -1690,31 +1655,25 @@
+@@ -1690,31 +1685,25 @@
  	local vaddr:4 = as - 4;
  	tm1:2 = mx:2;
  	tm2:2 = at:2;
@@ -786,7 +992,7 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
  	as = vaddr;
  	mw = *:4 vaddr;
  }
-@@ -1723,9 +1682,7 @@
+@@ -1723,9 +1712,7 @@
  	local vaddr:4 = as - 4;
  	tm1:2 = mx(2);
  	tm2:2 = at(2);
@@ -797,7 +1003,7 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
  	as = vaddr;
  	mw = *:4 vaddr;
  }
-@@ -1735,31 +1692,25 @@
+@@ -1735,31 +1722,25 @@
  	local vaddr:4 = as + 4;
  	tm1:2 = mx:2;
  	tm2:2 = at:2;
@@ -840,7 +1046,7 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
  	as = vaddr;
  	mw = *:4 vaddr;
  }
-@@ -1768,9 +1719,7 @@
+@@ -1768,9 +1749,7 @@
  	local vaddr:4 = as + 4;
  	tm1:2 = mx(2);
  	tm2:2 = at(2);
@@ -851,7 +1057,7 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
  	as = vaddr;
  	mw = *:4 vaddr;
  }
-@@ -1780,31 +1729,25 @@
+@@ -1780,31 +1759,25 @@
  	local vaddr:4 = as - 4;
  	tm1:2 = mx:2;
  	tm2:2 = my:2;
@@ -894,7 +1100,7 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
  	as = vaddr;
  	mw = *:4 vaddr;
  }
-@@ -1813,54 +1756,44 @@
+@@ -1813,54 +1786,44 @@
  	local vaddr:4 = as - 4;
  	tm1:2 = mx(2);
  	tm2:2 = my(2);
@@ -965,7 +1171,7 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
  	as = vaddr;
  	mw = *:4 vaddr;
  }
-@@ -1869,33 +1802,174 @@
+@@ -1869,33 +1832,190 @@
  :umul.aa.ll as, at is op2 = 0x7 & op1 = 0x0 & ar = 0 & as & at & op0 = 0x4 {
  	tm1:2 = as:2;
  	tm2:2 = at:2;
@@ -1089,28 +1295,28 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
 +}
 +
 +# MULS.DD.LL - Signed Multiply/Subtract
-+:muls.dd.ll mx, my is op2 = 0x2 & op1 = 0xc & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
++:muls.dd.ll mx, my is op2 = 0x2 & op1 = 0xc & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
 +	tm1:2 = mx:2;
 +	tm2:2 = my:2;
 +	ACC = ACC - (sext(tm1) * sext(tm2));
 +}
 +
 +# MULS.DD.HL - Signed Multiply/Subtract
-+:muls.dd.hl mx, my is op2 = 0x2 & op1 = 0xd & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
++:muls.dd.hl mx, my is op2 = 0x2 & op1 = 0xd & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
 +	tm1:2 = mx(2);
 +	tm2:2 = my:2;
 +	ACC = ACC - (sext(tm1) * sext(tm2));
 +}
 +
 +# MULS.DD.LH - Signed Multiply/Subtract
-+:muls.dd.lh mx, my is op2 = 0x2 & op1 = 0xe & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
++:muls.dd.lh mx, my is op2 = 0x2 & op1 = 0xe & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
 +	tm1:2 = mx:2;
 +	tm2:2 = my(2);
 +	ACC = ACC - (sext(tm1) * sext(tm2));
 +}
 +
 +# MULS.DD.HH - Signed Multiply/Subtract
-+:muls.dd.hh mx, my is op2 = 0x2 & op1 = 0xf & ar = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
++:muls.dd.hh mx, my is op2 = 0x2 & op1 = 0xf & as = 0 & op_r_3 = 0 & op_r_0_2 = 0 & mx & op_t_3 = 0 & op_t_0_2 = 0 & my & op0 = 0x4 {
 +	tm1:2 = mx(2);
 +	tm2:2 = my(2);
 +	ACC = ACC - (sext(tm1) * sext(tm2));
@@ -1122,10 +1328,11 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
 +# ADDEXPM.S moves the result to where the sequences finish, and the other
 +# steps leave their destinations alone. The toolchain's sequences, such as
 +# libgcc's __divsf3 and __ieee754_sqrtf, then give correctly rounded results;
-+# the instructions don't give the hardware's intermediate values.
++# the instructions don't give the hardware's intermediate values. CONST.S's
++# immediates 4-15 are reserved; like QEMU, these wrap around to 0-3.
 +
 +:const.s fr, op_s is op2 = 0b1111 & op1 = 0b1010 & fr & op_s & at = 0b0011 & op0 = 0 {
-+	local which:4 = op_s;
++	local which:4 = op_s & 3;
 +	fr = zext(which == 1) * 0x3f800000 + zext(which == 2) * 0x40000000
 +		+ zext(which == 3) * 0x3f000000;
 +}
@@ -1143,10 +1350,25 @@ emulated by smallworld/emulators/ghidra/machdefs/xtensa.py.
 +	fr = int2float(1:4) f/ sqrt(fs);
 +}
 +:mksadj.s fr, fs is op2 = 0b1111 & op1 = 0b1010 & fr & fs & at = 0b1100 & op0 = 0 {
-+	fr = sqrt(fs);
++	local v:8 = float2float(fs);
++	local y:4 = float2float(sqrt(v));
++	local residual:8 = (float2float(y) f* float2float(y)) f- v;
++	local above:1 = residual f> 0;
++	local below:1 = residual f< 0;
++	roundSided(y, above, below);
++	fr = y;
 +}
 +:mkdadj.s fr, fs is op2 = 0b1111 & op1 = 0b1010 & fr & fs & at = 0b1101 & op0 = 0 {
-+	fr = fs f/ fr;
++	local n:8 = float2float(fs);
++	local d:8 = float2float(fr);
++	local y:4 = float2float(n f/ d);
++	local residual:8 = (float2float(y) f* d) f- n;
++	# y is above n / d if the residual is positive, or negative for a negative d.
++	local flip:1 = d f< 0;
++	local above:1 = ((residual f> 0) && !flip) || ((residual f< 0) && flip);
++	local below:1 = ((residual f< 0) && !flip) || ((residual f> 0) && flip);
++	roundSided(y, above, below);
++	fr = y;
 +}
 +:maddn.s fr, fs, ft is op2 = 0b0110 & op1 = 0b1010 & fr & fs & ft & op0 = 0 { }
 +:divn.s fr, fs, ft is op2 = 0b0111 & op1 = 0b1010 & fr & fs & ft & op0 = 0 { }

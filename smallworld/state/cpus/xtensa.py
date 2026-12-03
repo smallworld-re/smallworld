@@ -94,6 +94,17 @@ class _XTensaProcessor(XTensaEL):
             # The reset state: the running frame starts at window 0.
             self.windowbase.set(0)
             self.windowstart.set(1)
+        if hasattr(self, "ps"):
+            # Running code's PS, not the reset vector's (INTLEVEL 15 and
+            # EXCM, which firmware clears early, and under which loops don't
+            # loop back): no call increment, so ENTRY at the start of a
+            # harness rotates by nothing, as for an outermost function.
+            self.ps.set(0)
+        if hasattr(self, "fcr"):
+            # Round to nearest, no exceptions enabled, and no flags raised,
+            # as QEMU resets them; every FP operation reads the rounding mode.
+            self.fcr.set(0)
+            self.fsr.set(0)
         if hasattr(self, "interrupt"):
             # Nothing is pending at reset, and no device holds a line.
             self.interrupt.set(0)

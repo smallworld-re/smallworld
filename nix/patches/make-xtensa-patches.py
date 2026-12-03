@@ -33,6 +33,7 @@ PYPCODE_NAMES = {
     "op_s": "u4_8_11",
     "ri16_i16": "u16_8_23",
     "srel_oex_sh2": "srel_8_23_oex_sb2",
+    "ri8_i8_sh2": "u10_16_23_sb2",
 }
 
 
@@ -136,38 +137,166 @@ def halves_taken(body: str) -> str:
     return taken
 
 
+# FCR.RoundMode: 0 rounds to nearest, ties to even; 1 toward zero; 2 toward
+# +infinity; 3 toward -infinity. SLEIGH's float operations only round to
+# nearest, so the operations FCR rounds take that result and move it one
+# place towards the exact result when the mode says to, which needs to know
+# on which side of it the exact result lies.
+#
+# Sums are found as doubles, rounded to odd: TwoSum gives the double sum's
+# exact error, and if it isn't zero and the sum's last bit is even, the sum
+# moves one place towards it. Rounding that to single then rounds as the
+# exact sum would, in any mode (53 bits being at least 2 * 24 + 2), and the
+# double says on which side the exact result lies. A product of two singles,
+# and an integer, is exact as a double. A quotient's and a square root's
+# side comes from a residual, which is exact: y * d - n for y = n / d, and
+# y * y - v for y = sqrt(v). An infinite or NaN result has no side.
+ROUNDING = """## Rounding as FCR says ##
+
+# Move y, rounded to nearest, one place towards the exact result when FCR's
+# rounding mode says to: above or below says it is above or below that.
+macro roundSided(y, above, below) {
+\tlocal mode:4 = FCR & 3;
+\tlocal negative:1 = (y & 0x80000000) != 0;
+\tlocal up:1 = below && ((mode == 2) || ((mode == 1) && negative));
+\tlocal down:1 = above && ((mode == 3) || ((mode == 1) && !negative));
+\ty = y + zext((up && !negative) || (down && negative))
+\t\t- zext((up && negative) || (down && !negative));
+}
+
+# Round a double that is exact, or rounded to odd, to single.
+macro roundToSingle(value, result) {
+\tlocal rounded:4 = float2float(value);
+\tlocal back:8 = float2float(rounded);
+\tlocal isAbove:1 = back f> value;
+\tlocal isBelow:1 = back f< value;
+\troundSided(rounded, isAbove, isBelow);
+\tresult = rounded;
+}
+
+# Round the sum of two doubles that are exact to single. An exact zero sum
+# is +0 unless both terms are -0; but rounding toward -infinity, it is -0
+# unless both are +0.
+macro roundedSum(a, b, result) {
+\tlocal sum:8 = a f+ b;
+\tlocal virtual:8 = sum f- a;
+\tlocal error:8 = (a f- (sum f- virtual)) f+ (b f- virtual);
+\tlocal odd:8 = sum;
+\tlocal inexact:1 = !nan(error) && (error f!= 0) && ((odd & 1) == 0);
+\tlocal away:1 = (error f> 0) == (sum f> 0);
+\todd = odd + zext(inexact && away) - zext(inexact && !away);
+\troundToSingle(odd, result);
+\tlocal negativeZero:1 = (sum f== 0) && ((FCR & 3) == 3) && ((a != 0) || (b != 0));
+\tresult = result | zext(negativeZero) * 0x80000000;
+}
+
+"""
+ADD = """:add.s fr, fs, ft is op2 = 0 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
+\tfr = fs f+ ft;
+}"""
+FIXED_ADD = """:add.s fr, fs, ft is op2 = 0 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
+\tlocal a:8 = float2float(fs);
+\tlocal b:8 = float2float(ft);
+\troundedSum(a, b, fr);
+}"""
+SUB = """:sub.s fr, fs, ft is op2 = 0b0001 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
+\tfr = fs f- ft;
+}"""
+FIXED_SUB = """:sub.s fr, fs, ft is op2 = 0b0001 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
+\tlocal a:8 = float2float(fs);
+\tlocal b:8 = f- float2float(ft);
+\troundedSum(a, b, fr);
+}"""
+MUL = """:mul.s fr, fs, ft is op2 = 0b0010 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
+\tfr = fs f* ft;
+}"""
+FIXED_MUL = """:mul.s fr, fs, ft is op2 = 0b0010 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
+\tlocal product:8 = float2float(fs) f* float2float(ft);
+\troundToSingle(product, fr);
+}"""
+# FLOAT.S and UFLOAT.S: the integer and its scaling are exact as a double.
+FLOAT = """\tlocal scale:4 = 1 << op_t;
+\tfr = int2float(as) f/ int2float(scale);
+}"""
+FIXED_FLOAT = """\tlocal scale:8 = 1 << op_t;
+\tlocal value:8 = int2float(as) f/ int2float(scale);
+\troundToSingle(value, fr);
+}"""
+UFLOAT = """\tlocal scale:4 = 1 << op_t;
+\tfr = int2float(tmp) f/ int2float(scale);
+}"""
+FIXED_UFLOAT = """\tlocal scale:8 = 1 << op_t;
+\tlocal value:8 = int2float(tmp) f/ int2float(scale);
+\troundToSingle(value, fr);
+}"""
+
+# The ESP32's floating-point loads and stores with update increment after
+# the access: LSIP, LSXP, SSIP and SSXP, in the encodings of the language's
+# LSIU, LSXU, SSIU and SSXU, which access the updated address. The ESP32's
+# configuration has only the former.
+UPDATING = [
+    (
+        """:lsiu ft, as, ri8_i8_sh2 is ri8_i8_sh2 & ar = 0b1000 & as & ft & op0 = 0b0011 {
+\tlocal addr:4 = as + ri8_i8_sh2;
+\tft = *:4 addr;
+\tas = addr;
+}""",
+        """:lsip ft, as, ri8_i8_sh2 is ri8_i8_sh2 & ar = 0b1000 & as & ft & op0 = 0b0011 {
+\tft = *:4 as;
+\tas = as + ri8_i8_sh2;
+}""",
+    ),
+    (
+        """:lsxu fr, as, at is op2 = 0b0001 & op1 = 0b1000 & fr & as & at & op0 = 0 {
+\tlocal addr:4 = as+at;
+\tfr = *:4 addr;
+\tas = addr;
+}""",
+        """:lsxp fr, as, at is op2 = 0b0001 & op1 = 0b1000 & fr & as & at & op0 = 0 {
+\tfr = *:4 as;
+\tas = as + at;
+}""",
+    ),
+    (
+        """:ssiu ft, as, ri8_i8_sh2 is ri8_i8_sh2 & ar = 0b1100 & as & ft & op0 = 0b0011 {
+\tlocal addr:4 = as + ri8_i8_sh2;
+\t*:4 addr = ft;
+\tas = addr;
+}""",
+        """:ssip ft, as, ri8_i8_sh2 is ri8_i8_sh2 & ar = 0b1100 & as & ft & op0 = 0b0011 {
+\t*:4 as = ft;
+\tas = as + ri8_i8_sh2;
+}""",
+    ),
+    (
+        """:ssxu fr, as, at is op2 = 0b0101 & op1 = 0b1000 & fr & as & at & op0 = 0 {
+\tlocal addr:4 = as+at;
+\t*:4 addr = fr;
+\tas = addr;
+}""",
+        """:ssxp fr, as, at is op2 = 0b0101 & op1 = 0b1000 & fr & as & at & op0 = 0 {
+\t*:4 as = fr;
+\tas = as + at;
+}""",
+    ),
+]
+
 MADD = """:madd.s fr, fs, ft is op2 = 0b0100 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
 \tfr = fr f+ (fs f* ft);
 }"""
 MSUB = """:msub.s fr, fs, ft is op2 = 0b0101 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
 \tfr = fr f- (fs f* ft);
 }"""
-# MADD.S and MSUB.S round once, after adding the exact product. The product
-# of two singles is exact in double precision. The double-precision sum is
-# rounded, so it is rounded to odd before rounding to single, which then
-# rounds as the exact sum would (53 bits being at least 2 * 24 + 2): TwoSum
-# gives the sum's exact error, and if it isn't zero and the sum's last bit is
-# even, the sum moves one place towards it. An infinite or NaN sum has no
-# error to correct.
-FUSED = """macro fusedAdd(acc, product) {
-\tlocal addend:8 = float2float(acc);
-\tlocal sum:8 = addend f+ product;
-\tlocal virtual:8 = sum f- addend;
-\tlocal error:8 = (addend f- (sum f- virtual)) f+ (product f- virtual);
-\tlocal bits:8 = sum;
-\tlocal inexact:1 = !nan(error) && (error f!= 0) && ((bits & 1) == 0);
-\tlocal away:1 = (error f> 0) == (sum f> 0);
-\tbits = bits + zext(inexact && away) - zext(inexact && !away);
-\tacc = float2float(bits);
-}
-
-:madd.s fr, fs, ft is op2 = 0b0100 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
+# MADD.S and MSUB.S round once, after adding the exact product.
+FUSED = """:madd.s fr, fs, ft is op2 = 0b0100 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
+\tlocal addend:8 = float2float(fr);
 \tlocal product:8 = float2float(fs) f* float2float(ft);
-\tfusedAdd(fr, product);
+\troundedSum(addend, product, fr);
 }"""
 FUSED_MSUB = """:msub.s fr, fs, ft is op2 = 0b0101 & op1 = 0b1010 & fr & fs & ft & op0 = 0 {
+\tlocal addend:8 = float2float(fr);
 \tlocal product:8 = f- (float2float(fs) f* float2float(ft));
-\tfusedAdd(fr, product);
+\troundedSum(addend, product, fr);
 }"""
 
 MOVSP = """:movsp at, as is op2 = 0 & op1 = 0 & ar = 0b0001 & as & at & op0 = 0 {
@@ -228,10 +357,11 @@ DIVSQRT = """
 # ADDEXPM.S moves the result to where the sequences finish, and the other
 # steps leave their destinations alone. The toolchain's sequences, such as
 # libgcc's __divsf3 and __ieee754_sqrtf, then give correctly rounded results;
-# the instructions don't give the hardware's intermediate values.
+# the instructions don't give the hardware's intermediate values. CONST.S's
+# immediates 4-15 are reserved; like QEMU, these wrap around to 0-3.
 
 :const.s fr, op_s is op2 = 0b1111 & op1 = 0b1010 & fr & op_s & at = 0b0011 & op0 = 0 {
-\tlocal which:4 = op_s;
+\tlocal which:4 = op_s & 3;
 \tfr = zext(which == 1) * 0x3f800000 + zext(which == 2) * 0x40000000
 \t\t+ zext(which == 3) * 0x3f000000;
 }
@@ -249,10 +379,25 @@ DIVSQRT = """
 \tfr = int2float(1:4) f/ sqrt(fs);
 }
 :mksadj.s fr, fs is op2 = 0b1111 & op1 = 0b1010 & fr & fs & at = 0b1100 & op0 = 0 {
-\tfr = sqrt(fs);
+\tlocal v:8 = float2float(fs);
+\tlocal y:4 = float2float(sqrt(v));
+\tlocal residual:8 = (float2float(y) f* float2float(y)) f- v;
+\tlocal above:1 = residual f> 0;
+\tlocal below:1 = residual f< 0;
+\troundSided(y, above, below);
+\tfr = y;
 }
 :mkdadj.s fr, fs is op2 = 0b1111 & op1 = 0b1010 & fr & fs & at = 0b1101 & op0 = 0 {
-\tfr = fs f/ fr;
+\tlocal n:8 = float2float(fs);
+\tlocal d:8 = float2float(fr);
+\tlocal y:4 = float2float(n f/ d);
+\tlocal residual:8 = (float2float(y) f* d) f- n;
+\t# y is above n / d if the residual is positive, or negative for a negative d.
+\tlocal flip:1 = d f< 0;
+\tlocal above:1 = ((residual f> 0) && !flip) || ((residual f< 0) && flip);
+\tlocal below:1 = ((residual f< 0) && !flip) || ((residual f> 0) && flip);
+\troundSided(y, above, below);
+\tfr = y;
 }
 :maddn.s fr, fs, ft is op2 = 0b0110 & op1 = 0b1010 & fr & fs & ft & op0 = 0 { }
 :divn.s fr, fs, ft is op2 = 0b0111 & op1 = 0b1010 & fr & fs & ft & op0 = 0 { }
@@ -330,7 +475,17 @@ def fix(language: Language) -> None:
     language.files[instructions] = text
 
     language.sub(instructions, L32R, FIXED_L32R)
+    # ENTRY sets the callee's as from the caller's as, not from a1.
+    language.sub(instructions, "\tlocal callSP = a1;\n", "\tlocal callSP = as;\n")
+    # Round as FCR says; the macros go before the first instruction.
+    language.sub(instructions, ADD, ROUNDING + FIXED_ADD)
+    language.sub(instructions, SUB, FIXED_SUB)
+    language.sub(instructions, MUL, FIXED_MUL)
+    language.sub(instructions, FLOAT, FIXED_FLOAT)
+    language.sub(instructions, UFLOAT, FIXED_UFLOAT)
     language.sub(instructions, MADD, FUSED)
+    for old, new in UPDATING:
+        language.sub(instructions, old, new)
     language.sub(instructions, MOVSP, FIXED_MOVSP)
 
     # The conditional moves branch within their p-code, which angr can only
@@ -354,6 +509,17 @@ def fix(language: Language) -> None:
         r"\*\[register\]:1 &:4 bs\+(\d)", r"*[register]:1 (&:4 bs + \1)", text
     )
 
+    # MAC16's DD multiplies put mx in the r field and need s to be 0, but
+    # the language needs r to be 0, so none with mx = M1 decodes.
+    text, fixed = re.subn(
+        r"^(:mula?\.dd\.(?:ll|hl|lh|hh) .* is op2 = 0x2 & op1 = 0x[0-9a-f] & )ar = 0 &",
+        r"\1as = 0 &",
+        language.files[instructions],
+        flags=re.M,
+    )
+    assert fixed == 8, fixed
+    language.files[instructions] = text
+
     # MAC16's multiply/subtracts, which the language leaves out: the
     # multiply/accumulates with op1 4 higher and the product subtracted.
     accumulates = re.compile(
@@ -374,7 +540,11 @@ def fix(language: Language) -> None:
     assert len(subtracts) == 16, len(subtracts)
 
     # NEG.S subtracts from zero, which gives +0 for +0.
-    language.sub(instructions, "\tfr = 0 f- fs;\n}", "\tfr = f- fs;\n}")
+    # NEG.S and ABS.S only flip or clear the sign bit, NaNs and all; as float
+    # operations, NEG.S gives +0 for +0, and both make any NaN Ghidra's one
+    # canonical NaN.
+    language.sub(instructions, "\tfr = 0 f- fs;\n}", "\tfr = fs ^ 0x80000000;\n}")
+    language.sub(instructions, "\tfr = abs(fs);\n}", "\tfr = fs & 0x7fffffff;\n}")
 
     anchor = "\n## Loop Option ##"
     language.sub(
@@ -428,6 +598,17 @@ def fix(language: Language) -> None:
         '@define\tPS_WOE\t\t"PS[14,1]"',
         '@define\tPS_WOE\t\t"PS[18,1]"',
     )
+    # CALL0 and CALLX0 leave PS alone.
+    language.sub(
+        "xtensaInstructions.sinc",
+        "\t$(PS_CALLINC) = 0;\n\ta0 = inst_next;\n",
+        "\ta0 = inst_next;\n",
+    )
+    language.sub(
+        "xtensaInstructions.sinc",
+        "\t$(PS_CALLINC) = 0;\n\tlocal dst = as;\n\ta0 = inst_next;\n",
+        "\tlocal dst = as;\n\ta0 = inst_next;\n",
+    )
 
 
 GHIDRA_HEADER = """\
@@ -460,16 +641,33 @@ decompilation, so they are SmallWorld's own rather than Ghidra's.
   high half times the second's low half. The DD multiply/accumulates with
   load and increment are named as DA ones.
 - MAC16's multiply/subtracts, MULS.*, are missing; the patch adds them.
+- MAC16's DD multiplies and multiply/accumulates need the r field, which
+  holds mx, to be 0, rather than the s field, so those with mx = M1 don't
+  decode.
 - CALL4/8/12 and CALLX4/8/12 drop bits 28 and 29 of the return address.
 - Special registers 176 and 208, CONFIGID0 and CONFIGID1, are left out of
   the special register operand, so RSR and WSR of them don't decode.
 - PS.CALLINC and PS.WOE are put in PS bits 13:12 and 14, where the ISA has
   them in 17:16 and 18.
+- CALL0 and CALLX0 clear PS.CALLINC, which the ISA leaves alone. With
+  PS.CALLINC in the wrong bits this was harmless; in the right ones it
+  isn't.
 - L32R ignores LITBASE, so with the Extended L32R option enabled it loads
   from the wrong address.
-- NEG.S subtracts from zero, which gives +0 rather than -0 for +0.
+- NEG.S and ABS.S only flip or clear the sign bit, but are written as float
+  operations: NEG.S subtracts from zero, which gives +0 rather than -0 for
+  +0, and both turn any NaN into Ghidra's canonical NaN.
+- ENTRY sets the callee's register as from the caller's a1, where the ISA
+  has it from the caller's as.
 - MADD.S and MSUB.S round the product before adding it, where Xtensa fuses
   them, rounding once.
+- The floating-point operations always round to nearest, ignoring the
+  rounding mode in FCR, which QEMU honours. The patch rounds ADD.S, SUB.S,
+  MUL.S, MADD.S, MSUB.S, FLOAT.S, UFLOAT.S, MKDADJ.S and MKSADJ.S as FCR
+  says.
+- LSIU, LSXU, SSIU and SSXU access the updated address. In their encodings,
+  the ESP32 has LSIP, LSXP, SSIP and SSXP, which access the base address
+  and then update it; the patch gives them those names and semantics.
 - The conditional moves (MOVEQZ, MOVNEZ, MOVLTZ, MOVGEZ, MOVT, MOVF and their
   .S forms) branch within their p-code, which angr can't follow on a
   symbolic condition; the patch makes them selects.

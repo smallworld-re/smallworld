@@ -5,7 +5,12 @@ import claripy
 import jpype
 from ghidra.pcode.emu import PcodeEmulator, PcodeThread
 from ghidra.pcode.emulate import InstructionDecodeException
-from ghidra.pcode.exec import DecodePcodeExecutionException, PcodeExecutorStatePiece
+from ghidra.pcode.exec import (
+    DecodePcodeExecutionException,
+    PcodeExecutionException,
+    PcodeExecutorStatePiece,
+    SleighLinkException,
+)
 from ghidra.program.model.address import AddressRangeImpl
 from ghidra.program.model.pcode import Varnode
 
@@ -17,6 +22,20 @@ from .machdefs.machdef import GhidraWrites
 from .typing import AbstractGhidraEmulator
 
 log = logging.getLogger(__name__)
+
+
+def missing_userop(error) -> bool:
+    """Whether a ``PcodeExecutionException`` is Ghidra's for a userop that
+    neither its emulator nor the machine definition implements."""
+    return isinstance(error.getCause(), SleighLinkException)
+
+
+def unsupported_userop(error, pc: int) -> exceptions.EmulationExecUnsupportedFailure:
+    """The SmallWorld exception for a `missing_userop`. The instruction is
+    the platform's, so this is the emulator falling short, not the program."""
+    return exceptions.EmulationExecUnsupportedFailure(
+        f"Instruction at {hex(pc)} isn't supported: {error.getMessage()}", pc
+    )
 
 
 class GhidraEmulator(AbstractGhidraEmulator):
@@ -641,6 +660,10 @@ class GhidraEmulator(AbstractGhidraEmulator):
                             pc,
                             None,
                         ) from e
+                    except PcodeExecutionException as e:
+                        if not missing_userop(e):
+                            raise
+                        raise unsupported_userop(e, pc) from e
 
                 frame = self._thread.getFrame()
 

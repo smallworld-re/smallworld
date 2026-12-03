@@ -1060,6 +1060,12 @@ UNIT_TEST_PLATFORMS = {
     "v850": (platforms.Architecture.V850, platforms.Byteorder.LITTLE),
     "x86_16": (platforms.Architecture.X86_16, platforms.Byteorder.LITTLE),
     "xtensa": (platforms.Architecture.XTENSA, platforms.Byteorder.LITTLE),
+    "xtensabe": (platforms.Architecture.XTENSA, platforms.Byteorder.BIG),
+    "xtensa_esp8266": (
+        platforms.Architecture.XTENSA_ESP8266,
+        platforms.Byteorder.LITTLE,
+    ),
+    "xtensa_esp32": (platforms.Architecture.XTENSA_ESP32, platforms.Byteorder.LITTLE),
     "aarch64be": (platforms.Architecture.AARCH64, platforms.Byteorder.BIG),
     "aarch64v85abe": (platforms.Architecture.AARCH64_V8_5A, platforms.Byteorder.BIG),
     "armv4": (platforms.Architecture.ARM_V4, platforms.Byteorder.LITTLE),
@@ -1412,6 +1418,9 @@ class X86RealModeTests(unittest.TestCase):
                 "sh4el",
                 "v850",
                 "xtensa",
+                "xtensabe",
+                "xtensa_esp8266",
+                "xtensa_esp32",
             )
         },
         "ppcvle": "Unicorn has no VLE decoder",
@@ -2351,6 +2360,9 @@ os._exit(1)
                 "v850",
                 "x86_16",
                 "xtensa",
+                "xtensabe",
+                "xtensa_esp8266",
+                "xtensa_esp32",
             )
         },
         **{
@@ -17644,6 +17656,275 @@ class XtensaLoopEndTests(unittest.TestCase):
     def test_ghidra(self):
         _ensure_pyghidra_started()
         self._run(emulators.GhidraEmulator)
+
+
+class XtensaAngrFetchTests(unittest.TestCase):
+    """angr reads the instructions it runs in Python as fetches, which memory
+    read hooks don't see, as on Ghidra."""
+
+    # movi a2, 7; wsr a2, sar; rsr a3, sar; nsau a4, a3; add a2, a3, a4
+    CODE = bytes.fromhex("22a007" "200313" "300303" "40f340" "402380")
+
+    def _run(self, start, end, hook):
+        platform = platforms.Platform(
+            platforms.Architecture.XTENSA_ESP32, platforms.Byteorder.LITTLE
+        )
+        emu = emulators.AngrEmulator(platform)
+        emu.map_memory(0x1000, 0x1000)
+        emu.write_code(0x1000, self.CODE)
+        emu.write_register("pc", 0x1000)
+        emu.hook_memory_read(start, end, hook)
+        emu.add_exit_point(0x1000 + len(self.CODE))
+        try:
+            emu.run()
+        except exceptions.EmulationStop:
+            pass
+        return emu
+
+    def test_read_hooks_miss_fetches(self):
+        calls = []
+        emu = self._run(
+            0x1000, 0x1000 + len(self.CODE), lambda *args: calls.append(args)
+        )
+        self.assertEqual(calls, [])
+        self.assertEqual(emu.read_register("a2"), 7 + 29)
+
+    def test_read_hooks_cannot_change_decoding(self):
+        # Zeros would decode as RSR of special register 0, LBEG.
+        emu = self._run(0x1006, 0x1009, lambda emu, address, size, data: bytes(size))
+        self.assertEqual(emu.read_register("a3"), 7)
+
+
+class XtensaEntryTests(unittest.TestCase):
+    """ENTRY sets the callee's as from the caller's as, and only a0-a3."""
+
+    def _run(self, emulator_class, code):
+        platform = platforms.Platform(
+            platforms.Architecture.XTENSA_ESP32, platforms.Byteorder.LITTLE
+        )
+        emu = emulator_class(platform)
+        emu.map_memory(0x1000, 0x1000)
+        emu.write_code(0x1000, code)
+        for name, value in (
+            # PS.CALLINC = 1, as a call4 would leave it.
+            ("ps", 1 << 16),
+            ("windowbase", 0),
+            ("windowstart", 1),
+            ("sp", 0x8000),
+            ("a2", 0x5000),
+            ("pc", 0x1000),
+        ):
+            emu.write_register(name, value)
+        emu.add_exit_point(0x1003)
+        try:
+            emu.run()
+        except exceptions.EmulationStop:
+            pass
+        return emu
+
+    def _check(self, emulator_class):
+        # entry a2, 32
+        emu = self._run(emulator_class, bytes.fromhex("364200"))
+        self.assertEqual(emu.read_register("windowbase"), 1)
+        self.assertEqual(emu.read_register("a2"), 0x5000 - 32)
+        # entry a4, 32: no ENTRY sets a register above a3.
+        with self.assertRaises(exceptions.EmulationExecInvalidFailure):
+            self._run(emulator_class, bytes.fromhex("364400"))
+
+    def test_angr(self):
+        self._check(emulators.AngrEmulator)
+
+    def test_ghidra(self):
+        _ensure_pyghidra_started()
+        self._check(emulators.GhidraEmulator)
+
+
+class XtensaHarnessEntryTests(unittest.TestCase):
+    """A harness can start at a windowed function's ENTRY with the CPU's
+    defaults, on either engine: PS starts at 0, so ENTRY rotates by
+    nothing."""
+
+    def _run(self, emulator_class):
+        platform = platforms.Platform(
+            platforms.Architecture.XTENSA_ESP32, platforms.Byteorder.LITTLE
+        )
+        machine = state.Machine()
+        cpu = state.cpus.CPU.for_platform(platform)
+        machine.add(cpu)
+        # entry a1, 32; movi a2, 7
+        code = bytes.fromhex("364100" "22a007")
+        machine.add(state.memory.code.Executable.from_bytes(code, address=0x1000))
+        cpu.pc.set(0x1000)
+        cpu.sp.set(0x8000)
+        emu = emulator_class(platform)
+        emu.add_exit_point(0x1006)
+        result = machine.emulate(emu).get_cpu()
+        self.assertEqual(result.windowbase.get(), 0)
+        self.assertEqual(result.sp.get(), 0x8000 - 32)
+        self.assertEqual(result.a2.get(), 7)
+
+    def test_angr(self):
+        self._run(emulators.AngrEmulator)
+
+    def test_ghidra(self):
+        _ensure_pyghidra_started()
+        self._run(emulators.GhidraEmulator)
+
+
+class XtensaHighReturnAddressTests(unittest.TestCase):
+    """A windowed call keeps bits 0-29 of its return address in the callee's
+    a0, under the window increment in bits 30-31, and RETW takes bits 30-31
+    back from its own address. The families load at 0x1000, so this runs at
+    0x70001000, where bits 28, 29 and 30 are set; ESP32 IRAM, at 0x4008xxxx,
+    has bit 30."""
+
+    def _run(self, emulator_class):
+        platform = platforms.Platform(
+            platforms.Architecture.XTENSA_ESP32, platforms.Byteorder.LITTLE
+        )
+        machine = state.Machine()
+        cpu = state.cpus.CPU.for_platform(platform)
+        machine.add(cpu)
+        # call8 0x70001008; movi a2, 7; nop.n;
+        # 0x70001008: entry a1, 32; mov a3, a0; retw
+        code = bytes.fromhex("650000" "22a007" "3df0" "364100" "003020" "900000")
+        machine.add(state.memory.code.Executable.from_bytes(code, address=0x70001000))
+        cpu.pc.set(0x70001000)
+        cpu.sp.set(0x8000)
+        emu = emulator_class(platform)
+        emu.add_exit_point(0x70001006)
+        result = machine.emulate(emu).get_cpu()
+        # The callee's a3 is the caller's a11: the callee's a0, CALLINC 2
+        # over the return address's bits 0-29.
+        self.assertEqual(result.a11.get(), 0x80000000 | 0x30001003)
+        # RETW returned to 0x70001003, which set a2.
+        self.assertEqual(result.a2.get(), 7)
+        self.assertEqual(result.windowbase.get(), 0)
+        self.assertEqual(result.sp.get(), 0x8000)
+
+    def test_angr(self):
+        self._run(emulators.AngrEmulator)
+
+    def test_ghidra(self):
+        _ensure_pyghidra_started()
+        self._run(emulators.GhidraEmulator)
+
+
+class XtensaPatchedLanguageTests(unittest.TestCase):
+    """Fixes to the Xtensa language that no conformance family reaches, on
+    both engines."""
+
+    def _run(self, emulator_class, code, start=0x1000, ps=0):
+        platform = platforms.Platform(
+            platforms.Architecture.XTENSA_ESP32, platforms.Byteorder.LITTLE
+        )
+        machine = state.Machine()
+        cpu = state.cpus.CPU.for_platform(platform)
+        machine.add(cpu)
+        machine.add(state.memory.code.Executable.from_bytes(code, address=0x1000))
+        cpu.pc.set(start)
+        cpu.ps.set(ps)
+        emu = emulator_class(platform)
+        emu.add_exit_point(0x1000 + len(code))
+        return machine.emulate(emu).get_cpu()
+
+    def _call0_keeps_ps(self, emulator_class):
+        # From 0x1001, past a padding byte, so its target is aligned:
+        # call0 0x1004; rsr a2, ps
+        code = bytes.fromhex("00" "050000" "20e603")
+        result = self._run(emulator_class, code, start=0x1001, ps=0x20000)
+        self.assertEqual(result.a0.get(), 0x1004)
+        self.assertEqual(result.a2.get(), 0x20000)
+
+    def _const_s_wraps_reserved_immediates(self, emulator_class):
+        # const.s f1, 5; const.s f2, 14; const.s f3, 15;
+        # rfr a2, f1; rfr a3, f2; rfr a4, f3
+        code = bytes.fromhex("3015fa" "302efa" "303ffa" "4021fa" "4032fa" "4043fa")
+        result = self._run(emulator_class, code)
+        # As QEMU does: 1.0, 2.0 and 0.5, as for immediates 1, 2 and 3.
+        self.assertEqual(result.a2.get(), 0x3F800000)
+        self.assertEqual(result.a3.get(), 0x40000000)
+        self.assertEqual(result.a4.get(), 0x3F000000)
+
+    def test_angr_call0_keeps_ps(self):
+        self._call0_keeps_ps(emulators.AngrEmulator)
+
+    def test_ghidra_call0_keeps_ps(self):
+        _ensure_pyghidra_started()
+        self._call0_keeps_ps(emulators.GhidraEmulator)
+
+    def test_angr_const_s_wraps_reserved_immediates(self):
+        self._const_s_wraps_reserved_immediates(emulators.AngrEmulator)
+
+    def test_ghidra_const_s_wraps_reserved_immediates(self):
+        _ensure_pyghidra_started()
+        self._const_s_wraps_reserved_immediates(emulators.GhidraEmulator)
+
+
+class XtensaTrapTests(unittest.TestCase):
+    """Instructions that trap, and one SmallWorld doesn't implement, fail
+    with SmallWorld exceptions that tell them apart, on every engine."""
+
+    ILL = bytes.fromhex("000000")
+    ILL_N = bytes.fromhex("6df0")
+    BREAK = bytes.fromhex("204100")  # break 1, 2
+    BREAK_N = bytes.fromhex("2df1")  # break.n 1
+    SYSCALL = bytes.fromhex("005000")
+    WAITI = bytes.fromhex("007000")  # waiti 0
+    RFE = bytes.fromhex("003000")
+    # movi a2, 7, before and after the instruction: the one before must run
+    # first, and angr stops at an exit point before taking a signal.
+    MOVI = bytes.fromhex("22a007")
+
+    def _run(self, emulator_class, instruction):
+        platform = platforms.Platform(
+            platforms.Architecture.XTENSA_ESP32, platforms.Byteorder.LITTLE
+        )
+        machine = state.Machine()
+        cpu = state.cpus.CPU.for_platform(platform)
+        machine.add(cpu)
+        code = self.MOVI + instruction + self.MOVI
+        machine.add(state.memory.code.Executable.from_bytes(code, address=0x1000))
+        cpu.pc.set(0x1000)
+        emu = emulator_class(platform)
+        emu.add_exit_point(0x1000 + len(code))
+        with self.assertRaises(exceptions.EmulationError) as raised:
+            machine.emulate(emu)
+        return raised.exception
+
+    def _check(self, emulator_class, instruction, expected):
+        error = self._run(emulator_class, instruction)
+        self.assertIs(type(error), expected, error)
+        self.assertEqual(error.pc, 0x1003)
+
+    def _ghidra(self, emulator_class):
+        _ensure_pyghidra_started()
+        for instruction in (self.ILL, self.ILL_N):
+            self._check(
+                emulator_class, instruction, exceptions.EmulationExecInvalidFailure
+            )
+        for instruction in (self.BREAK, self.BREAK_N, self.SYSCALL, self.WAITI):
+            self._check(
+                emulator_class, instruction, exceptions.EmulationExecExceptionFailure
+            )
+        self._check(
+            emulator_class, self.RFE, exceptions.EmulationExecUnsupportedFailure
+        )
+
+    def test_ghidra(self):
+        self._ghidra(emulators.GhidraEmulator)
+
+    def test_ghidra_symbolic(self):
+        self._ghidra(emulators.GhidraSymbolicEmulator)
+
+    def test_angr(self):
+        # angr ends the block with a signal; SYSCALL goes to its syscall
+        # hooks, so isn't checked here.
+        for instruction in (self.ILL, self.ILL_N, self.BREAK, self.WAITI):
+            self._run(emulators.AngrEmulator, instruction)
+        self._check(
+            emulators.AngrEmulator, self.RFE, exceptions.EmulationExecUnsupportedFailure
+        )
 
 
 class XtensaBigEndianAngrTests(unittest.TestCase):

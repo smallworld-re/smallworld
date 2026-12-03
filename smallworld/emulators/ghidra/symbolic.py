@@ -22,6 +22,7 @@ from ghidra.pcode.emulate import (  # type: ignore[import-not-found]
 )
 from ghidra.pcode.exec import (  # type: ignore[import-not-found]
     DecodePcodeExecutionException,
+    PcodeExecutionException,
     PcodeExecutorStatePiece,
 )
 from ghidra.program.model.pcode import Varnode  # type: ignore[import-not-found]
@@ -35,6 +36,7 @@ from ... import exceptions, platforms, utils
 from ..emulator import Emulator
 from ..hookable import check_hookable_range, ranges_overlap
 from . import z3bridge
+from .ghidra import missing_userop, unsupported_userop
 from .machdefs import GhidraMachineDef
 from .typing import AbstractGhidraSymbolicEmulator
 
@@ -930,6 +932,10 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
                     pc,
                     None,
                 ) from e
+            except PcodeExecutionException as e:
+                if not missing_userop(e):
+                    raise
+                raise unsupported_userop(e, pc) from e
             # Where the instruction itself went, for the check below, before
             # the machine may redirect it, as a zero-overhead loop does back
             # to the start of a one-instruction body.

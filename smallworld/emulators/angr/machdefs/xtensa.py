@@ -10,6 +10,7 @@ from angr.state_plugins.inspect import BP_AFTER, BP_BEFORE
 from ....exceptions import (
     EmulationError,
     EmulationExecInvalidFailure,
+    EmulationExecUnsupportedFailure,
     SymbolicValueError,
 )
 from ....platforms import Architecture, Byteorder
@@ -19,6 +20,7 @@ from ....platforms.defs.xtensa import (
     XtensaESP32,
     XtensaESP8266,
     XtensaIllegalInstruction,
+    xtensa_entry_fields,
     xtensa_exchange_special,
     xtensa_is_loop_instruction,
     xtensa_loop_back,
@@ -254,10 +256,16 @@ def _fix_entry(access, insn, pc) -> None:
     shift = XTENSA_PS_CALLINC_SHIFT
     # ENTRY's own p-code doesn't run, so the state is as it was before
     # ENTRY, after any instruction hook there.
-    callinc = access.concrete(access.read("ps")[shift + 1 : shift], "PS.CALLINC")
-    frame = ((insn >> 12) & 0xFFF) * 8
-    register = (insn >> 8) & 0xF
-    stack_pointer = access.read("a1")
+    try:
+        callinc = access.concrete(access.read("ps")[shift + 1 : shift], "PS.CALLINC")
+    except SymbolicValueError as e:
+        raise SymbolicValueError(
+            "PS.CALLINC is symbolic: set PS, whose CALLINC field ENTRY rotates "
+            "the register window by"
+        ) from e
+    register, frame = xtensa_entry_fields(insn)
+    # The caller's as, before the rotation; usually a1, the stack pointer.
+    stack_pointer = access.read(f"a{register}")
     xtensa_window_entry(access, callinc)
     access.write(f"a{register}", stack_pointer - frame)
 
@@ -453,7 +461,10 @@ class XTensaMachineDef(GhidraMachineDef):
         return _sleigh_name(name)
 
     def _instruction(self, state: angr.SimState, address: int, size: int) -> int:
-        data = state.memory.load(address, size)
+        # As the instruction was fetched, not read by the program: no memory
+        # read hook sees it, or can change what is decoded, and it is no
+        # action in the state's history.
+        data = state.memory.load(address, size, inspect=False, disable_actions=True)
         return int.from_bytes(state.solver.eval(data, cast_to=bytes), "little")
 
     def _plan(self, state, irsb) -> typing.Optional[typing.Tuple[int, int, int, _Fix]]:
@@ -505,8 +516,16 @@ class XTensaMachineDef(GhidraMachineDef):
                 return self._isolate(
                     irsb, imark, address, size, insn, *_PYTHON_USEROPS[name]
                 )
+            elif imark > 0:
+                # Run what comes before it first, so the failure is at it.
+                rewrite_as_syscall(irsb, imark, address, jumpkind="Ijk_Boring")
+                return None
             else:
-                raise EmulationError(f"Unsupported Xtensa user op {name}")
+                raise EmulationExecUnsupportedFailure(
+                    f"Instruction at {address:#x} isn't supported: Xtensa user "
+                    f"op {name}",
+                    address,
+                )
         return None
 
     def _isolate(self, irsb, imark, address, size, insn, fix, drop):
@@ -528,7 +547,11 @@ class XTensaMachineDef(GhidraMachineDef):
                 if op.opcode == pypcode.OpCode.CALLOTHER:
                     name = op.inputs[0].getUserDefinedOpName()
                     if name not in _NOP_USEROPS:
-                        raise EmulationError(f"Unsupported Xtensa user op {name}")
+                        raise EmulationExecUnsupportedFailure(
+                            f"Instruction at {address:#x} isn't supported: "
+                            f"Xtensa user op {name}",
+                            address,
+                        )
                     irsb._ops.pop(i)
                     end -= 1
                 else:

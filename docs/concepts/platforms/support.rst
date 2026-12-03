@@ -1043,7 +1043,11 @@ says anything else.
   correctly rounded results. The individual steps don't give the hardware's
   intermediate values: MKDADJ.S divides, MKSADJ.S takes the square root,
   RECIP0.S and RSQRT0.S are exact, ADDEXPM.S moves, and DIV0.S, SQRT0.S,
-  NEXP01.S, ADDEXP.S, MADDN.S and DIVN.S do nothing.
+  NEXP01.S, ADDEXP.S, MADDN.S and DIVN.S do nothing. The other operations
+  round as FCR's rounding mode says, as QEMU's do; RECIP0.S and RSQRT0.S,
+  which QEMU lacks, always round to nearest. FCR's exception enables and
+  FSR's flags are only stored: no operation raises a flag or an exception,
+  as in QEMU's model of the ESP32's FPU.
 - **Registers:** SmallWorld holds the option's registers, and the instructions
   that read and write them work, but nothing else of the option is emulated:
   the registers hold what is written to them, less any bits outside their
@@ -1101,6 +1105,16 @@ both processor models on angr and on Ghidra**, with these limits:
   a stock Ghidra or pypcode, such as one installed from PyPI, those
   instructions run as the stock language says; angr logs a warning when its
   pypcode is unpatched.
+- A floating-point operation whose result is a NaN, such as 0/0 or NaN + 1,
+  gives the emulator's NaN, which needn't be the one the hardware gives:
+  how Xtensa's FPU chooses and propagates NaNs is only in Cadence's manuals,
+  and no test asserts it. NEG.S, ABS.S and the moves keep a NaN's bits
+  exactly.
+- The ESP32's floating-point loads and stores with update are LSIP, LSXP,
+  SSIP and SSXP, which access the base address and then add the offset to
+  it. Ghidra's language has LSIU, LSXU, SSIU and SSXU in their encodings,
+  which access the updated address, as some other cores' do; SmallWorld's
+  patch gives every Xtensa platform the ESP32's.
 - The MAC16 accumulator keeps 64 bits, not 40; ACCHI reads the top 8 of 40,
   sign-extended, as the hardware's does.
 - angr runs special and user register accesses, register window rotations
@@ -1144,7 +1158,15 @@ registers hold. MOVSP moves the stack pointer as the hardware and its Alloca
 exception handler do together: if the caller's frame has been spilled, it
 moves the caller's saved a0-a3 from below the old stack pointer to below the
 new one, where RETW will look for them. ROTW and the window exception returns
-(RFWO, RFWU) are unsupported.
+(RFWO, RFWU) are unsupported. An ESP CPU starts with PS 0, as running code
+has it, rather than the reset vector's INTLEVEL 15 and EXCM, under which
+zero-overhead loops don't loop back; so ENTRY at the start of a harness
+rotates by nothing, as for an outermost function. A harness starting in a
+function as if a call8 had reached it sets PS.CALLINC, and a0's top two bits
+for RETW, itself. ENTRY runs whether or not PS.WOE, which enables
+window overflow exceptions, is set: the hardware refuses it with WOE clear,
+but firmware sets WOE at boot, and a harness starting a windowed function
+needn't.
 
 Floating Point and Vector Support
 ---------------------------------

@@ -241,6 +241,140 @@ def _mac16_halves(x: int) -> int:
     return _fold([acc & _M for acc in accs] + [x, y, 4])
 
 
+# Every MAC16 instruction, in xtensa_mac16_forms's order, with its operands:
+# each multiply, multiply/accumulate and multiply/subtract in each operand
+# form and halves, UMUL.AA, the multiply/accumulates with a load, and LDINC
+# and LDDEC. .HL multiplies the first operand's high half by the second's
+# low half.
+_MAC16_FORMS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("mul.aa.ll", ("a3", "a4")),
+    ("mul.aa.hl", ("a3", "a4")),
+    ("mul.aa.lh", ("a3", "a4")),
+    ("mul.aa.hh", ("a3", "a4")),
+    ("mul.ad.ll", ("a3", "m2")),
+    ("mul.ad.hl", ("a4", "m2")),
+    ("mul.ad.lh", ("a3", "m3")),
+    ("mul.ad.hh", ("a4", "m3")),
+    ("mul.da.ll", ("m0", "a4")),
+    ("mul.da.hl", ("m0", "a3")),
+    ("mul.da.lh", ("m1", "a4")),
+    ("mul.da.hh", ("m1", "a3")),
+    ("mul.dd.ll", ("m0", "m2")),
+    ("mul.dd.hl", ("m1", "m2")),
+    ("mul.dd.lh", ("m0", "m3")),
+    ("mul.dd.hh", ("m1", "m3")),
+    ("mula.aa.ll", ("a3", "a4")),
+    ("mula.aa.hl", ("a3", "a4")),
+    ("mula.aa.lh", ("a3", "a4")),
+    ("mula.aa.hh", ("a3", "a4")),
+    ("mula.ad.ll", ("a3", "m2")),
+    ("mula.ad.hl", ("a4", "m2")),
+    ("mula.ad.lh", ("a3", "m3")),
+    ("mula.ad.hh", ("a4", "m3")),
+    ("mula.da.ll", ("m0", "a4")),
+    ("mula.da.hl", ("m0", "a3")),
+    ("mula.da.lh", ("m1", "a4")),
+    ("mula.da.hh", ("m1", "a3")),
+    ("mula.dd.ll", ("m0", "m2")),
+    ("mula.dd.hl", ("m1", "m2")),
+    ("mula.dd.lh", ("m0", "m3")),
+    ("mula.dd.hh", ("m1", "m3")),
+    ("muls.aa.ll", ("a3", "a4")),
+    ("muls.aa.hl", ("a3", "a4")),
+    ("muls.aa.lh", ("a3", "a4")),
+    ("muls.aa.hh", ("a3", "a4")),
+    ("muls.ad.ll", ("a3", "m2")),
+    ("muls.ad.hl", ("a4", "m2")),
+    ("muls.ad.lh", ("a3", "m3")),
+    ("muls.ad.hh", ("a4", "m3")),
+    ("muls.da.ll", ("m0", "a4")),
+    ("muls.da.hl", ("m0", "a3")),
+    ("muls.da.lh", ("m1", "a4")),
+    ("muls.da.hh", ("m1", "a3")),
+    ("muls.dd.ll", ("m0", "m2")),
+    ("muls.dd.hl", ("m1", "m2")),
+    ("muls.dd.lh", ("m0", "m3")),
+    ("muls.dd.hh", ("m1", "m3")),
+    ("umul.aa.ll", ("a3", "a4")),
+    ("umul.aa.hl", ("a3", "a4")),
+    ("umul.aa.lh", ("a3", "a4")),
+    ("umul.aa.hh", ("a3", "a4")),
+    ("mula.da.ll.ldinc", ("m0", "a11", "m0", "a4")),
+    ("mula.da.hl.ldinc", ("m1", "a11", "m0", "a3")),
+    ("mula.da.lh.ldinc", ("m2", "a11", "m1", "a4")),
+    ("mula.da.hh.ldinc", ("m3", "a11", "m1", "a3")),
+    ("mula.da.ll.lddec", ("m0", "a11", "m0", "a4")),
+    ("mula.da.hl.lddec", ("m1", "a11", "m0", "a3")),
+    ("mula.da.lh.lddec", ("m2", "a11", "m1", "a4")),
+    ("mula.da.hh.lddec", ("m3", "a11", "m1", "a3")),
+    ("mula.dd.ll.ldinc", ("m0", "a11", "m0", "m2")),
+    ("mula.dd.hl.ldinc", ("m1", "a11", "m1", "m2")),
+    ("mula.dd.lh.ldinc", ("m2", "a11", "m0", "m3")),
+    ("mula.dd.hh.ldinc", ("m3", "a11", "m1", "m3")),
+    ("mula.dd.ll.lddec", ("m0", "a11", "m0", "m2")),
+    ("mula.dd.hl.lddec", ("m1", "a11", "m1", "m2")),
+    ("mula.dd.lh.lddec", ("m2", "a11", "m0", "m3")),
+    ("mula.dd.hh.lddec", ("m3", "a11", "m1", "m3")),
+    ("ldinc", ("m1", "a11")),
+    ("lddec", ("m2", "a11")),
+)
+
+
+def _mac16_forms(x: int) -> int:
+    span = 1 << 40
+    a4 = (x << 5 ^ x) & _M
+    registers = {
+        "a3": x,
+        "a4": a4,
+        "m0": x,
+        "m1": a4,
+        "m2": ~x & _M,
+        "m3": x ^ 0xFFFF0000,
+    }
+    # The buffer's words, and a11's offset into it.
+    memory = [(x + i) & _M for i in range(12)]
+    offset = 16
+    acc = 0
+    results = []
+
+    def acchi() -> int:
+        return _sext(acc >> 32, 7) & _M
+
+    for n, (mnemonic, operands) in enumerate(_MAC16_FORMS):
+        parts = mnemonic.split(".")
+        if parts[0] in ("ldinc", "lddec"):
+            offset += 4 if parts[0] == "ldinc" else -4
+            registers[operands[0]] = memory[offset // 4]
+            continue
+        operation, halves = parts[0], parts[2]
+        first, second = (registers[name] for name in operands[-2:])
+        a = first >> 16 if halves[0] == "h" else first
+        b = second >> 16 if halves[1] == "h" else second
+        if operation == "umul":
+            product = (a & 0xFFFF) * (b & 0xFFFF)
+        else:
+            product = _s16(a) * _s16(b)
+        if operation == "mula":
+            acc = (acc + product) % span
+        elif operation == "muls":
+            acc = (acc - product) % span
+        else:
+            acc = product % span
+        if len(parts) == 4:
+            # The load: the address register moves first, and the multiply
+            # takes the M register's old value.
+            offset += 4 if parts[3] == "ldinc" else -4
+            registers[operands[0]] = memory[offset // 4]
+        results.append(acc & _M)
+        if n % 4 == 3:
+            results.append(acchi())
+    results += [registers[f"m{m}"] for m in range(4)] + [offset]
+    # 0x7f_ffffffff + 1 wraps to 0x80_00000000, and 0x80_00000000 - 1 back;
+    # then ACCHI keeps 0xff of 0x1ff and 0x45 of 0x12345, sign-extended.
+    results += [0, 0xFFFFFF80, 0xFFFFFFFF, 0x7F, 0xFFFFFFFF, 0x45]
+    return _fold(results)
+
+
 _MAX = 0x7FFFFFFF
 _MIN = -0x80000000
 
@@ -284,9 +418,12 @@ def _bits_f32(bits: int) -> float:
     return struct.unpack("<f", struct.pack("<I", bits & _M))[0]
 
 
-def _round_f32(value: fractions.Fraction) -> int:
-    """The bits of ``value`` rounded once to single precision, ties to even."""
-    sign = 0x80000000 if value < 0 else 0
+def _round_f32(value: fractions.Fraction, mode: int = 0) -> int:
+    """The bits of nonzero ``value`` rounded once to single precision, as
+    FCR's rounding ``mode`` says: 0 to nearest, ties to even; 1 toward zero;
+    2 toward +infinity; 3 toward -infinity."""
+    negative = value < 0
+    sign = 0x80000000 if negative else 0
     value = abs(value)
     exponent = value.numerator.bit_length() - value.denominator.bit_length()
     if fractions.Fraction(2) ** exponent > value:
@@ -295,15 +432,20 @@ def _round_f32(value: fractions.Fraction) -> int:
     scaled = value / fractions.Fraction(2) ** (exponent - 23)
     mantissa = math.floor(scaled)
     rest = scaled - mantissa
-    if rest > fractions.Fraction(1, 2) or (
-        rest == fractions.Fraction(1, 2) and mantissa & 1
-    ):
+    if mode == 0:
+        if rest > fractions.Fraction(1, 2) or (
+            rest == fractions.Fraction(1, 2) and mantissa & 1
+        ):
+            mantissa += 1
+    elif rest and mode == (3 if negative else 2):
         mantissa += 1
     if mantissa == 1 << 24:
         mantissa >>= 1
         exponent += 1
     if exponent > 127:
-        return sign | 0x7F800000
+        # Too large: infinite, unless rounding towards zero.
+        toward_zero = mode == 1 or mode == (2 if negative else 3)
+        return sign | (0x7F7FFFFF if toward_zero else 0x7F800000)
     if mantissa < 1 << 23:
         return sign | mantissa
     return sign | (exponent + 127) << 23 | (mantissa - (1 << 23))
@@ -339,12 +481,166 @@ def _fp_fused(x: int) -> int:
     return _fold(results)
 
 
+def _f32_value(bits: int) -> fractions.Fraction:
+    return fractions.Fraction(_bits_f32(bits))
+
+
+def _round_sum(a: int, b: fractions.Fraction, mode: int, b_bits: int) -> int:
+    """ADD.S's rounded sum of single ``a`` and ``b``, which is exact: a
+    single's value with bits ``b_bits``, or a product. An exact zero sum is
+    +0 unless both terms are -0; rounding toward -infinity, -0 unless both
+    are +0."""
+    exact = _f32_value(a) + b
+    if exact:
+        return _round_f32(exact, mode)
+    both_negative = a == 0x80000000 and b_bits == 0x80000000
+    both_positive = a == 0 and b_bits == 0
+    if both_negative or (mode == 3 and not both_positive):
+        return 0x80000000
+    return 0
+
+
+def _round_int(value: int, mode: int = 0) -> int:
+    return _round_f32(fractions.Fraction(value), mode) if value else 0
+
+
+def _round_sqrt(value: fractions.Fraction, mode: int) -> int:
+    """The square root of positive ``value``, rounded. A root that isn't
+    exact is replaced by a value between the same two multiples of 2**-200,
+    which no boundary between rounded results falls between."""
+    scaled = value * 4**200
+    assert scaled.denominator == 1
+    root = math.isqrt(scaled.numerator)
+    if root * root == scaled.numerator:
+        return _round_f32(fractions.Fraction(root, 2**200), mode)
+    return _round_f32(fractions.Fraction(2 * root + 1, 2**201), mode)
+
+
+def _fp_arith(x: int) -> int:
+    unsigned = _round_int(x)
+    big = _round_f32(fractions.Fraction(x, 2**15)) if x else 0
+    signed = _round_int(_s32(x))
+    total = _round_sum(unsigned, _f32_value(signed), 0, signed)
+    zero = _round_sum(unsigned, -_f32_value(unsigned), 0, unsigned ^ 0x80000000)
+    # FCR keeps its rounding mode and exception enables, FSR its flags.
+    return _fold([unsigned, big, total, zero, x & 0x7F, x & 0xF80])
+
+
+def _fp_mem(x: int) -> int:
+    def plus(k: int) -> int:
+        return (x + k) & _M
+
+    # Loaded: [8], [0], [8] and [4], then [12]; the base registers' offsets.
+    return _fold([plus(2), plus(1), plus(2), plus(3), x, 12, 8])
+
+
+def _fp_compare(a: float, b: float) -> int:
+    """OEQ.S, OLT.S, OLE.S, UEQ.S, ULT.S, ULE.S and UN.S, as bits 0-6."""
+    unordered = math.isnan(a) or math.isnan(b)
+    results = (
+        not unordered and a == b,
+        not unordered and a < b,
+        not unordered and a <= b,
+        unordered or a == b,
+        unordered or a < b,
+        unordered or a <= b,
+        unordered,
+    )
+    return sum(1 << i for i, result in enumerate(results) if result)
+
+
+def _fp_cmp(x: int) -> int:
+    a, one, negated = _bits_f32(x), 1.0, _bits_f32(x ^ 0x80000000)
+    first = _fp_compare(a, one) | _fp_compare(one, a) << 7
+    second = _fp_compare(a, a) | _fp_compare(a, negated) << 7
+    return first | second << 16
+
+
+def _fp_move(x: int) -> int:
+    def move(condition: bool) -> int:
+        return x if condition else ~x & _M
+
+    return _fold(
+        [
+            move(x == 0),
+            move(x != 0),
+            move(_s32(x) < 0),
+            move(_s32(x) >= 0),
+            move(bool(x & 1)),
+            move(not x & 1),
+        ]
+    )
+
+
+_FP_ROUND_ADDEND = 0x33C00000  # 2**-23 * 1.5
+_FP_ROUND_FACTOR = 0x3FA00001  # 1.25 + 2**-22
+
+
+def _fp_round(x: int) -> int:
+    value = _f32_value(x)
+    addend = _f32_value(_FP_ROUND_ADDEND)
+    factor = _f32_value(_FP_ROUND_FACTOR)
+    negative_zero = x == 0x80000000
+    results = []
+    for mode in range(4):
+        product = value * factor
+        if product:
+            rounded_product = _round_f32(product, mode)
+        else:
+            # A zero product has the sign of x; the factor is positive.
+            rounded_product = 0x80000000 if negative_zero else 0
+        quotient = value / 3
+        if quotient:
+            rounded_quotient = _round_f32(quotient, mode)
+        else:
+            rounded_quotient = 0x80000000 if negative_zero else 0
+        results += [
+            _round_sum(x, addend, mode, _FP_ROUND_ADDEND),
+            _round_sum(x, -addend, mode, _FP_ROUND_ADDEND ^ 0x80000000),
+            rounded_product,
+            _round_sum(_FP_ROUND_ADDEND, product, mode, rounded_product),
+            _round_sum(_FP_ROUND_ADDEND, -product, mode, rounded_product ^ 0x80000000),
+            _round_int(_s32(x), mode),
+            _round_f32(fractions.Fraction(x, 8), mode) if x else 0,
+            rounded_quotient,
+            _round_sqrt(abs(value), mode) if value else 0,
+            # x + -x: an exact zero, of terms of opposite signs.
+            0x80000000 if mode == 3 else 0,
+        ]
+    return _fold(results)
+
+
+def _windowed_calls(x: int) -> int:
+    results = []
+    # CALL4, CALL8, CALL12, CALLX4, CALLX8, CALLX12: the callee's result
+    # and window increment, then the registers the call keeps.
+    for k, increment in enumerate((1, 2, 3, 1, 2, 3), start=1):
+        results += [(2 * (x + k) + 1) & _M, increment]
+        if increment >= 2:
+            results.append(x ^ 0x555)
+        if increment == 3:
+            results.append(x ^ 0x699)
+    # The stack pointer's change.
+    return _fold(results + [0])
+
+
+def _fp_sign(x: int) -> int:
+    # NEG.S flips the sign bit, and ABS.S clears it.
+    return _fold([x ^ 0x80000000, x & 0x7FFFFFFF])
+
+
 def _fp_divsqrt(x: int) -> int:
     a = _single(float(_s32(x)))
     result = (_f32(a / 3.0) ^ _f32(math.sqrt(a))) & _M
     result ^= 0x3F800000
     result = (result + 0x40000000) & _M
-    return result ^ 0x3F000000
+    result ^= 0x3F000000
+    # RECIP0.S and RSQRT0.S as SmallWorld models them, not the hardware's
+    # approximations: the reciprocal, and the reciprocal of the square root,
+    # each operation rounded.
+    recip = _f32(1 / a) if a else 0x7F800000
+    rsqrt = _f32(1 / _single(math.sqrt(a))) if a else 0x7F800000
+    return ((result + recip) & _M) ^ rsqrt
 
 
 def _dfpaccel(x: int) -> int:
@@ -504,6 +800,13 @@ FAMILIES: dict[str, Family] = {
         _mac16_halves,
         arguments=(0x00030005, 0x12345678, 0xFFFFF123, 0x80027FFF),
     ),
+    "xtensa_mac16_forms": Family(
+        ("mac16",),
+        _ESP32,
+        _mac16_forms,
+        arguments=(0x00030005, 0x12345678, 0xFFFFF123, 0x80027FFF, 0x7FFF8000),
+    ),
+    "xtensa_windowed_calls": Family(("windowed",), _ESP32, _windowed_calls),
     "xtensa_fp": Family(("fp",), _ESP32, _fp, arguments=(0, 5, 37, 0xFFFFFFFB)),
     "xtensa_fpconv": Family(("fp",), _ESP32, _fpconv, arguments=tuple(_FPCONV)),
     "xtensa_fp_fused": Family(
@@ -519,6 +822,73 @@ FAMILIES: dict[str, Family] = {
             0x00800001,
             0x7F800000,
             0x7FC00000,
+        ),
+    ),
+    # +0, -0, 1.5, +infinity, a quiet NaN with a payload, a negative one,
+    # and a signalling NaN.
+    "xtensa_fp_sign": Family(
+        ("fp",),
+        _ESP32,
+        _fp_sign,
+        arguments=(
+            0x00000000,
+            0x80000000,
+            0x3FC00000,
+            0x7F800000,
+            0x7FC00001,
+            0xFFC00001,
+            0x7F800001,
+        ),
+    ),
+    "xtensa_fp_arith": Family(
+        ("fp",),
+        _ESP32,
+        _fp_arith,
+        arguments=(0, 5, 0x80000001, 0xFFFFFFFF, 0x7FFFFFC1, 0x12345678),
+    ),
+    "xtensa_fp_mem": Family(
+        ("fp",), _ESP32, _fp_mem, arguments=(0, 0x7FC00001, 0x12345678, 0xFFFFFFFF)
+    ),
+    # 1.0, +0, -0, -1.0, +infinity, 2.0, and quiet NaNs of each sign.
+    "xtensa_fp_cmp": Family(
+        ("fp",),
+        _ESP32,
+        _fp_cmp,
+        arguments=(
+            0x3F800000,
+            0x00000000,
+            0x80000000,
+            0xBF800000,
+            0x7F800000,
+            0x40000000,
+            0x7FC00000,
+            0xFFC00001,
+        ),
+    ),
+    "xtensa_fp_move": Family(
+        ("fp",),
+        _ESP32,
+        _fp_move,
+        arguments=(0, 1, 0x80000000, 0x7FFFFFFE, 0xFFFFFFFF),
+    ),
+    # 1.0, -1.0, 1.5 + 2**-23, -pi, the largest single of each sign, the
+    # normal just above the smallest, the negative smallest subnormal, and
+    # both zeros. Each is also an integer for FLOAT.S and UFLOAT.S.
+    "xtensa_fp_round": Family(
+        ("fp",),
+        _ESP32,
+        _fp_round,
+        arguments=(
+            0x3F800000,
+            0xBF800000,
+            0x3FC00001,
+            0xC0490FDB,
+            0x7F7FFFFF,
+            0xFF7FFFFF,
+            0x00800001,
+            0x80000001,
+            0x00000000,
+            0x80000000,
         ),
     ),
     "xtensa_fp_divsqrt": Family(

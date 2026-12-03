@@ -423,7 +423,8 @@ def xtensa_read_user(access: XtensaAccess, number: int) -> typing.Any:
 
 def xtensa_write_user(access: XtensaAccess, number: int, value: typing.Any) -> None:
     """What ``wur`` writes to user register ``number``."""
-    access.write(_special_name(access, XTENSA_USER_REGISTERS, number, "user"), value)
+    name = _special_name(access, XTENSA_USER_REGISTERS, number, "user")
+    access.write(name, value & access.platform_def.write_masks.get(name, _M32))
 
 
 # Register windows.
@@ -513,6 +514,19 @@ def _save_view(access: XtensaAccess, base: int) -> None:
 def _load_view(access: XtensaAccess, base: int) -> None:
     for i in range(16):
         access.write(f"a{i}", _window_read(access, base, i))
+
+
+def xtensa_entry_fields(instruction: int) -> typing.Tuple[int, int]:
+    """(as, frame size in bytes) of ENTRY ``instruction``, given as the
+    little-endian integer of its three bytes.
+
+    ENTRY sets the callee's register as to the caller's as less the frame
+    size; as must be a0-a3, which the rotation leaves in place.
+    """
+    register = (instruction >> 8) & 0xF
+    if register > 3:
+        raise XtensaIllegalInstruction(f"ENTRY can't set a{register}")
+    return register, ((instruction >> 12) & 0xFFF) * 8
 
 
 def xtensa_window_entry(access: XtensaAccess, callinc: int) -> None:
@@ -660,7 +674,8 @@ class Xtensa(PlatformDef):
     byteorder = Byteorder.LITTLE
     ghidra_language_id = "Xtensa:LE:32:default"
 
-    #: The bits WSR and XSR keep in special registers narrower than 32 bits:
+    #: The bits WSR, XSR and WUR keep in special and user registers narrower
+    #: than 32 bits:
     #: the core's SAR, and for a processor model, the registers its
     #: configuration (Espressif's dynconfig library for it, in the toolchain)
     #: gives narrower widths.
@@ -879,6 +894,9 @@ class XtensaESP32(_XtensaProcessor):
         "icountlevel": 0xF,
         "cpenable": 0xFF,
         "atomctl": 0x3F,
+        # FCR: RoundMode and the five exception enables; FSR: the five flags.
+        "fcr": 0x7F,
+        "fsr": 0xF80,
         # One bit, which the configuration doesn't name. The core has no
         # caches, so none of MEMCTL's cache fields, but a loop buffer, whose
         # enable is MEMCTL's bit 0 (QEMU's MEMCTL_IL0EN).
