@@ -16098,6 +16098,149 @@ class ElfMicroMIPSTests(unittest.TestCase):
         self.assertIn("__start", "\n".join(logs.output))
 
 
+def _build_bss_relocatable() -> bytes:
+    """Build a minimal ELF64 relocatable with two .bss sections.
+
+    Sections, in order: .text; .data (11 22 33 44); .bss (8 bytes), whose
+    file offset points at .comment's ee bytes; .bss2 (64 bytes), whose file
+    offset is 8 bytes from the end of the file; .data2 (55 66 77 88); then
+    .comment and the symbol and string tables.  Symbols d, b, b2 and d2
+    name the start of .data, .bss, .bss2 and .data2.
+    """
+    text = bytes(range(0xA0, 0xB0))
+    data = bytes.fromhex("11223344")
+    data2 = bytes.fromhex("55667788")
+    comment = b"\xee" * 16
+
+    strtab = b"\0d\0b\0b2\0d2\0"
+    shstrtab = (
+        b"\0.text\0.data\0.bss\0.bss2\0.data2\0.comment\0.symtab\0.strtab"
+        b"\0.shstrtab\0"
+    )
+
+    def name(table, text):
+        return table.index(b"\0" + text + b"\0") + 1
+
+    STB_GLOBAL, STT_OBJECT = 1, 1
+
+    def sym(sym_name, shndx):
+        info = (STB_GLOBAL << 4) | STT_OBJECT
+        return struct.pack("<IBBHQQ", name(strtab, sym_name), info, 0, shndx, 0, 4)
+
+    symtab = struct.pack("<IBBHQQ", 0, 0, 0, 0, 0, 0) + b"".join(
+        [sym(b"d", 2), sym(b"b", 3), sym(b"b2", 4), sym(b"d2", 5)]
+    )
+
+    ehsize = 64
+    contents = [text, data, data2, comment, symtab, strtab, shstrtab]
+    offsets = []
+    pos = ehsize
+    for content in contents:
+        pos = (pos + 15) & ~15
+        offsets.append(pos)
+        pos += len(content)
+    shoff = (pos + 15) & ~15
+    shnum = 10
+    end = shoff + shnum * 64
+
+    SHT_PROGBITS, SHT_SYMTAB, SHT_STRTAB, SHT_NOBITS = 1, 2, 3, 8
+    SHF_WRITE, SHF_ALLOC, SHF_EXECINSTR = 0x1, 0x2, 0x4
+    WA = SHF_WRITE | SHF_ALLOC
+
+    def shdr(sh_name, typ, flags, offset, size, link=0, info=0, align=1, entsize=0):
+        return struct.pack(
+            "<IIQQQQIIQQ",
+            name(shstrtab, sh_name) if sh_name else 0,
+            typ,
+            flags,
+            0,
+            offset,
+            size,
+            link,
+            info,
+            align,
+            entsize,
+        )
+
+    shdrs = b"".join(
+        [
+            shdr(b"", 0, 0, 0, 0, align=0),
+            shdr(b".text", SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR, offsets[0], 16),
+            shdr(b".data", SHT_PROGBITS, WA, offsets[1], 4, align=4),
+            shdr(b".bss", SHT_NOBITS, WA, offsets[3], 8, align=8),
+            shdr(b".bss2", SHT_NOBITS, WA, end - 8, 64, align=8),
+            shdr(b".data2", SHT_PROGBITS, WA, offsets[2], 4, align=4),
+            shdr(b".comment", SHT_PROGBITS, 0, offsets[3], len(comment)),
+            shdr(b".symtab", SHT_SYMTAB, 0, offsets[4], len(symtab), 8, 1, 8, 24),
+            shdr(b".strtab", SHT_STRTAB, 0, offsets[5], len(strtab)),
+            shdr(b".shstrtab", SHT_STRTAB, 0, offsets[6], len(shstrtab)),
+        ]
+    )
+
+    ET_REL, EM_X86_64 = 1, 62
+    ehdr = struct.pack(
+        "<4sBBBBB7xHHIQQQIHHHHHH",
+        b"\x7fELF",
+        2,  # ELFCLASS64
+        1,  # ELFDATA2LSB
+        1,  # EV_CURRENT
+        0,
+        0,
+        ET_REL,
+        EM_X86_64,
+        1,
+        0,
+        0,
+        shoff,
+        0,
+        ehsize,
+        0,
+        0,
+        64,
+        shnum,
+        shnum - 1,
+    )
+    image = bytearray(end)
+    image[:ehsize] = ehdr
+    for offset, content in zip(offsets, contents):
+        image[offset : offset + len(content)] = content
+    image[shoff:end] = shdrs
+    return bytes(image)
+
+
+class ElfShdrsNobitsTests(unittest.TestCase):
+    """A relocatable object's .bss starts zeroed: its file offset is only
+    where it would go, and the bytes there, if any, belong to something
+    else."""
+
+    BASE = 0x400000
+
+    def setUp(self):
+        self.code = Executable.from_elf(
+            io.BytesIO(_build_bss_relocatable()),
+            platform=AMD64_PLATFORM,
+            address=self.BASE,
+        )
+        self.bytes = self.code.to_bytes()
+
+    def _at(self, symbol, size):
+        offset = self.code.get_symbol_value(symbol) - self.BASE
+        return self.bytes[offset : offset + size]
+
+    def test_bss_is_zeroed(self):
+        self.assertEqual(self._at("b", 8), bytes(8))
+
+    def test_bss_past_the_end_of_the_file_is_whole_and_zeroed(self):
+        self.assertEqual(self._at("b2", 64), bytes(64))
+
+    def test_data_after_bss_keeps_its_place(self):
+        self.assertEqual(self._at("d", 4), bytes.fromhex("11223344"))
+        self.assertEqual(self._at("d2", 4), bytes.fromhex("55667788"))
+        self.assertEqual(
+            self.code.get_symbol_value("d2") - self.code.get_symbol_value("b2"), 64
+        )
+
+
 class ElfShdrsTextOffsetTests(unittest.TestCase):
     """Section-header loading must record executable section offsets
     within the text buffer (not the data buffer's length at the time)."""
