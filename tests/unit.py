@@ -6142,8 +6142,76 @@ class RiscVInstructionTests(unittest.TestCase):
     def test_angr_rv32_ebreak_is_a_trap(self):
         for name, insn in self.EBREAKS.items():
             with self.subTest(insn=name):
-                with self.assertRaisesRegex(exceptions.EmulationError, "SigTRAP"):
+                with self.assertRaisesRegex(
+                    exceptions.EmulationExecExceptionFailure, "SigTRAP"
+                ) as raised:
                     self.run_code(emulators.AngrEmulator, self.ARCHS[0], insn)
+                self.assertEqual(raised.exception.pc, 0x1000 + len(self.ADDI))
+
+
+class AngrSignalTests(unittest.TestCase):
+    """angr fails as an instruction signals, with the exception class and pc
+    the other emulators give, even when an exit point follows it directly.
+    A syscall whose number is symbolic fails with a SmallWorld exception."""
+
+    CODE = 0x1000
+
+    def _run(self, arch, before, instruction, setup=None):
+        platform = platforms.Platform(arch, platforms.Byteorder.LITTLE)
+        emu = emulators.AngrEmulator(platform)
+        emu.map_memory(self.CODE, 0x1000)
+        emu.write_code(self.CODE, before + instruction)
+        emu.write_register("pc", self.CODE)
+        if setup is not None:
+            setup(emu)
+        emu.add_exit_point(self.CODE + len(before) + len(instruction))
+        emu.run()
+
+    def test_signals(self):
+        nop = bytes.fromhex("90")
+        aarch64_nop = bytes.fromhex("1f2003d5")
+        for name, arch, before, instruction, expected in (
+            (
+                "int3",
+                platforms.Architecture.X86_64,
+                nop,
+                bytes.fromhex("cc"),
+                exceptions.EmulationExecExceptionFailure,
+            ),
+            (
+                "brk",
+                platforms.Architecture.AARCH64,
+                aarch64_nop,
+                bytes.fromhex("000020d4"),
+                exceptions.EmulationExecExceptionFailure,
+            ),
+            (
+                "udf",
+                platforms.Architecture.AARCH64,
+                aarch64_nop,
+                bytes.fromhex("00000000"),
+                exceptions.EmulationExecInvalidFailure,
+            ),
+        ):
+            with self.subTest(name):
+                with self.assertRaises(exceptions.EmulationError) as raised:
+                    self._run(arch, before, instruction)
+                self.assertIs(type(raised.exception), expected)
+                self.assertEqual(raised.exception.pc, self.CODE + len(before))
+
+    def test_symbolic_syscall_number(self):
+        def label_rax(emu):
+            emu.write_register_label("rax", "number")
+
+        with self.assertRaises(exceptions.SymbolicValueError):
+            self._run(
+                platforms.Architecture.X86_64,
+                bytes.fromhex("90"),
+                # syscall; nop. angr stops at an exit point directly after a
+                # syscall without running it.
+                bytes.fromhex("0f05" "90"),
+                label_rax,
+            )
 
 
 class RiscVFPArgFallbackTests(unittest.TestCase):

@@ -1622,7 +1622,7 @@ class AngrEmulator(
 
         self.mgr.step(
             num_inst=num_inst,
-            successor_func=self.machdef.successors,
+            successor_func=self._successors,
             thumb=self.machdef.is_thumb,
         )
 
@@ -1697,6 +1697,29 @@ class AngrEmulator(
         # Stop if we're out of active states
         if len(self.mgr.active) == 0:
             raise exceptions.EmulationStop()
+
+    def _successors(self, state: angr.SimState, **kwargs) -> typing.Any:
+        """The machine definition's successors, failing on a signal.
+
+        A block that ends in a signal, such as a trap or an illegal
+        instruction, has a successor that angr only fails to run on the next
+        step, with a generic error, and never runs if it's at an exit point
+        or out of bounds. Fail as the instruction signals instead, as the
+        other emulators do.
+        """
+        successors = self.machdef.successors(state, **kwargs)
+        for successor in successors.successors:
+            jumpkind = successor.history.jumpkind
+            if not jumpkind.startswith("Ijk_Sig"):
+                continue
+            # The instruction that ended the block.
+            source = successor.solver.eval_one(successor.history.jump_source)
+            pc = typing.cast(int, self.machdef.pc_from_engine(successor, source))
+            message = f"Instruction at {pc:#x} raised {jumpkind}"
+            if jumpkind == "Ijk_SigILL":
+                raise exceptions.EmulationExecInvalidFailure(message, pc, None)
+            raise exceptions.EmulationExecExceptionFailure(message, pc)
+        return successors
 
     def step_instruction(self) -> None:
         self._step(True)
