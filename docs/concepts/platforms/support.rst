@@ -215,12 +215,10 @@ p-code, so both compute the same wrong value without raising an error:
 These are bugs in Ghidra's LoongArch sleigh; LoongArch64's ``rotr.w``,
 ``bstrins.w`` and ``bytepick.w`` lift the same way.
 
-angr's p-code engine has two bugs of its own that affect LoongArch32, as they
-do its other p-code ISAs; Ghidra computes both correctly. It reads a register
+angr's p-code engine has a bug of its own that affects LoongArch32, as it
+does its other p-code ISAs; Ghidra computes it correctly. It reads a register
 operand that starts partway into a register from the register's start, so
 ``revb.2h`` gives ``0x44444444`` for ``0x11223344`` instead of ``0x22114433``.
-It computes signed remainders as unsigned, so ``mod.w`` of -7 by 2 gives 1
-instead of -1.
 
 The test suite assembles LoongArch32 with zig. zig has no LoongArch32 libc, and
 its LLVM has no 32-bit LoongArch CPU model to compile C for, so the tests are
@@ -934,12 +932,9 @@ Some V850 instructions do not run, or run wrongly:
   leaves ``pc`` and ``PSW`` unchanged when run, and stops with "Path diverged"
   when stepped. Their p-code branches within the instruction, which angr's
   p-code engine does not handle. Ghidra runs them correctly.
-- angr's p-code engine computes signed division and remainder as unsigned, so
-  ``div``, the three-operand ``divh`` and ``divq`` give wrong results on angr
-  when an operand is negative: ``div`` of -7 by 3 gives ``0x55555553``,
-  remainder 0, instead of -2, remainder -1. It also reads a register operand
-  that starts partway into a register from the register's start. Both affect
-  angr's other p-code ISAs too; Ghidra gets both right.
+- angr's p-code engine reads a register operand that starts partway into a
+  register from the register's start. This affects angr's other p-code ISAs
+  too; Ghidra gets it right.
 - ``trap`` stops ``GhidraSymbolicEmulator`` with a Z3 sort-mismatch error, after
   ``EIPC``, ``EIPSW`` and ``EIIC`` have been written, and before ``pc``
   changes. Ghidra's symbolic extension, SymZ3, returns the whole of a p-code

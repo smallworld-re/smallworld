@@ -6146,6 +6146,75 @@ class RiscVInstructionTests(unittest.TestCase):
                     self.run_code(emulators.AngrEmulator, self.ARCHS[0], insn)
 
 
+class AngrPcodeSignedDivideTests(unittest.TestCase):
+    """angr's p-code engine divides signed instructions signed: angr's own
+    INT_SDIV and INT_SREM are unsigned."""
+
+    # (dividend, divisor, quotient, remainder): C's truncating division.
+    CASES = (
+        (-7, 2, -3, -1),
+        (7, -2, -3, 1),
+        (-7, -2, 3, -1),
+        (7, 2, 3, 1),
+        (-(1 << 31), -1, -(1 << 31), 0),
+    )
+    M = 0xFFFFFFFF
+
+    # div a0,a1,a2; rem a3,a1,a2
+    RISCV = struct.pack("<2I", 0x02C5C533, 0x02C5E6B3), "a0", "a3"
+    # div.w $a0,$a1,$a2; mod.w $a3,$a1,$a2
+    LOONGARCH = struct.pack("<2I", 0x002018A4, 0x002098A7), "a0", "a3"
+
+    def _emulator(self, arch, code):
+        platform = platforms.Platform(arch, platforms.Byteorder.LITTLE)
+        emu = emulators.AngrEmulator(platform)
+        emu.map_memory(0x1000, 0x1000)
+        emu.write_code(0x1000, code)
+        emu.write_register("pc", 0x1000)
+        emu.add_exit_point(0x1000 + len(code))
+        return emu
+
+    def _run(self, emu):
+        try:
+            emu.run()
+        except exceptions.EmulationStop:
+            pass
+
+    def test_concrete(self):
+        for arch, (code, quotient, remainder) in (
+            (platforms.Architecture.RISCV32, self.RISCV),
+            (platforms.Architecture.LOONGARCH32, self.LOONGARCH),
+        ):
+            for a, b, q, r in self.CASES:
+                with self.subTest(arch=arch.name, a=a, b=b):
+                    emu = self._emulator(arch, code)
+                    emu.write_register("a1", a & self.M)
+                    emu.write_register("a2", b & self.M)
+                    self._run(emu)
+                    self.assertEqual(emu.read_register(quotient), q & self.M)
+                    self.assertEqual(emu.read_register(remainder), r & self.M)
+
+    def test_symbolic(self):
+        import claripy
+
+        code, quotient, remainder = self.RISCV
+        emu = self._emulator(platforms.Architecture.RISCV32, code)
+        emu.write_register("a1", -7 & self.M)
+        emu.write_register_label("a1", "dividend")
+        emu.write_register("a2", 2)
+        self._run(emu)
+        dividend = emu.read_register_symbolic("a1")
+        solver = claripy.Solver()
+        constraint = [dividend == -7 & self.M]
+        for name, expected in ((quotient, -3), (remainder, -1)):
+            value = emu.read_register_symbolic(name)
+            self.assertTrue(value.symbolic)
+            self.assertEqual(
+                solver.eval(value, 2, extra_constraints=constraint),
+                (expected & self.M,),
+            )
+
+
 class RiscVFPArgFallbackTests(unittest.TestCase):
     """A RiscV floating-point argument with no FP register left goes in
     integer registers while any are free, as riscv64-linux-gnu-gcc passes
