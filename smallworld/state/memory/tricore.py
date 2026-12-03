@@ -1,4 +1,5 @@
 from ... import platforms
+from ...platforms.defs.tricore import tricore_csa_address
 from .. import state
 from . import memory
 
@@ -74,7 +75,7 @@ class TriCoreContextSaveArea(memory.Memory):
     @staticmethod
     def address_of(link: int) -> int:
         """The address of the CSA block that ``link`` names."""
-        return ((link & 0xF0000) << 12) | ((link & 0xFFFF) << 6)
+        return tricore_csa_address(link)
 
     @property
     def fcx(self) -> int:

@@ -1,5 +1,8 @@
+import typing
+
 import capstone
 
+from ... import exceptions
 from ..platforms import Architecture, Byteorder
 from .platformdef import PlatformDef, RegisterAliasDef, RegisterDef
 
@@ -29,6 +32,96 @@ TRICORE_CONTEXT_REGISTERS = (
     "icr",
     "syscon",
 )
+
+# The upper context, in the order `call` stores it to a CSA block.
+TRICORE_UPPER_CONTEXT = (
+    "pcxi",
+    "psw",
+    "a10",
+    "a11",
+    "d8",
+    "d9",
+    "d10",
+    "d11",
+    "a12",
+    "a13",
+    "a14",
+    "a15",
+    "d12",
+    "d13",
+    "d14",
+    "d15",
+)
+
+# A context link (FCX, LCX and PCXI's low bits) holds a CSA block's address
+# bits 31:28 in bits 19:16 and its bits 21:6 in bits 15:0.
+TRICORE_CSA_LINK_MASK = 0xFFFFF
+
+# PCXI's upper-context bit, for TriCore 1.6. `ret` traps if it's clear.
+TRICORE_PCXI_UL = 1 << 20
+
+# `ret` keeps PSW bits 25:24 rather than restore them.
+TRICORE_PSW_KEPT_BY_RET = 0x03000000
+
+
+def tricore_csa_address(link: int) -> int:
+    """The address of the CSA block that a context link names."""
+    return ((link & 0xF0000) << 12) | ((link & 0xFFFF) << 6)
+
+
+def tricore_return_address(emulator: typing.Any, pop: bool = False) -> int:
+    """Read the return address a TriCore `call` left, or return as `ret` does.
+
+    `call` leaves the return address in A11 and saves the caller's upper
+    context to the CSA block that PCXI then names. With ``pop``, this also
+    does the rest of `ret`: it restores the upper context from that block
+    (including A11 and PCXI, but not PSW bits 25:24) and puts the block back
+    on the free list. A function hook that returns without it leaves the
+    caller's context saved, and the caller's own `ret` then returns to the
+    hook's return address a second time.
+
+    This assumes the function was reached by `call`, `calla` or `calli`, not
+    by `fcall`, which saves only A11, to the stack.
+
+    Arguments:
+        emulator: The emulator to read from.
+        pop: Whether to also restore the caller's context, as `ret` does.
+
+    Returns:
+        The return address.
+
+    Raises:
+        EmulationExecExceptionFailure: If ``pop`` and there is no saved upper
+            context to restore, where `ret` would trap.
+    """
+    ret = emulator.read_register("a11") & ~1
+    if not pop:
+        return ret
+
+    pcxi = emulator.read_register("pcxi")
+    pc = emulator.read_register("pc")
+    if not pcxi & TRICORE_CSA_LINK_MASK:
+        raise exceptions.EmulationExecExceptionFailure(
+            "TriCore context list underflow: PCXI is zero", pc
+        )
+    if not pcxi & TRICORE_PCXI_UL:
+        raise exceptions.EmulationExecExceptionFailure(
+            "TriCore context type error: PCXI names a lower context", pc
+        )
+    address = tricore_csa_address(pcxi)
+    block = emulator.read_memory(address, 4 * len(TRICORE_UPPER_CONTEXT))
+    fcx = emulator.read_register("fcx")
+    emulator.write_memory(address, fcx.to_bytes(4, "little"))
+    emulator.write_register("fcx", pcxi & TRICORE_CSA_LINK_MASK)
+
+    psw = emulator.read_register("psw")
+    for i, name in enumerate(TRICORE_UPPER_CONTEXT):
+        value = int.from_bytes(block[4 * i : 4 * i + 4], "little")
+        if name == "psw":
+            value = (value & ~TRICORE_PSW_KEPT_BY_RET) | (psw & TRICORE_PSW_KEPT_BY_RET)
+        emulator.write_register(name, value)
+    return ret
+
 
 # SmallWorld uses both `ra` and `lr` names for the same architectural A11
 # register. Keep the alias mapping centralized so every engine exposes the same

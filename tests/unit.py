@@ -6069,6 +6069,57 @@ class TriCoreContextSaveAreaTests(unittest.TestCase):
     def test_ghidra_call_saves_to_csa(self):
         self.call_and_return(emulators.GhidraEmulator)
 
+    def model_returns_as_ret(self, emulator_class):
+        # mov d2,0; mov d3,0; mov d8,0x1111; call f; nop
+        # f: mov d8,0x2222; call m; call m; add d2,1; ret
+        code = bytes.fromhex(
+            "3b0000203b0000303b1011816d0003000000"
+            "3b2022826d00f5076d00f307c2120090"
+        )
+        platform = self.platform
+
+        class Counter(state.models.Model):
+            name = "counter"
+            platform = self.platform
+            abi = platforms.ABI.NONE
+
+            def model(self, emulator):
+                emulator.write_register("d3", emulator.read_register("d3") + 1)
+
+        machine = state.Machine()
+        cpu = state.cpus.CPU.for_platform(platform)
+        machine.add(cpu)
+        machine.add(state.memory.code.Executable.from_bytes(code, address=0x1000))
+        machine.add(Counter(0x2000))
+        csa = state.memory.TriCoreContextSaveArea(0x8000, 0x1000)
+        machine.add(csa)
+        csa.set_registers(cpu)
+        cpu.pc.set(0x1000)
+        cpu.sp.set(0x7000)
+        cpu.psw.set(0xB80)
+        cpu.icr.set(0)
+        emu = emulator_class(platform)
+        emu.add_exit_point(0x1010)
+        machine.emulate(emu)
+
+        # Both modeled calls returned to the next instruction, and f's tail
+        # and ret ran once each.
+        self.assertEqual(emu.read_register("d3"), 2)
+        self.assertEqual(emu.read_register("d2"), 1)
+        self.assertEqual(emu.read_register("d8"), 0x1111)
+        self.assertEqual(emu.read_register("sp"), 0x7000)
+        self.assertEqual(emu.read_register("fcx"), csa.fcx)
+        self.assertEqual(emu.read_register("pcxi"), 0)
+
+    def test_angr_model_returns_as_ret(self):
+        self.model_returns_as_ret(emulators.AngrEmulator)
+
+    def test_ghidra_model_returns_as_ret(self):
+        self.model_returns_as_ret(emulators.GhidraEmulator)
+
+    def test_unicorn_model_returns_as_ret(self):
+        self.model_returns_as_ret(emulators.UnicornEmulator)
+
     def test_angr_call_without_csa(self):
         # call; the free list is empty.
         code = bytes.fromhex("6d000200" "0000")

@@ -7,51 +7,21 @@ from .... import exceptions
 from ....platforms import Architecture, Byteorder
 from ....platforms.defs.tricore import (
     TRICORE_CONTEXT_REGISTERS,
+    TRICORE_CSA_LINK_MASK,
     TRICORE_INTEGER_ARGUMENT_REGISTERS,
+    TRICORE_PCXI_UL,
     TRICORE_POINTER_ARGUMENT_REGISTERS,
     TRICORE_PROGRAM_COUNTER_REGISTER,
+    TRICORE_PSW_KEPT_BY_RET,
     TRICORE_REGISTER_ALIASES,
     TRICORE_RETURN_ADDRESS_REGISTER,
     TRICORE_RETURN_VALUE_REGISTER,
     TRICORE_STATUS_REGISTER,
+    TRICORE_UPPER_CONTEXT,
+    tricore_csa_address,
 )
 from .machdef import GhidraMachineDef, PcodeEngine
 from .pcode_rewrite import pcode_arch
-
-# The upper context, in the order `call` stores it to a context save area
-# block.
-_UPPER_CONTEXT = (
-    "pcxi",
-    "psw",
-    "a10",
-    "a11",
-    "d8",
-    "d9",
-    "d10",
-    "d11",
-    "a12",
-    "a13",
-    "a14",
-    "a15",
-    "d12",
-    "d13",
-    "d14",
-    "d15",
-)
-
-# A context link (FCX, LCX and PCXI's low bits) holds a block's address
-# bits 31:28 in bits 19:16 and its bits 21:6 in bits 15:0.
-_LINK_MASK = 0xFFFFF
-
-# PCXI's upper-context bit, for TriCore 1.6. `ret` traps if it's clear.
-_PCXI_UL = 1 << 20
-
-# `ret` keeps PSW bits 25:24 rather than restore them.
-_PSW_KEPT_BY_RET = 0x03000000
-
-
-def _block_address(link: int) -> int:
-    return ((link & 0xF0000) << 12) | ((link & 0xFFFF) << 6)
 
 
 class TriCoreEnginePcode(PcodeEngine):
@@ -75,89 +45,90 @@ class TriCoreEnginePcode(PcodeEngine):
         assert op is not None
         name = op.inputs[0].getUserDefinedOpName()
         if name == "saveCallerState":
-            self._save_upper_context()
+            _save_upper_context(self.state, self.state.scratch.ins_addr)
         elif name == "restoreCallerState":
-            self._restore_upper_context()
+            _restore_upper_context(self.state, self.state.scratch.ins_addr)
         else:
             super()._execute_callother()
 
-    def _pc(self) -> int:
-        return self.state.scratch.ins_addr
 
-    def _register(self, name: str) -> claripy.ast.BV:
-        return getattr(self.state.regs, name)
-
-    def _concrete_link(self, name: str, mask: int = _LINK_MASK) -> int:
-        # Only the link (and, for PCXI, the UL bit) must be concrete; PCXI's
-        # priority and interrupt-enable bits come from ICR, which may not be.
-        values = self.state.solver.eval_upto(self._register(name) & mask, 2)
-        if len(values) != 1:
-            raise exceptions.EmulationExecFailure(
-                f"TriCore {name} is not set; set up a context save area "
-                "(TriCoreContextSaveArea) for code that calls functions",
-                self._pc(),
-            )
-        return values[0]
-
-    def _concrete_if_possible(self, value: claripy.ast.BV) -> claripy.ast.BV:
-        values = self.state.solver.eval_upto(value, 2)
-        return claripy.BVV(values[0], 32) if len(values) == 1 else value
-
-    def _save_upper_context(self) -> None:
-        fcx = self._concrete_link("fcx")
-        if not fcx & _LINK_MASK:
-            raise exceptions.EmulationExecExceptionFailure(
-                "TriCore free context list underflow: FCX is zero", self._pc()
-            )
-        address = _block_address(fcx)
-        new_fcx = self.state.memory.load(address, 4, endness="Iend_LE")
-        for i, name in enumerate(_UPPER_CONTEXT):
-            self.state.memory.store(
-                address + 4 * i, self._register(name), endness="Iend_LE"
-            )
-
-        # PCXI links the saved block, and records the interrupted priority
-        # (ICR.CCPN) and interrupt enable (ICR.IE).
-        icr = self._register("icr")
-        self.state.regs.pcxi = (
-            ((icr & 0xFF) << 22)
-            | (((icr >> 15) & 1) << 21)
-            | _PCXI_UL
-            | (fcx & _LINK_MASK)
+def _concrete_link(
+    state: angr.SimState, name: str, pc: int, mask: int = TRICORE_CSA_LINK_MASK
+) -> int:
+    # Only the link (and, for PCXI, the UL bit) must be concrete; PCXI's
+    # priority and interrupt-enable bits come from ICR, which may not be.
+    values = state.solver.eval_upto(getattr(state.regs, name) & mask, 2)
+    if len(values) != 1:
+        raise exceptions.EmulationExecFailure(
+            f"TriCore {name} is not set; set up a context save area "
+            "(TriCoreContextSaveArea) for code that calls functions",
+            pc,
         )
-        # FCX's bits above the link read as zero.
-        self.state.regs.fcx = self._concrete_if_possible(new_fcx & _LINK_MASK)
+    return values[0]
 
-        lcx = self.state.solver.eval_upto(self._register("lcx") & _LINK_MASK, 2)
-        if lcx == [fcx]:
-            raise exceptions.EmulationExecExceptionFailure(
-                "TriCore free context list depleted: FCX reached LCX", self._pc()
-            )
 
-    def _restore_upper_context(self) -> None:
-        pcxi = self._concrete_link("pcxi", _LINK_MASK | _PCXI_UL)
-        if not pcxi & _LINK_MASK:
-            raise exceptions.EmulationExecExceptionFailure(
-                "TriCore context list underflow: PCXI is zero", self._pc()
-            )
-        if not pcxi & _PCXI_UL:
-            raise exceptions.EmulationExecExceptionFailure(
-                "TriCore context type error: PCXI names a lower context",
-                self._pc(),
-            )
-        address = _block_address(pcxi)
-        saved = [
-            self.state.memory.load(address + 4 * i, 4, endness="Iend_LE")
-            for i in range(len(_UPPER_CONTEXT))
-        ]
-        self.state.memory.store(address, self._register("fcx"), endness="Iend_LE")
-        self.state.regs.fcx = claripy.BVV(pcxi & _LINK_MASK, 32)
+def _concrete_if_possible(
+    state: angr.SimState, value: claripy.ast.BV
+) -> claripy.ast.BV:
+    values = state.solver.eval_upto(value, 2)
+    return claripy.BVV(values[0], 32) if len(values) == 1 else value
 
-        for name, value in zip(_UPPER_CONTEXT, saved):
-            if name == "psw":
-                psw = self._register("psw")
-                value = (value & ~_PSW_KEPT_BY_RET) | (psw & _PSW_KEPT_BY_RET)
-            setattr(self.state.regs, name, value)
+
+def _save_upper_context(state: angr.SimState, pc: int) -> None:
+    fcx = _concrete_link(state, "fcx", pc)
+    if not fcx & TRICORE_CSA_LINK_MASK:
+        raise exceptions.EmulationExecExceptionFailure(
+            "TriCore free context list underflow: FCX is zero", pc
+        )
+    address = tricore_csa_address(fcx)
+    new_fcx = state.memory.load(address, 4, endness="Iend_LE")
+    for i, name in enumerate(TRICORE_UPPER_CONTEXT):
+        state.memory.store(
+            address + 4 * i, getattr(state.regs, name), endness="Iend_LE"
+        )
+
+    # PCXI links the saved block, and records the interrupted priority
+    # (ICR.CCPN) and interrupt enable (ICR.IE).
+    icr = state.regs.icr
+    state.regs.pcxi = (
+        ((icr & 0xFF) << 22)
+        | (((icr >> 15) & 1) << 21)
+        | TRICORE_PCXI_UL
+        | (fcx & TRICORE_CSA_LINK_MASK)
+    )
+    # FCX's bits above the link read as zero.
+    state.regs.fcx = _concrete_if_possible(state, new_fcx & TRICORE_CSA_LINK_MASK)
+
+    lcx = state.solver.eval_upto(state.regs.lcx & TRICORE_CSA_LINK_MASK, 2)
+    if lcx == [fcx]:
+        raise exceptions.EmulationExecExceptionFailure(
+            "TriCore free context list depleted: FCX reached LCX", pc
+        )
+
+
+def _restore_upper_context(state: angr.SimState, pc: int) -> None:
+    pcxi = _concrete_link(state, "pcxi", pc, TRICORE_CSA_LINK_MASK | TRICORE_PCXI_UL)
+    if not pcxi & TRICORE_CSA_LINK_MASK:
+        raise exceptions.EmulationExecExceptionFailure(
+            "TriCore context list underflow: PCXI is zero", pc
+        )
+    if not pcxi & TRICORE_PCXI_UL:
+        raise exceptions.EmulationExecExceptionFailure(
+            "TriCore context type error: PCXI names a lower context", pc
+        )
+    address = tricore_csa_address(pcxi)
+    saved = [
+        state.memory.load(address + 4 * i, 4, endness="Iend_LE")
+        for i in range(len(TRICORE_UPPER_CONTEXT))
+    ]
+    state.memory.store(address, state.regs.fcx, endness="Iend_LE")
+    state.regs.fcx = claripy.BVV(pcxi & TRICORE_CSA_LINK_MASK, 32)
+
+    for name, value in zip(TRICORE_UPPER_CONTEXT, saved):
+        if name == "psw":
+            psw = state.regs.psw
+            value = (value & ~TRICORE_PSW_KEPT_BY_RET) | (psw & TRICORE_PSW_KEPT_BY_RET)
+        setattr(state.regs, name, value)
 
 
 class TriCoreMachineDef(GhidraMachineDef):
@@ -173,6 +144,18 @@ class TriCoreMachineDef(GhidraMachineDef):
         TRICORE_STATUS_REGISTER: TRICORE_STATUS_REGISTER,
         **{name: name for name in TRICORE_CONTEXT_REGISTERS},
     }
+
+    def function_return_address(self, emulator: typing.Any) -> typing.Optional[int]:
+        # Return as `ret` does: to A11, restoring the caller's upper context
+        # from the CSA. angr's calling convention would only jump to A11.
+        state = emulator.state
+        ret = state.solver.eval_upto(state.regs.a11 & ~1, 2)
+        if len(ret) != 1:
+            raise exceptions.EmulationExecFailure(
+                "TriCore return address (a11) is symbolic", state.addr
+            )
+        _restore_upper_context(state, state.addr)
+        return ret[0]
 
 
 class SimCCTriCore(angr.calling_conventions.SimCC):

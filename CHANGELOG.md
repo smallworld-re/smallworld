@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the callee's `sp`, `a12`-`a15`, `d8`-`d15` and PSW. A `call` with an empty
   free list, or a `ret` with no saved context, now raises instead of carrying
   on, so code that calls functions needs a `TriCoreContextSaveArea`.
+- A TriCore `Model` returns as `ret` does, on every emulator: it restores the
+  caller's upper context from the context save area and frees the block.
+  Before, it only jumped to `a11`, so the caller's own `ret` returned to the
+  model's return address again and ran the caller's code after the modeled
+  call twice. PANDA's guess at the return address, which stepped over a call
+  instruction at `a11`, is gone; a model's `ra` is now the address after the
+  call on every emulator.
 - `GhidraSymbolicEmulator` no longer treats a p-code `STORE` into the
   register space as a memory write, which reported it as an unmapped write or
   ran memory hooks on it.
