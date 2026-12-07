@@ -42,6 +42,7 @@ powerpc32-vle,      **Yes**,    No,         No Support, No,         No Support
 powerpc64,          **Yes**,    **Yes**,    **Yes**,    No,         **Yes**
 riscv32,            **Yes**,    **Yes**,    No,         No,         **Yes**
 riscv64,            **Yes**,    **Yes**,    No Support, No,         **Yes**
+sparc32,            **Yes**,    **Yes**,    No,         No Support, **Yes**
 superh-sh1,         **Yes**,    **Yes**,    No,         No,         No Support
 superh-sh2,         **Yes**,    **Yes**,    No,         No,         No Support
 superh-sh2a-fpu,    **Yes**,    **Yes**,    **Yes**,    **Yes**,    No Support

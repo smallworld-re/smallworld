@@ -38,6 +38,7 @@ from . import (
     powerpc64,
     riscv32,
     riscv64,
+    sparc32,
 )
 from .defaultmmio import (
     NullMemoryMappedModel,
@@ -96,4 +97,5 @@ __all__ = __model__ + [
     "powerpc64",
     "riscv32",
     "riscv64",
+    "sparc32",
 ]

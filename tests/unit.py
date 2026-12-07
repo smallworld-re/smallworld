@@ -243,6 +243,7 @@ from smallworld.state.models.powerpc.systemv.systemv import (
 from smallworld.state.models.returnconstant import ReturnConstant
 from smallworld.state.models.riscv32.systemv.systemv import RiscV32SysVCallingContext
 from smallworld.state.models.riscv64.systemv.systemv import RiscV64SysVCallingContext
+from smallworld.state.models.sparc32.systemv.systemv import SPARC32SysVCallingContext
 from smallworld.state.models.tls import (
     RELOCATED_TLS_MODULE,
     TlsArenaBorrower,
@@ -1077,6 +1078,7 @@ UNIT_TEST_PLATFORMS = {
     "armv8m": (platforms.Architecture.ARM_V8M, platforms.Byteorder.LITTLE),
     "armv8r": (platforms.Architecture.ARM_V8R, platforms.Byteorder.LITTLE),
     "armv8rbe": (platforms.Architecture.ARM_V8R, platforms.Byteorder.BIG),
+    "sparc32": (platforms.Architecture.SPARC32, platforms.Byteorder.BIG),
 }
 
 
@@ -2348,6 +2350,7 @@ os._exit(1)
                 "ppcvle",
                 "riscv32",
                 "riscv64",
+                "sparc32",
                 "v850",
                 "x86_16",
                 "xtensa",
@@ -2570,6 +2573,486 @@ class GhidraMachdefLanguageIdTests(unittest.TestCase):
 
         # Guard against the loop silently skipping everything.
         self.assertGreater(checked, 0, msg="no concrete machine defs found")
+
+
+SPARC32_PLATFORM = platforms.Platform(
+    platforms.Architecture.SPARC32, platforms.Byteorder.BIG
+)
+
+
+def _sparc32_add(rd, rs1, rs2):
+    """Encode `add %rs1, %rs2, %rd` (register numbers, %i0 = 24)."""
+    return (2 << 30) | (rd << 25) | (rs1 << 14) | rs2
+
+
+class _SPARC32SetO0(state.models.sparc32.SPARC32Model):
+    """Sets %o0 and returns; runs in the caller's register window."""
+
+    name = "sparc32_unit_test_set_o0"
+    platform = SPARC32_PLATFORM
+    abi = platforms.ABI.NONE
+
+    def model(self, emulator):
+        emulator.write_register("o0", 0x99)
+
+
+class UnicornSPARCPatchTests(unittest.TestCase):
+    """Unicorn SPARC32 needs SmallWorld's translator patches, which upstream
+    Unicorn (and its PyPI wheel) lacks."""
+
+    def test_bundled_unicorn_has_fixes(self):
+        from smallworld.emulators.unicorn.machdefs import sparc
+
+        self.assertTrue(sparc.unicorn_has_sparc_fixes())
+
+    def test_unpatched_unicorn_is_refused(self):
+        from smallworld.emulators.unicorn.machdefs import sparc
+
+        with mock.patch.object(sparc, "unicorn_has_sparc_fixes", return_value=False):
+            with self.assertRaisesRegex(
+                exceptions.ConfigurationError, "unicorn-sparc-dynamic-npc-hook"
+            ):
+                emulators.UnicornEmulator(SPARC32_PLATFORM)
+
+
+class SPARC32Tests(unittest.TestCase):
+    """SPARC register windows and returns behave alike on every backend.
+
+    The program calls a function that opens a register window, writes a
+    local, computes its result in %i0 and returns through `ret; restore`.
+    The caller's %l and %i registers must come back unchanged, and the
+    result must arrive in the caller's %o0.  The checks cover the faults
+    each backend needs worked around:
+
+    - Unicorn 2.1.4 sent every jmpl-based return (`ret`, `retl`) to
+      address 1 while a code hook was installed (fixed by
+      nix/patches/unicorn-sparc-dynamic-npc-hook.patch);
+    - Ghidra's `save`/`restore` lose %l2 and %l7, and skip the window copy
+      unless DECOMPILE_MODE is 0;
+    - angr turns the p-code Ghidra emits after a `call` into a second
+      successor.
+    """
+
+    ENTRY = 0x1000
+    EXIT = 0x1008
+    MODEL = 0x2000
+    CODE = {
+        0x1000: 0x40000004,  # call 0x1010
+        0x1004: 0x01000000,  # nop (delay slot)
+        0x1008: 0x01000000,  # exit point
+        0x1010: 0x9DE3BFA0,  # save %sp, -96, %sp
+        0x1014: 0xA4102007,  # mov 7, %l2
+        0x1018: _sparc32_add(24, 24, 24),  # add %i0, %i0, %i0
+        0x101C: 0x81C7E008,  # ret
+        0x1020: 0x81E80000,  # restore (delay slot)
+    }
+    INITIAL = {
+        "o0": 0x15,
+        "l2": 0x22,
+        "l3": 0x33,
+        "l6": 0x66,
+        "l7": 0x77,
+        "i0": 0x44,
+        "sp": 0x8000,
+    }
+    EXPECTED = {
+        "o0": 0x2A,
+        "l2": 0x22,
+        "l3": 0x33,
+        "l6": 0x66,
+        "l7": 0x77,
+        "i0": 0x44,
+        "sp": 0x8000,
+        "pc": 0x1008,
+    }
+
+    def _image(self, code):
+        image = bytearray(max(code) + 4 - self.ENTRY)
+        for address, word in code.items():
+            offset = address - self.ENTRY
+            image[offset : offset + 4] = struct.pack(">I", word)
+        return bytes(image)
+
+    def _load(self, emu, code):
+        emu.map_memory(self.ENTRY, 0x1000)
+        emu.write_code(self.ENTRY, self._image(code))
+        # Stack below %sp only.  Ghidra keeps its register-window bank at
+        # 0x8000 in the register space; mapping RAM there once hid a bug that
+        # treated those stores as memory writes.
+        emu.map_memory(0x7000, 0x1000)
+        for name, value in self.INITIAL.items():
+            emu.write_register(name, value)
+        emu.write_register("pc", self.ENTRY)
+        emu.add_exit_point(self.EXIT)
+
+    def _run(self, emu, step):
+        if step:
+            for _ in range(20):
+                try:
+                    emu.step_instruction()
+                except exceptions.EmulationStop:
+                    return
+                if emu.read_register("pc") == self.EXIT:
+                    return
+            self.fail("did not reach the exit point")
+        else:
+            try:
+                emu.run()
+            except exceptions.EmulationStop:
+                pass
+
+    def _check_call(self, make_emulator):
+        for step in (False, True):
+            with self.subTest(step=step):
+                emu = make_emulator()
+                self._load(emu, self.CODE)
+                self._run(emu, step)
+                got = {name: emu.read_register(name) for name in self.EXPECTED}
+                self.assertEqual(
+                    {k: hex(v) for k, v in got.items()},
+                    {k: hex(v) for k, v in self.EXPECTED.items()},
+                )
+
+    def _check_model_return(self, make_emulator):
+        # A model returns to %o7 + 8, past the call and its delay slot.
+        emu = make_emulator()
+        code = {
+            0x1000: 0x40000000 | ((self.MODEL - 0x1000) >> 2),  # call MODEL
+            0x1004: 0x01000000,  # nop (delay slot)
+            0x1008: 0x01000000,  # exit point
+        }
+        self._load(emu, code)
+        _SPARC32SetO0(self.MODEL).apply(emu)
+        self._run(emu, step=False)
+        self.assertEqual(emu.read_register("pc"), self.EXIT)
+        self.assertEqual(emu.read_register("o0"), 0x99)
+
+    def test_platformdef(self):
+        pdef = platforms.PlatformDef.for_platform(SPARC32_PLATFORM)
+        self.assertEqual(pdef.registers["sp"].parent, "o6")
+        self.assertEqual(pdef.registers["fp"].parent, "i6")
+        self.assertLessEqual({"ret", "retl", "call", "ba,a"}, pdef.delay_slot_mnemonics)
+        self.assertIn("bne,a", pdef.conditional_branch_mnemonics)
+        self.assertNotIn("ba", pdef.conditional_branch_mnemonics)
+
+        md = capstone.Cs(pdef.capstone_arch, pdef.capstone_mode)
+        mnemonics = [i.mnemonic for i in md.disasm(self._image(self.CODE), self.ENTRY)]
+        self.assertEqual(
+            mnemonics,
+            ["call", "nop", "nop", "unimp", "save", "mov", "add", "ret", "restore"],
+        )
+
+    def test_unicorn_call(self):
+        self._check_call(lambda: emulators.UnicornEmulator(SPARC32_PLATFORM))
+
+    def test_unicorn_model_return(self):
+        self._check_model_return(lambda: emulators.UnicornEmulator(SPARC32_PLATFORM))
+
+    def test_angr_call(self):
+        self._check_call(lambda: emulators.AngrEmulator(SPARC32_PLATFORM))
+
+    def test_angr_model_return(self):
+        self._check_model_return(lambda: emulators.AngrEmulator(SPARC32_PLATFORM))
+
+    def test_angr_window_copy_fix(self):
+        # Without the fix, Ghidra's p-code hands back %l3's value for %l2
+        # and %l6's for %l7; make sure the test above would catch that.
+        from smallworld.emulators.angr.machdefs import sparc as angr_sparc
+
+        emu = emulators.AngrEmulator(SPARC32_PLATFORM)
+        self._load(emu, self.CODE)
+        with mock.patch.object(angr_sparc, "_fix_window_copies", lambda irsb: None):
+            self._run(emu, step=False)
+        self.assertEqual(emu.read_register("l2"), 0x33)
+        self.assertEqual(emu.read_register("l7"), 0x66)
+
+    def test_ghidra_call(self):
+        _ensure_pyghidra_started()
+        self._check_call(lambda: emulators.GhidraEmulator(SPARC32_PLATFORM))
+
+    def test_ghidra_model_return(self):
+        _ensure_pyghidra_started()
+        self._check_model_return(lambda: emulators.GhidraEmulator(SPARC32_PLATFORM))
+
+    def test_ghidra_window_copy_fix(self):
+        _ensure_pyghidra_started()
+        emu = emulators.GhidraEmulator(SPARC32_PLATFORM)
+        self._load(emu, self.CODE)
+        with mock.patch.object(type(emu.machdef), "fixes_pcode", False):
+            self._run(emu, step=False)
+        self.assertEqual(emu.read_register("l2"), 0x33)
+        self.assertEqual(emu.read_register("l7"), 0x66)
+
+
+def _sparc32_op3(rd, op3, rs1, imm=None, rs2=0):
+    """Encode a format-3 (op 2) instruction with an immediate or %rs2."""
+    word = (2 << 30) | (rd << 25) | (op3 << 19) | (rs1 << 14)
+    if imm is None:
+        return word | rs2
+    return word | (1 << 13) | (imm & 0x1FFF)
+
+
+_SPARC32_NOP = 0x01000000
+
+_SPARC32_CMP_G0_0 = _sparc32_op3(0, 0x14, 0, 0)  # subcc %g0, 0, %g0: sets Z
+
+
+def _sparc32_mov(imm, rd):
+    return _sparc32_op3(rd, 0x02, 0, imm)  # or %g0, imm, %rd
+
+
+def _sparc32_wr_y(rs1):
+    return _sparc32_op3(0, 0x30, rs1, 0)  # wr %rs1, 0, %y
+
+
+class SPARC32BackendDifferenceTests(unittest.TestCase):
+    """Pins where the SPARC32 backends knowingly differ (see support.rst)."""
+
+    ENTRY = 0x1000
+
+    def _load(self, emu, code, exit_point):
+        emu.map_memory(self.ENTRY, 0x1000)
+        image = bytearray(max(code) + 4 - self.ENTRY)
+        for address, word in code.items():
+            offset = address - self.ENTRY
+            image[offset : offset + 4] = struct.pack(">I", word)
+        emu.write_code(self.ENTRY, bytes(image))
+        for name in ("o0", "o1", "o2", "g1"):
+            emu.write_register(name, 0)
+        emu.write_register("pc", self.ENTRY)
+        emu.add_exit_point(exit_point)
+
+    def _emulators(self):
+        def ghidra():
+            _ensure_pyghidra_started()
+            return emulators.GhidraEmulator(SPARC32_PLATFORM)
+
+        return {
+            "unicorn": lambda: emulators.UnicornEmulator(SPARC32_PLATFORM),
+            "angr": lambda: emulators.AngrEmulator(SPARC32_PLATFORM),
+            "ghidra": ghidra,
+        }
+
+    def _run(self, emu):
+        try:
+            emu.run()
+        except exceptions.EmulationStop:
+            pass
+
+    def _step_from(self, emu, address):
+        """Step until pc is `address`, then step once more; the new pc."""
+        # angr cannot read registers before its first step.
+        if address != self.ENTRY:
+            for _ in range(8):
+                emu.step_instruction()
+                if emu.read_register("pc") == address:
+                    break
+            self.assertEqual(emu.read_register("pc"), address)
+        try:
+            emu.step_instruction()
+        except exceptions.EmulationStop:
+            pass
+        return emu.read_register("pc")
+
+    # cmp sets Z, so `bne,a` is not taken and annuls its slot at 0x100c.
+    UNTAKEN_BNE_A = {
+        0x1000: _SPARC32_CMP_G0_0,
+        0x1004: _SPARC32_NOP,
+        0x1008: 0x32800004,  # bne,a 0x1018
+        0x100C: _sparc32_mov(2, 8),  # annulled
+        0x1010: _sparc32_mov(1, 8),
+        0x1014: _SPARC32_NOP,
+        0x1018: _SPARC32_NOP,  # exit point
+    }
+    BA_A = {
+        0x1000: 0x30800003,  # ba,a 0x100c
+        0x1004: _sparc32_mov(2, 8),  # annulled
+        0x1008: _sparc32_mov(3, 8),  # skipped
+        0x100C: _sparc32_mov(1, 8),
+        0x1010: _SPARC32_NOP,
+        0x1014: _SPARC32_NOP,
+        0x1018: _SPARC32_NOP,  # exit point
+    }
+
+    def test_annulled_branch_run(self):
+        for name, make in self._emulators().items():
+            for label, code in (("bne,a", self.UNTAKEN_BNE_A), ("ba,a", self.BA_A)):
+                with self.subTest(emulator=name, branch=label):
+                    emu = make()
+                    self._load(emu, code, 0x1018)
+                    self._run(emu)
+                    self.assertEqual(emu.read_register("o0"), 1)
+
+    def test_annulled_branch_step(self):
+        # Stepping an annulled branch on Unicorn also runs the instruction
+        # after the annulled slot; angr and Ghidra stop before it.
+        expected = {
+            "unicorn": {"bne,a": (0x1014, 1), "ba,a": (0x1010, 1)},
+            "angr": {"bne,a": (0x1010, 0), "ba,a": (0x100C, 0)},
+            "ghidra": {"bne,a": (0x1010, 0), "ba,a": (0x100C, 0)},
+        }
+        for name, make in self._emulators().items():
+            for label, code, branch in (
+                ("bne,a", self.UNTAKEN_BNE_A, 0x1008),
+                ("ba,a", self.BA_A, 0x1000),
+            ):
+                with self.subTest(emulator=name, branch=label):
+                    emu = make()
+                    self._load(emu, code, 0x1018)
+                    pc = self._step_from(emu, branch)
+                    self.assertEqual(
+                        (pc, emu.read_register("o0")), expected[name][label]
+                    )
+
+    MULSCC = {
+        0x1000: _SPARC32_CMP_G0_0,
+        0x1004: _sparc32_wr_y(0),  # Y = 0: the low bit is clear
+        0x1008: _SPARC32_NOP,
+        0x100C: _SPARC32_NOP,
+        0x1010: _SPARC32_NOP,
+        0x1014: _sparc32_mov(5, 8),
+        0x1018: _sparc32_mov(3, 9),
+        0x101C: _sparc32_op3(10, 0x24, 8, rs2=9),  # mulscc %o0, %o1, %o2
+        0x1020: _SPARC32_NOP,
+        0x1024: _SPARC32_NOP,  # exit point
+    }
+
+    def test_mulscc(self):
+        for name, make in self._emulators().items():
+            for step in (False, True):
+                with self.subTest(emulator=name, step=step):
+                    emu = make()
+                    self._load(emu, self.MULSCC, 0x1024)
+                    if name == "angr":
+                        # Refused at the mulscc, after the code before it.
+                        with self.assertRaises(
+                            exceptions.EmulationExecInvalidFailure
+                        ) as ctx:
+                            if step:
+                                for _ in range(10):
+                                    emu.step_instruction()
+                            else:
+                                emu.run()
+                        self.assertEqual(ctx.exception.pc, 0x101C)
+                        self.assertIn("mulscc", ctx.exception.args[0])
+                        self.assertEqual(emu.read_register("o1"), 3)
+                    else:
+                        if step:
+                            self._step_from(emu, 0x101C)
+                        else:
+                            self._run(emu)
+                        self.assertEqual(emu.read_register("o2"), 2)
+
+    def test_divide_overflow(self):
+        # Y:0 = 0x20_00000000, divided by 16, does not fit in 32 bits.  V8
+        # saturates (Unicorn); Ghidra's sleigh truncates (angr and Ghidra).
+        code = {
+            0x1000: _sparc32_mov(0x20, 1),
+            0x1004: _sparc32_wr_y(1),
+            0x1008: _SPARC32_NOP,
+            0x100C: _SPARC32_NOP,
+            0x1010: _SPARC32_NOP,
+            0x1014: _sparc32_op3(8, 0x0E, 0, 16),  # udiv %g0, 16, %o0
+            0x1018: _sparc32_op3(9, 0x0F, 0, 16),  # sdiv %g0, 16, %o1
+            0x101C: _SPARC32_NOP,
+            0x1020: _SPARC32_NOP,  # exit point
+        }
+        expected = {
+            "unicorn": (0xFFFFFFFF, 0x7FFFFFFF),
+            "angr": (0, 0),
+            "ghidra": (0, 0),
+        }
+        for name, make in self._emulators().items():
+            with self.subTest(emulator=name):
+                emu = make()
+                self._load(emu, code, 0x1020)
+                self._run(emu)
+                self.assertEqual(
+                    (emu.read_register("o0"), emu.read_register("o1")),
+                    expected[name],
+                )
+
+    def test_npc_unsupported(self):
+        for name, make in self._emulators().items():
+            with self.subTest(emulator=name):
+                emu = make()
+                code = {self.ENTRY: _SPARC32_NOP, self.ENTRY + 4: _SPARC32_NOP}
+                self._load(emu, code, self.ENTRY + 8)
+                emu.step_instruction()  # angr reads registers only after a step
+                with self.assertRaises(exceptions.UnsupportedRegisterError):
+                    emu.read_register("npc")
+                with self.assertRaises(exceptions.UnsupportedRegisterError):
+                    emu.write_register("npc", 0x2000)
+
+    def test_symbolic_save_refused(self):
+        _ensure_pyghidra_started()
+        emu = emulators.ghidra.GhidraSymbolicEmulator(SPARC32_PLATFORM)
+        code = SPARC32Tests.CODE
+        self._load(emu, code, SPARC32Tests.EXIT)
+        emu.write_register("sp", 0x8000)
+        with self.assertRaises(exceptions.EmulationExecInvalidFailure) as ctx:
+            for _ in range(5):
+                emu.step_instruction()
+        self.assertEqual(ctx.exception.pc, 0x1010)  # save
+
+
+class SPARC32ModelTests(unittest.TestCase):
+    def test_errno(self):
+        from smallworld.state.models.errno import ErrnoResolver
+
+        resolver = ErrnoResolver.for_platform(SPARC32_PLATFORM, platforms.ABI.SYSTEMV)
+        # Generic up to ERANGE, SunOS numbering above.
+        self.assertEqual(resolver.get_label(34), "ERANGE")
+        self.assertEqual(resolver.get_label(11), "EAGAIN")
+        self.assertEqual(resolver.get_label(36), "EINPROGRESS")
+        self.assertEqual(resolver.get_label(63), "ENAMETOOLONG")
+        self.assertEqual(resolver.get_label(90), "ENOSYS")
+        self.assertEqual(resolver.get_description(90), "Function not implemented")
+
+    def test_open_flags(self):
+        from smallworld.state.models.sparc32.systemv.posix.fcntl import SPARC32SysVOpen
+
+        model = SPARC32SysVOpen(0x1000)
+        # (readable, writable, create, truncate, append)
+        self.assertEqual(model._decode_flags(0x202), (True, True, True, False, False))
+        self.assertEqual(model._decode_flags(0x401), (False, True, False, True, False))
+        self.assertEqual(model._decode_flags(0x009), (False, True, False, False, True))
+
+    def test_sigprocmask_how(self):
+        from smallworld.state.models.sparc32.systemv.posix.signal import (
+            SPARC32SysVSigprocmask,
+        )
+
+        emu = emulators.UnicornEmulator(SPARC32_PLATFORM)
+        emu.map_memory(0x4000, 0x1000)
+        newset = 0x4000
+        emu.write_memory(newset, b"\x01" + b"\0" * 127)
+        model = SPARC32SysVSigprocmask(0x1000)
+        model.allow_imprecise = True
+        for how, mask in ((1, b"\x01"), (2, b"\x00"), (4, b"\x01")):
+            with self.subTest(how=how):
+                emu.write_register("o0", how)
+                emu.write_register("o1", newset)
+                emu.write_register("o2", 0)
+                emu.write_register("o7", 0x2000)
+                model.model(emu)
+                self.assertEqual(emu.read_register("o0"), 0)
+                self.assertEqual(model.sigmask[:1], mask)
+        emu.write_register("o0", 3)
+        emu.write_register("o1", newset)
+        model.model(emu)
+        self.assertEqual(emu.read_register("o0"), 0xFFFFFFFF)
+
+    def test_v9_elf_refused(self):
+        path = pathlib.Path(__file__).parent / "rela" / "rela.sparc32.elf"
+        image = bytearray(path.read_bytes())
+        for machine in (18, 43):
+            with self.subTest(e_machine=machine):
+                image[18:20] = machine.to_bytes(2, "big")
+                with self.assertRaisesRegex(exceptions.ConfigurationError, "V8\\+/V9"):
+                    state.memory.code.Executable.from_elf(
+                        io.BytesIO(bytes(image)), platform=SPARC32_PLATFORM
+                    )
 
 
 class CoverageHarnessTests(unittest.TestCase):
@@ -3444,6 +3927,9 @@ class TritonMachdefTests(unittest.TestCase):
 
     def test_xtensa_raises_configuration_error(self):
         self._assert_rejects(platforms.Architecture.XTENSA, platforms.Byteorder.LITTLE)
+
+    def test_sparc32_raises_configuration_error(self):
+        self._assert_rejects(platforms.Architecture.SPARC32, platforms.Byteorder.BIG)
 
 
 @unittest.skipUnless(_TRITON_AVAILABLE, "triton not installed")
@@ -5465,6 +5951,66 @@ class AngrMipsRegisterMapTests(unittest.TestCase):
         self.run_test(platforms.Byteorder.LITTLE)
 
 
+class AngrPcodeBlockLimitTests(unittest.TestCase):
+    """A p-code block is lifted from at most so many bytes - 4096 (see
+    PatchedObjectFactory.block), or angr's 400 for an engine that lifts its
+    own blocks - and pypcode decodes an instruction cut off there with zeros
+    for its missing bytes.  A block ends before such an instruction instead,
+    and the next block decodes it whole."""
+
+    def _run(self, arch, byteorder, code_base, nop, store, data, expected):
+        # nops up to byte 4094, then a store that crosses byte 4096.
+        code = nop * (4094 // len(nop)) + store
+        emu = emulators.AngrEmulator(platforms.Platform(arch, byteorder))
+        emu.map_memory(code_base, 0x2000)
+        emu.map_memory(data, 0x100)
+        emu.write_code(code_base, code)
+        emu.write_register("pc", code_base)
+        emu.add_exit_point(code_base + len(code))
+        emu.run()
+        self.assertEqual(emu.read_memory(data, len(expected)), expected)
+
+    def test_m68k(self):
+        # move.l #0x12345678, (0x2000).l: 10 bytes.
+        self._run(
+            platforms.Architecture.M68K,
+            platforms.Byteorder.BIG,
+            0x10000,
+            bytes.fromhex("4e71"),
+            bytes.fromhex("23fc1234567800002000"),
+            0x2000,
+            bytes.fromhex("12345678"),
+        )
+
+    def test_msp430x(self):
+        # mov #0x1234, &0x0200: 6 bytes.
+        self._run(
+            platforms.Architecture.MSP430X,
+            platforms.Byteorder.LITTLE,
+            0x4000,
+            bytes.fromhex("0343"),
+            bytes.fromhex("b24034120002"),
+            0x0200,
+            bytes.fromhex("3412"),
+        )
+
+    def test_mcs51_lifts_its_own_blocks(self):
+        # The 8051's engine lifts blocks itself, from at most angr's 400
+        # bytes: nops up to byte 399, then `mov 0x30, #0x42` (3 bytes).
+        from smallworld.platforms.defs.mcs51 import MCS51_IDATA_BASE
+
+        code = b"\x00" * 399 + bytes.fromhex("753042")
+        emu = emulators.AngrEmulator(
+            platforms.Platform(platforms.Architecture.MCS51, platforms.Byteorder.BIG)
+        )
+        emu.map_memory(0, 0x1000)
+        emu.write_code(0, code)
+        emu.write_register("pc", 0)
+        emu.add_exit_point(len(code))
+        emu.run()
+        self.assertEqual(emu.read_memory(MCS51_IDATA_BASE + 0x30, 1), b"\x42")
+
+
 class AngrPcodeSubRegisterTests(unittest.TestCase):
     """angr's p-code engine used a register varnode that starts partway into
     its register as if it started at the beginning: a big-endian low byte
@@ -6328,6 +6874,98 @@ class SysVBigEndianStackIntTests(unittest.TestCase):
         )
 
 
+class SPARC32SysVCallingContextTests(unittest.TestCase):
+    """SPARC passes arguments as a flat sequence of words: %o0-%o5, then the
+    stack from %sp + 92. An eight-byte value takes the next two words with no
+    alignment, so it can start in an odd register, or be split between %o5
+    and the first stack word."""
+
+    SP = 0x7000
+
+    def _ctx(self, types):
+        ctx = SPARC32SysVCallingContext()
+        ctx.set_argument_types(types)
+        emu = _RegMemEmulator()
+        emu.write_register("sp", self.SP)
+        return ctx, emu
+
+    def _stack_word(self, emu, offset):
+        return int.from_bytes(emu.read_memory(self.SP + offset, 4), "big")
+
+    def test_long_long_takes_the_next_two_registers_unaligned(self):
+        ctx, emu = self._ctx([ArgumentType.INT, ArgumentType.LONGLONG])
+        self.assertEqual(ctx._on_stack, [False, False])
+        self.assertEqual(ctx._arg_offset, [0, 1])
+        ctx.set_argument(1, emu, 0x1122334455667788)
+        # Big-endian: the high word comes first.
+        self.assertEqual(emu.regs["o1"], 0x11223344)
+        self.assertEqual(emu.regs["o2"], 0x55667788)
+        self.assertEqual(
+            ctx.get_argument(1, ArgumentType.LONGLONG, emu), 0x1122334455667788
+        )
+
+    def test_long_long_splits_between_o5_and_the_stack(self):
+        ctx, emu = self._ctx([ArgumentType.INT] * 5 + [ArgumentType.LONGLONG] * 2)
+        ctx.set_argument(5, emu, -2)
+        self.assertEqual(emu.regs["o5"], 0xFFFFFFFF)
+        self.assertEqual(self._stack_word(emu, 92), 0xFFFFFFFE)
+        self.assertEqual(ctx.get_argument(5, ArgumentType.LONGLONG, emu), -2)
+        # The next argument starts right after the split one's stack word.
+        self.assertTrue(ctx._on_stack[6])
+        self.assertEqual(ctx._arg_offset[6], 96)
+
+    def test_long_long_on_the_stack_is_word_aligned(self):
+        ctx, emu = self._ctx([ArgumentType.INT] * 6 + [ArgumentType.LONGLONG] * 2)
+        self.assertEqual(ctx._arg_offset[6], 92)
+        self.assertEqual(ctx._arg_offset[7], 100)
+        ctx.set_argument(7, emu, 0x0102030405060708)
+        self.assertEqual(
+            ctx.get_argument(7, ArgumentType.LONGLONG, emu), 0x0102030405060708
+        )
+
+    def test_double_travels_in_integer_words_and_splits_too(self):
+        ctx, emu = self._ctx([ArgumentType.INT] * 5 + [ArgumentType.DOUBLE])
+        ctx.set_argument(5, emu, 1.5)
+        # 1.5 is 0x3ff8000000000000.
+        self.assertEqual(emu.regs["o5"], 0x3FF80000)
+        self.assertEqual(self._stack_word(emu, 92), 0)
+        self.assertEqual(ctx.get_argument(5, ArgumentType.DOUBLE, emu), 1.5)
+
+    def test_variadic_long_long_splits_like_a_fixed_one(self):
+        ctx, emu = self._ctx([ArgumentType.POINTER])
+        emu.write_register("o1", 1)
+        emu.write_register("o2", 2)
+        emu.write_register("o3", 3)
+        emu.write_register("o4", 4)
+        emu.write_register("o5", 0x11223344)
+        emu.write_memory(self.SP + 92, (0x55667788).to_bytes(4, "big"))
+        emu.write_memory(self.SP + 96, (7).to_bytes(4, "big"))
+        varargs = ctx.get_varargs()
+        for expected in (1, 2, 3, 4):
+            self.assertEqual(varargs.get_next_argument(ArgumentType.INT, emu), expected)
+        self.assertEqual(
+            varargs.get_next_argument(ArgumentType.LONGLONG, emu), 0x1122334455667788
+        )
+        self.assertEqual(varargs.get_next_argument(ArgumentType.INT, emu), 7)
+
+    def test_returns(self):
+        ctx, emu = self._ctx([])
+        ctx.return_type = ArgumentType.LONGLONG
+        ctx.set_return_value(emu, 0x1122334455667788)
+        self.assertEqual((emu.regs["o0"], emu.regs["o1"]), (0x11223344, 0x55667788))
+        self.assertEqual(ctx.get_return_value(emu), 0x1122334455667788)
+
+        ctx.return_type = ArgumentType.INT
+        ctx.set_return_value(emu, -1)
+        self.assertEqual(emu.regs["o0"], 0xFFFFFFFF)
+        self.assertEqual(ctx.get_return_value(emu), -1)
+
+        # %f0 is not modeled.
+        ctx.return_type = ArgumentType.DOUBLE
+        with self.assertRaises(NotImplementedError):
+            ctx.set_return_value(emu, 1.0)
+
+
 class SysVStackFloatSlotTests(unittest.TestCase):
     """Where a float passed on the stack sits in its 8-byte slot.
 
@@ -6718,6 +7356,32 @@ class ModelHookAddressTests(ModelTestCase):
     def test_other_architectures_keep_an_odd_address(self):
         # x86 code can start at any address.
         self.assertEqual(self.lookup(MODELS_AMD64, 0x10001)._address, 0x10001)
+
+
+class ModelLookupTests(ModelTestCase):
+    """model.py Model.lookup: its index of models by name, platform and ABI."""
+
+    NAME = "smallworld_unit_test_late_model"
+
+    def test_a_model_defined_after_a_miss_is_found(self):
+        # A harness may define a model after a library has looked its name
+        # up and found nothing.
+        with self.assertRaises(ValueError):
+            self.lookup(self.NAME)
+
+        class LateModel(Model):
+            name = self.NAME
+            platform = MODELS_AMD64
+            abi = MODELS_SYSV
+
+            def model(self, emulator):
+                pass
+
+        self.assertIsInstance(self.lookup(self.NAME), LateModel)
+
+    def test_a_missing_model_names_what_was_asked_for(self):
+        with self.assertRaisesRegex(ValueError, "no model for 'no_such_model'"):
+            self.lookup("no_such_model")
 
 
 class Time64ModelTests(ModelTestCase):
@@ -11570,6 +12234,102 @@ class GhidraMemoryHookRangeGuardTests(unittest.TestCase):
             emu.hook_memory_write_symbolic(0x3000, 0x3000, self._cb)  # empty
 
 
+class GhidraDirectMemoryAccessTests(unittest.TestCase):
+    """Any p-code op may reach memory at a fixed address through a varnode,
+    not only LOAD, STORE and COPY; the Ghidra emulators treat each such
+    instruction as one read and one write."""
+
+    INC_0X2000 = bytes.fromhex("ff0500200000")  # inc dword [0x2000]
+    MOV_0X2000_EAX = bytes.fromhex("a300200000")  # mov [0x2000], eax
+    INC_0X9000 = bytes.fromhex("ff0500900000")  # inc dword [0x9000]
+
+    def _emulators(self, code):
+        for cls in (emulators.GhidraEmulator, emulators.GhidraSymbolicEmulator):
+            emu = cls(
+                platforms.Platform(
+                    platforms.Architecture.X86_32, platforms.Byteorder.LITTLE
+                )
+            )
+            emu.map_memory(0x1000, 0x1000)
+            emu.map_memory(0x2000, 0x1000)
+            emu.write_code(0x1000, code)
+            emu.write_register("pc", 0x1000)
+            yield cls.__name__, emu
+
+    def _hook(self, emu, start, end, read=None):
+        accesses = []
+
+        def on_read(emu, addr, size, data):
+            accesses.append(("R", addr, bytes(data)))
+            return read
+
+        def on_write(emu, addr, size, data):
+            accesses.append(("W", addr, bytes(data)))
+
+        emu.hook_memory_read(start, end, on_read)
+        emu.hook_memory_write(start, end, on_write)
+        return accesses
+
+    def test_read_modify_write_is_one_read_and_one_write(self):
+        # inc's p-code reads the varnode to add and for its flags, and again
+        # once written.
+        for name, emu in self._emulators(self.INC_0X2000):
+            emu.write_memory(0x2000, (5).to_bytes(4, "little"))
+            accesses = self._hook(emu, 0x2000, 0x2004)
+            emu.step_instruction()
+            self.assertEqual(
+                accesses,
+                [
+                    ("R", 0x2000, (5).to_bytes(4, "little")),
+                    ("W", 0x2000, (6).to_bytes(4, "little")),
+                ],
+                name,
+            )
+            self.assertEqual(emu.read_memory(0x2000, 4), (6).to_bytes(4, "little"))
+
+    def test_read_hook_supplies_what_the_instruction_reads(self):
+        for name, emu in self._emulators(self.INC_0X2000):
+            emu.write_memory(0x2000, (5).to_bytes(4, "little"))
+            accesses = self._hook(emu, 0x2000, 0x2004, read=b"\xff\xff\xff\xff")
+            emu.step_instruction()
+            self.assertEqual(accesses[-1], ("W", 0x2000, b"\0\0\0\0"), name)
+            self.assertEqual(emu.read_memory(0x2000, 4), b"\0\0\0\0", name)
+            # ZF, from the incremented value, not from a second hooked read.
+            self.assertEqual(emu.read_sleigh_register("ZF"), 1, name)
+
+    def test_direct_write_lands(self):
+        # The symbolic emulator once ran the write hooks and dropped the
+        # write.
+        for name, emu in self._emulators(self.MOV_0X2000_EAX):
+            emu.write_register("eax", 0x11223344)
+            accesses = self._hook(emu, 0x2000, 0x2004)
+            emu.step_instruction()
+            self.assertEqual(accesses, [("W", 0x2000, bytes.fromhex("44332211"))])
+            self.assertEqual(emu.read_memory(0x2000, 4), bytes.fromhex("44332211"))
+
+    def test_unmapped_read_modify_write_is_refused(self):
+        for name, emu in self._emulators(self.INC_0X9000):
+            with self.assertRaises(exceptions.EmulationReadUnmappedFailure, msg=name):
+                emu.step_instruction()
+
+    def test_harvard_read_modify_write(self):
+        # 8051 `orl 0x30, #0x01` ORs into internal RAM directly.
+        from smallworld.platforms.defs.mcs51 import MCS51_IDATA_BASE
+
+        emu = emulators.GhidraEmulator(
+            platforms.Platform(platforms.Architecture.MCS51, platforms.Byteorder.BIG)
+        )
+        emu.map_memory(0, 0x100)
+        emu.write_code(0, bytes.fromhex("433001"))
+        emu.write_register("pc", 0)
+        address = MCS51_IDATA_BASE + 0x30
+        emu.write_memory(address, b"\x04")
+        accesses = self._hook(emu, address, address + 1)
+        emu.step_instruction()
+        self.assertEqual(accesses, [("R", address, b"\x04"), ("W", address, b"\x05")])
+        self.assertEqual(emu.read_memory(address, 1), b"\x05")
+
+
 class GhidraArmFramePointerAliasTests(unittest.TestCase):
     """The ghidra ARM machdef bound "fp" to r10; ARM's frame pointer is r11."""
 
@@ -15405,6 +16165,149 @@ class ElfMicroMIPSTests(unittest.TestCase):
         )
         self.assertIn("standard MIPS32 functions", "\n".join(logs.output))
         self.assertIn("__start", "\n".join(logs.output))
+
+
+def _build_bss_relocatable() -> bytes:
+    """Build a minimal ELF64 relocatable with two .bss sections.
+
+    Sections, in order: .text; .data (11 22 33 44); .bss (8 bytes), whose
+    file offset points at .comment's ee bytes; .bss2 (64 bytes), whose file
+    offset is 8 bytes from the end of the file; .data2 (55 66 77 88); then
+    .comment and the symbol and string tables.  Symbols d, b, b2 and d2
+    name the start of .data, .bss, .bss2 and .data2.
+    """
+    text = bytes(range(0xA0, 0xB0))
+    data = bytes.fromhex("11223344")
+    data2 = bytes.fromhex("55667788")
+    comment = b"\xee" * 16
+
+    strtab = b"\0d\0b\0b2\0d2\0"
+    shstrtab = (
+        b"\0.text\0.data\0.bss\0.bss2\0.data2\0.comment\0.symtab\0.strtab"
+        b"\0.shstrtab\0"
+    )
+
+    def name(table, text):
+        return table.index(b"\0" + text + b"\0") + 1
+
+    STB_GLOBAL, STT_OBJECT = 1, 1
+
+    def sym(sym_name, shndx):
+        info = (STB_GLOBAL << 4) | STT_OBJECT
+        return struct.pack("<IBBHQQ", name(strtab, sym_name), info, 0, shndx, 0, 4)
+
+    symtab = struct.pack("<IBBHQQ", 0, 0, 0, 0, 0, 0) + b"".join(
+        [sym(b"d", 2), sym(b"b", 3), sym(b"b2", 4), sym(b"d2", 5)]
+    )
+
+    ehsize = 64
+    contents = [text, data, data2, comment, symtab, strtab, shstrtab]
+    offsets = []
+    pos = ehsize
+    for content in contents:
+        pos = (pos + 15) & ~15
+        offsets.append(pos)
+        pos += len(content)
+    shoff = (pos + 15) & ~15
+    shnum = 10
+    end = shoff + shnum * 64
+
+    SHT_PROGBITS, SHT_SYMTAB, SHT_STRTAB, SHT_NOBITS = 1, 2, 3, 8
+    SHF_WRITE, SHF_ALLOC, SHF_EXECINSTR = 0x1, 0x2, 0x4
+    WA = SHF_WRITE | SHF_ALLOC
+
+    def shdr(sh_name, typ, flags, offset, size, link=0, info=0, align=1, entsize=0):
+        return struct.pack(
+            "<IIQQQQIIQQ",
+            name(shstrtab, sh_name) if sh_name else 0,
+            typ,
+            flags,
+            0,
+            offset,
+            size,
+            link,
+            info,
+            align,
+            entsize,
+        )
+
+    shdrs = b"".join(
+        [
+            shdr(b"", 0, 0, 0, 0, align=0),
+            shdr(b".text", SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR, offsets[0], 16),
+            shdr(b".data", SHT_PROGBITS, WA, offsets[1], 4, align=4),
+            shdr(b".bss", SHT_NOBITS, WA, offsets[3], 8, align=8),
+            shdr(b".bss2", SHT_NOBITS, WA, end - 8, 64, align=8),
+            shdr(b".data2", SHT_PROGBITS, WA, offsets[2], 4, align=4),
+            shdr(b".comment", SHT_PROGBITS, 0, offsets[3], len(comment)),
+            shdr(b".symtab", SHT_SYMTAB, 0, offsets[4], len(symtab), 8, 1, 8, 24),
+            shdr(b".strtab", SHT_STRTAB, 0, offsets[5], len(strtab)),
+            shdr(b".shstrtab", SHT_STRTAB, 0, offsets[6], len(shstrtab)),
+        ]
+    )
+
+    ET_REL, EM_X86_64 = 1, 62
+    ehdr = struct.pack(
+        "<4sBBBBB7xHHIQQQIHHHHHH",
+        b"\x7fELF",
+        2,  # ELFCLASS64
+        1,  # ELFDATA2LSB
+        1,  # EV_CURRENT
+        0,
+        0,
+        ET_REL,
+        EM_X86_64,
+        1,
+        0,
+        0,
+        shoff,
+        0,
+        ehsize,
+        0,
+        0,
+        64,
+        shnum,
+        shnum - 1,
+    )
+    image = bytearray(end)
+    image[:ehsize] = ehdr
+    for offset, content in zip(offsets, contents):
+        image[offset : offset + len(content)] = content
+    image[shoff:end] = shdrs
+    return bytes(image)
+
+
+class ElfShdrsNobitsTests(unittest.TestCase):
+    """A relocatable object's .bss starts zeroed: its file offset is only
+    where it would go, and the bytes there, if any, belong to something
+    else."""
+
+    BASE = 0x400000
+
+    def setUp(self):
+        self.code = Executable.from_elf(
+            io.BytesIO(_build_bss_relocatable()),
+            platform=AMD64_PLATFORM,
+            address=self.BASE,
+        )
+        self.bytes = self.code.to_bytes()
+
+    def _at(self, symbol, size):
+        offset = self.code.get_symbol_value(symbol) - self.BASE
+        return self.bytes[offset : offset + size]
+
+    def test_bss_is_zeroed(self):
+        self.assertEqual(self._at("b", 8), bytes(8))
+
+    def test_bss_past_the_end_of_the_file_is_whole_and_zeroed(self):
+        self.assertEqual(self._at("b2", 64), bytes(64))
+
+    def test_data_after_bss_keeps_its_place(self):
+        self.assertEqual(self._at("d", 4), bytes.fromhex("11223344"))
+        self.assertEqual(self._at("d2", 4), bytes.fromhex("55667788"))
+        self.assertEqual(
+            self.code.get_symbol_value("d2") - self.code.get_symbol_value("b2"), 64
+        )
 
 
 class ElfShdrsTextOffsetTests(unittest.TestCase):

@@ -1,10 +1,12 @@
 import abc
+import inspect
 import typing
 
 import angr
 import archinfo
 import claripy
 from angr.engines.pcode.behavior import OpBehavior
+from angr.engines.pcode.lifter import IRSB_MAX_SIZE, PcodeLifterEngineMixin
 from pypcode import OpCode
 
 from .... import exceptions, platforms, utils
@@ -334,6 +336,42 @@ class PcodeEngine(FloatPcodeEngine):
         return offset + (varnode.offset - base)
 
     behaviors = PCODE_BEHAVIORS
+
+    def lift_pcode(self, *args, **kwargs):
+        # A block is lifted from at most so many bytes - the ones it is
+        # given, which PatchedObjectFactory.block caps at 4096, or else
+        # IRSB_MAX_SIZE - but pypcode decodes an instruction that runs past
+        # them with zeros for its missing bytes: an m68k
+        # `move.l #0x12345678, (0x2000).l` cut after its first word stores 0
+        # to 0.  End the block before such an instruction instead; the next
+        # block starts at it, with room to decode it whole.
+        irsb = super().lift_pcode(*args, **kwargs)
+        bound = _LIFT_PCODE.bind(self, *args, **kwargs)
+        insn_bytes = bound.arguments.get("insn_bytes")
+        size = bound.arguments.get("size")
+        if insn_bytes is not None:
+            limit = len(insn_bytes)
+        elif size is None:
+            limit = IRSB_MAX_SIZE
+        else:
+            limit = min(size, IRSB_MAX_SIZE)
+        if irsb.size <= limit:
+            return irsb
+        last = irsb.instruction_addresses[-1] if irsb.instruction_addresses else None
+        if last is None or last <= irsb.addr:
+            # Its only instruction runs past the bytes; there is nothing
+            # to end the block before.
+            return irsb
+        if insn_bytes is not None:
+            # angr lifts all of the bytes it is given, whatever the size.
+            bound.arguments["insn_bytes"] = insn_bytes[: last - irsb.addr]
+        else:
+            bound.arguments["size"] = last - irsb.addr
+        return super().lift_pcode(*bound.args[1:], **bound.kwargs)
+
+
+# How angr's lift_pcode names its arguments, which callers pass by position.
+_LIFT_PCODE = inspect.signature(PcodeLifterEngineMixin.lift_pcode)
 
 
 class GhidraMachineDef(AngrMachineDef):
