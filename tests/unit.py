@@ -6170,6 +6170,165 @@ class TriCoreUnicornPswTests(unittest.TestCase):
         self.assertEqual(emu.read_register("psw"), 0xA8000B80)
 
 
+class TriCoreSleighSemanticsTests(unittest.TestCase):
+    # Ghidra's TriCore sleigh, which angr runs through pypcode's copy, gets
+    # these wrong; Unicorn (QEMU) gets them right. Each expected failure is a
+    # sleigh bug to fix upstream in Ghidra's tricore.sinc.
+    platform = platforms.Platform(
+        platforms.Architecture.TRICORE, platforms.Byteorder.LITTLE
+    )
+
+    PSW_C = 1 << 31
+    PSW_V = 1 << 30
+
+    def run_code(self, emulator_class, code, **registers):
+        machine = state.Machine()
+        cpu = state.cpus.CPU.for_platform(self.platform)
+        machine.add(cpu)
+        machine.add(
+            state.memory.code.Executable.from_bytes(bytes.fromhex(code), address=0x4000)
+        )
+        cpu.pc.set(0x4000)
+        cpu.psw.set(0xB80)
+        for name, value in registers.items():
+            getattr(cpu, name).set(value)
+        emu = emulator_class(self.platform)
+        emu.add_exit_point(0x4000 + len(code) // 2)
+        machine.emulate(emu)
+        return emu
+
+    def adds_saturates(self, emulator_class):
+        # adds d2,d0,d1
+        emu = self.run_code(emulator_class, "0b102020", d0=0x7FFFFFFF, d1=1)
+        self.assertEqual(emu.read_register("d2"), 0x7FFFFFFF)
+
+    def sub_overflow(self, emulator_class):
+        # sub d2,d0,d1: 1 - 0x7fffffff doesn't overflow, though the result's
+        # sign bit is set. The sleigh takes V from the sign bit.
+        emu = self.run_code(emulator_class, "0b108020", d0=1, d1=0x7FFFFFFF)
+        self.assertEqual(emu.read_register("psw") & self.PSW_V, 0)
+
+    def subx_subc(self, emulator_class):
+        # subx d2,d0,d1; subc d3,d4,d5: 0x1_00000000 - 1. pypcode's subx sets
+        # C as a borrow, but its subc takes C as a carry.
+        emu = self.run_code(emulator_class, "0b10c0200b54d030", d0=0, d1=1, d4=1, d5=0)
+        self.assertEqual(emu.read_register("d2"), 0xFFFFFFFF)
+        self.assertEqual(emu.read_register("d3"), 0)
+
+    def subc_without_carry(self, emulator_class):
+        # subc d3,d4,d5 with C clear: 5 - 7 + 0 - 1. Ghidra's subc takes C as
+        # a borrow.
+        emu = self.run_code(emulator_class, "0b54d030", d4=5, d5=7)
+        self.assertEqual(emu.read_register("d3"), 0xFFFFFFFD)
+
+    def sub_b(self, emulator_class):
+        # sub.b d2,d0,d1. The sleigh keeps only byte 0.
+        emu = self.run_code(emulator_class, "0b108024", d0=1, d1=0x7FFFFFFF)
+        self.assertEqual(emu.read_register("d2"), 0x81010102)
+
+    def parity(self, emulator_class):
+        # parity d2,d0. The sleigh keeps only byte 0's parity.
+        emu = self.run_code(emulator_class, "4b002020", d0=0x7FFFFFFF)
+        self.assertEqual(emu.read_register("d2"), 0x01000000)
+
+    def mul_u(self, emulator_class):
+        # mul.u e2,d0,d1. The sleigh multiplies in 32 bits.
+        emu = self.run_code(emulator_class, "73106820", d0=0x7FFFFFFF, d1=0xFFFFFFFF)
+        self.assertEqual(emu.read_register("d2"), 0x80000001)
+        self.assertEqual(emu.read_register("d3"), 0x7FFFFFFE)
+
+    def sha_carry(self, emulator_class):
+        # sha d2,d0,d1: 7 << 30 shifts a 1 out, which sets C.
+        emu = self.run_code(emulator_class, "0f101020", d0=7, d1=30)
+        self.assertEqual(emu.read_register("psw") & self.PSW_C, self.PSW_C)
+
+    @unittest.expectedFailure
+    def test_angr_adds_saturates(self):
+        self.adds_saturates(emulators.AngrEmulator)
+
+    @unittest.expectedFailure
+    def test_ghidra_adds_saturates(self):
+        self.adds_saturates(emulators.GhidraEmulator)
+
+    def test_unicorn_adds_saturates(self):
+        self.adds_saturates(emulators.UnicornEmulator)
+
+    @unittest.expectedFailure
+    def test_angr_sub_overflow(self):
+        self.sub_overflow(emulators.AngrEmulator)
+
+    @unittest.expectedFailure
+    def test_ghidra_sub_overflow(self):
+        self.sub_overflow(emulators.GhidraEmulator)
+
+    def test_unicorn_sub_overflow(self):
+        self.sub_overflow(emulators.UnicornEmulator)
+
+    @unittest.expectedFailure
+    def test_angr_subx_subc(self):
+        self.subx_subc(emulators.AngrEmulator)
+
+    def test_ghidra_subx_subc(self):
+        self.subx_subc(emulators.GhidraEmulator)
+
+    def test_unicorn_subx_subc(self):
+        self.subx_subc(emulators.UnicornEmulator)
+
+    def test_angr_subc_without_carry(self):
+        self.subc_without_carry(emulators.AngrEmulator)
+
+    @unittest.expectedFailure
+    def test_ghidra_subc_without_carry(self):
+        self.subc_without_carry(emulators.GhidraEmulator)
+
+    def test_unicorn_subc_without_carry(self):
+        self.subc_without_carry(emulators.UnicornEmulator)
+
+    @unittest.expectedFailure
+    def test_angr_sub_b(self):
+        self.sub_b(emulators.AngrEmulator)
+
+    @unittest.expectedFailure
+    def test_ghidra_sub_b(self):
+        self.sub_b(emulators.GhidraEmulator)
+
+    def test_unicorn_sub_b(self):
+        self.sub_b(emulators.UnicornEmulator)
+
+    @unittest.expectedFailure
+    def test_angr_parity(self):
+        self.parity(emulators.AngrEmulator)
+
+    @unittest.expectedFailure
+    def test_ghidra_parity(self):
+        self.parity(emulators.GhidraEmulator)
+
+    def test_unicorn_parity(self):
+        self.parity(emulators.UnicornEmulator)
+
+    @unittest.expectedFailure
+    def test_angr_mul_u(self):
+        self.mul_u(emulators.AngrEmulator)
+
+    @unittest.expectedFailure
+    def test_ghidra_mul_u(self):
+        self.mul_u(emulators.GhidraEmulator)
+
+    def test_unicorn_mul_u(self):
+        self.mul_u(emulators.UnicornEmulator)
+
+    @unittest.expectedFailure
+    def test_angr_sha_carry(self):
+        self.sha_carry(emulators.AngrEmulator)
+
+    @unittest.expectedFailure
+    def test_ghidra_sha_carry(self):
+        self.sha_carry(emulators.GhidraEmulator)
+
+    def test_unicorn_sha_carry(self):
+        self.sha_carry(emulators.UnicornEmulator)
+
+
 class UnicornPPC64InitTests(unittest.TestCase):
     """PPC64MachineDef.__init__ used `super(...)` without calling __init__."""
 
