@@ -124,7 +124,6 @@ _SKIP_REASONS = {
     "(PANDA SuperH otherwise works; this scenario needs an unmapped-fetch fault)",
     "sh4el.panda": "measured: hangs rather than reporting the jump to NULL "
     "(PANDA SuperH otherwise works; this scenario needs an unmapped-fetch fault)",
-    "tricore.panda": "Waiting for panda-ng",
     # Measured: this scenario requires an unmapped-fetch fault, and Styx's
     # SuperH2A target maps a flat 4 GiB RWX space, so a fetch at 0 cannot fault.
     # The run hangs rather than reporting the jump to NULL. sh2a is the only

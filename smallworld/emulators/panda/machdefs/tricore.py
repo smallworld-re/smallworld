@@ -24,6 +24,10 @@ class TriCoreMachineDef(PandaMachineDef):
         **{name: None for name in TRICORE_CONTEXT_REGISTERS},
     }
 
+    # QEMU's TriCore takes no bus errors: it reads memory nothing backs as
+    # zeros, which run as nops, rather than faulting on the fetch.
+    checks_fetches = True
+
     # pandare2's TriCore registers stop at the GPRs, pc and psw, so the
     # context and trap registers come from their fields in CPUTriCoreState.
     _state_registers = frozenset(TRICORE_CONTEXT_REGISTERS)

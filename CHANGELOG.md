@@ -32,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that instructions use. A Unicorn machine def can now read and write such
   registers itself through `read_state_register` and `write_state_register`,
   as a PANDA machine def can.
+- `PandaEmulator` on TriCore reports a fetch from unmapped memory as
+  `EmulationFetchUnmappedFailure`. QEMU's TriCore takes no bus errors and
+  reads such memory as zeros, which run as `nop`s, so a jump to NULL or past
+  the code slid on instead of failing.
 - `GhidraSymbolicEmulator` no longer treats a p-code `STORE` into the
   register space as a memory write, which reported it as an unmapped write or
   ran memory hooks on it.
