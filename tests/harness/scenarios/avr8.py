@@ -10,11 +10,12 @@ form - ``lds``/``sts``, ``ld``/``st`` through X, Y+q and -Z, ``in``/``out``,
 register through a pointer, and checks where the bytes landed and the flat
 addresses memory hooks report: an instruction's register operands are not
 memory accesses, but a load through a pointer that reaches the register file
-is.  It also checks the skip instructions, ``icall``'s word-addressed target,
+is, and ``lpm`` reads the one byte at Z.  It also checks the skip instructions, ``icall``'s word-addressed target,
 and what ``nix/patches/ghidra-avr8.patch`` fixes: the byte order of the
 return address a call pushes, ``fmul``/``fmuls``, a skip that holds only
 for the instruction straight after the skip instruction, V after ``adc``
-and ``adiw``, and H.  Run against an
+and ``adiw``, H, ``lpm``'s one-byte read, and ``spm``, which leaves flash as
+it is.  Run against an
 unpatched Ghidra, it fails, which makes it the check that the patched
 language loaded (see ``nix/ghidra.nix``).
 """
@@ -71,6 +72,9 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
         )
     )
 
+    # The last byte of program memory, for lpm.
+    machine.add(smallworld.state.memory.RawMemory.from_bytes(b"\xa5", 0xFFFF))
+
     emulator = make_emulator(smallworld, platform, engine)
     emulator.add_exit_point(code.address + code.get_capacity())
 
@@ -93,6 +97,23 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
 
     emulator.hook_memory_read(AVR8_DATA_BASE, AVR8_DATA_BASE + 0x20, note_read)
 
+    # All of program memory: lpm reads it, and spm must not write it.  The
+    # language once also read flash at Z/2, and had spm store at 2·Z.
+    code_reads = []
+    code_writes = []
+
+    def note_code_read(emu, addr, size, data):
+        code_reads.append((addr, size))
+        return None
+
+    emulator.hook_memory_read(0, 0x10000, note_code_read)
+    emulator.hook_memory_write(
+        0,
+        0x10000,
+        lambda emu, addr, size, data: code_writes.append((addr, bytes(data))),
+    )
+    flash = code.to_bytes()
+
     final_cpu = machine.emulate(emulator).get_cpu()
 
     def data(offset: int) -> int:
@@ -110,6 +131,18 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
         "data[0x3e] (out)": (data(0x3E), 0x44),
         "r6 (in)": (final_cpu.r6.get(), 0x44),
         "r7 (lpm)": (final_cpu.r7.get(), 0x34),
+        "data[0x147] (lpm of flash[0xffff])": (data(0x147), 0xA5),
+        # angr's read_memory() fires read hooks too, so the reads that
+        # machine.emulate() and the checks here make come after the program's.
+        "program memory reads hooked (lpm)": (
+            code_reads[:2],
+            [(final_cpu.r23r22.get(), 1), (0xFFFF, 1)],
+        ),
+        "program memory writes hooked (spm)": (code_writes, []),
+        "program memory (spm)": (
+            emulator.read_memory(code.address, code.get_capacity()) == flash,
+            True,
+        ),
         "r8 (pop)": (final_cpu.r8.get(), 0x66),
         "r21:r20 (return address)": (
             final_cpu.r21r20.get(),

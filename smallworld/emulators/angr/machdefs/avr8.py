@@ -33,8 +33,8 @@ _CODE_UNIT = 2
 
 # Userops the engine steps over: sleep waits for an interrupt and wdr resets
 # the watchdog, neither of which SmallWorld models; break stops for an on-chip
-# debugger, which is not there; spm's store_program_mem follows the store it
-# describes.
+# debugger, which is not there; spm's store_program_mem is self-programming,
+# which SmallWorld doesn't model either, so spm leaves flash as it is.
 _NOP_USEROPS = frozenset({"sleep", "watchdog_reset", "break", "store_program_mem"})
 
 # The general registers, and their halves, by name: where each lies in data

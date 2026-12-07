@@ -188,7 +188,8 @@ put from 0x810000 on, are reached through peripherals SmallWorld does not
 model, so the ELF loader does not map them: it warns, and keeps their bytes in
 ``ElfExecutable.unloaded_segments`` for a harness that models them. Firmware
 that reads them sees 0s, or flash bytes for fuses and the signature, and one
-that writes EEPROM waits forever for the write to finish. Code addresses are byte addresses, as in ELF files and
+that writes EEPROM waits forever for the write to finish; nor is flash
+written by ``spm`` (see below). Code addresses are byte addresses, as in ELF files and
 ``avr-objdump``: ``pc``, exit points, bounds and hooks all count bytes, and
 the emulators convert pc to and from the word address the hardware holds.
 Pointers still hold the CPU's own 16-bit data addresses, so SP of 0x08FF
@@ -222,11 +223,37 @@ wrong when emulated, so SmallWorld's Nix environment applies
 - ``adc`` and ``adiw`` set V, and so S, correctly;
 - the instructions that set H (``add``, ``adc``, ``sub``, ``subi``, ``sbc``,
   ``sbci``, ``cp``, ``cpc``, ``cpi`` and ``neg``) do, which the stock
-  language never does.
+  language never does;
+- ``lpm`` and ``elpm`` read the one byte at Z, where the stock language reads
+  two from ``lpm``, and an extra byte at Z/2 for the decompiler's sake from
+  both, which memory hooks saw;
+- ``spm`` does nothing, where the stock language stores R1:R0 straight to
+  flash at twice the address in Z; see below.
 
 A Ghidra or pypcode without the patch fails the ``avr8_isa`` scenario. ``sleep``, ``wdr``
 and ``break`` do nothing, as SmallWorld models no interrupts, watchdog or
 debugger. No C library models or calling convention exist for avr-gcc yet.
+
+SmallWorld does not model self-programming, so a bootloader does not run as
+it would on the hardware. On the hardware, ``spm`` does what SPMCSR (data
+address 0x57) selects - fill the page buffer at Z, erase a page, write the
+page buffer to one, set the boot lock bits - and clears SPMCSR's SPMEN bit
+when it is done. Under SmallWorld:
+
+- ``spm`` leaves flash as it is, whatever SPMCSR selects;
+- SPMCSR is a plain byte of data memory, so SPMEN stays set once written, and
+  a bootloader that waits for it to clear, as avr-libc's
+  ``boot_spm_busy_wait()`` does, waits forever; so does one that waits for
+  RWWSB to clear before it reads the application section again;
+- ``lpm`` after selecting the lock or fuse bits, as
+  ``boot_lock_fuse_bits_get()`` does, reads flash, not the bits;
+- the boot section, the BOOTRST and BOOTSZ fuses and the boot lock bits do
+  not exist: code runs from where ``pc`` says, and nothing restricts where
+  ``spm`` or ``lpm`` may run or reach.
+
+A harness can stand in for the hardware: hook the ``spm`` instruction, or the
+write to SPMCSR, keep the page buffer itself, write flash with
+``write_memory()``, and clear SPMEN.
 
 **la32:** 32-bit LoongArch, on Ghidra and angr. Both run Ghidra's
 ``Loongarch:LE:32:ilp32d`` language, the one with the double-precision FPU's

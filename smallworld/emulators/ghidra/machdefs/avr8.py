@@ -32,7 +32,8 @@ class AVR8MachineDef(GhidraMachineDef):
 
     # sleep waits for an interrupt and wdr resets the watchdog, neither of
     # which SmallWorld models; break stops for an on-chip debugger, which is
-    # not there; spm's store_program_mem follows the store it describes.
+    # not there; spm's store_program_mem is self-programming, which SmallWorld
+    # doesn't model either, so spm leaves flash as it is.
     nop_userops = frozenset({"sleep", "watchdog_reset", "break", "store_program_mem"})
 
     # The language keeps SREG's flags in registers of their own, and sets

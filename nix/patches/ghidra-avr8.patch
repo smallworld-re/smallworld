@@ -21,6 +21,15 @@ applied:
   BRVS and BRVC test, are wrong after them.
 - No instruction sets H: ADD, ADC, SUB, SUBI, SBC, SBCI, CP, CPC, CPI and NEG
   now set it to the carry or borrow from bit 3.
+- SPM stores R1:R0 straight to flash, at twice the byte address in Z.  The
+  hardware does what SPMCSR selects - fills the page buffer at Z, erases or
+  writes a page - or nothing.  Self-programming is not modelled, so SPM is
+  now just the store_program_mem userop, given Z and R1:R0, and SPM Z+ adds
+  2 to Z as the hardware does.
+- LPM reads two bytes (three with a 3-byte PC) into one register, and LPM,
+  ELPM and SPM each read program memory at Z/2 for the decompiler's sake, a
+  read nothing uses.  An emulator's read hooks see both, and LPM of the last
+  byte of flash reads past its end.  They now read the one byte at Z.
 
 --- a/Ghidra/Processors/Atmel/data/languages/avr8.sinc
 +++ b/Ghidra/Processors/Atmel/data/languages/avr8.sinc
@@ -160,7 +169,28 @@ applied:
  	$(Cflag) = (RdFull < RrFull);
  	$(Vflag) = sborrow(RdFull,RrFull);
  	setResultFlags(x);
-@@ -798,9 +833,28 @@
+@@ -769,20 +804,17 @@
+ @if PCBYTESIZE == "3"
+ :elpm                            is phase=1 & ophi16=0x95d8 {
+ 	ptr:3 = zext(Z) | (zext(RAMPZ) << 16);
+-	local falseRead:1 = *[code]:2 (ptr >> 1);
+ 	R0 = *[codebyte]:1 ptr;
+ }
+ 
+ :elpm RdFull, Z                  is phase=1 & ophi7=0x48 & oplow4=0x6 & RdFull & Z {
+ 	ptr:3 = zext(Z) | (zext(RAMPZ) << 16);
+-    local falseRead:1 = *[code]:1 (ptr >> 1);
+ 	RdFull = *[codebyte]:1 ptr;
+ }
+ 
+ ElpmPlus: Z^"+" is Z {}
+ :elpm RdFull, ElpmPlus is phase=1 & ophi7=0x48 & oplow4=0x7 & RdFull & ElpmPlus {
+ 	ptr:3 = zext(Z) | (zext(RAMPZ) << 16);
+-	local falseRead:1 = *[code]:1 (ptr >> 1);
+ 	RdFull = *[codebyte]:1 ptr;
+ 	ptr = ptr + 1;
+ 	Z = ptr:2;
+@@ -798,9 +830,28 @@
  }
  
  # Manual uses fmul.  I prefer fracmul to distinguish from floating point
@@ -192,7 +222,35 @@ applied:
  
  :icall                           is phase=1 & ophi16=0x9509 {
  	ptr:$(PCBYTESIZE) = inst_next >> 1;
-@@ -982,6 +1036,9 @@
+@@ -927,23 +978,21 @@
+ @endif
+ 
+ # lpm R0
++# LPM reads one byte of program memory, at the byte address in Z.
+ :lpm R0                          is phase=1 & ophi16=0x95c8 & R0 {
+ 	ptr:$(PCBYTESIZE) = zext(Z);
+-	local falseRead:1 = *[code]:1 (ptr >> 1);
+-	R0 = *[codebyte]:$(PCBYTESIZE) ptr;
++	R0 = *[codebyte]:1 ptr;
+ }
+ # lpm Rd,Z
+ :lpm RdFull,Z                    is phase=1 & ophi7=0x48 & op1to3=0x2 & RdFull & Z & opbit0=0 {
+ 	ptr:$(PCBYTESIZE) = zext(Z);
+-	local falseRead:1 = *[code]:1 (ptr >> 1);
+-	RdFull = *[codebyte]:$(PCBYTESIZE) ptr;
++	RdFull = *[codebyte]:1 ptr;
+ }
+ # lpm Rd,Z+
+ LpmPlus: Z^"+" is Z {}
+ :lpm RdFull,LpmPlus is phase=1 & ophi7=0x48 & op1to3=0x2 & RdFull & LpmPlus & opbit0=1 {
+   ptr:$(PCBYTESIZE) = zext(Z);
+-  local falseRead:1 = *[code]:1 (ptr >> 1);
+-  RdFull = *[codebyte]:$(PCBYTESIZE) ptr;
++  RdFull = *[codebyte]:1 ptr;
+   Z = Z + 1;
+ }
+ 
+@@ -982,6 +1031,9 @@
  }
  :neg RdFull                      is phase=1 & ophi7=0x4a & oplow4=1 & RdFull {
  	RdFull = -RdFull;
@@ -202,3 +260,30 @@ applied:
  	$(Vflag) = (RdFull == 0x80);
  	$(Cflag) = (RdFull != 0);
  	setResultFlags(RdFull);
+@@ -1121,20 +1173,17 @@
+ 
+ define pcodeop store_program_mem; # make this stand out.
+ 
++# SPM does what SPMCSR selects - fill the page buffer at Z, erase or write a
++# page, set the boot lock bits - or nothing; it never stores R1:R0 straight
++# to flash.  That is not modelled: SPM is the store_program_mem userop alone.
+ :spm Z                           is phase=1 & ophi16=0x95e8 & Z {
+-	ptr:$(PCBYTESIZE) = zext(Z) << 1;
+-	local falseWrite:1 = *[code]:1 (ptr >> 1);
+-	*[codebyte]:$(PCBYTESIZE) ptr = R1R0;
+-	store_program_mem();
++	store_program_mem(Z, R1R0);
+ }
+ 
+ SpmPlus: Z^"+" is Z {}
+ :spm SpmPlus is phase=1 & ophi16=0x95f8 & SpmPlus {
+-  ptr:$(PCBYTESIZE) = zext(Z) << 1;
+-  local falseWrite:1 = *[code]:1 (ptr >> 1);
+-  *[codebyte]:$(PCBYTESIZE) ptr = R1R0;
+-  Z = Z + 1;
+-  store_program_mem();
++  store_program_mem(Z, R1R0);
++  Z = Z + 2;
+ }
+ # For stores, see the ld code  (just flip bit 9)
+ :st X, RdFull                    is phase=1 & ophi7=0x49 & oplow4=0xc & X & RdFull {

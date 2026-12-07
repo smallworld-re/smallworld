@@ -187,7 +187,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   have. `nix/patches/ghidra-avr8.patch` fixes Ghidra's and pypcode's copies of
   the language: the return address's byte order, `fmul`/`fmuls`/`fmulsu`,
   skip instructions that skipped again when a branch reached the instruction
-  they skipped, V after `adc` and `adiw`, and H, which no instruction set.
+  they skipped, V after `adc` and `adiw`, H, which no instruction set,
+  `lpm`/`elpm` reading more than the byte at Z, and `spm` storing straight
+  to flash at twice Z. Self-programming is not modelled: `spm` leaves flash
+  as it is, so bootloaders do not run as on the hardware.
   ELF images (`EM_AVR`, classic core families only) load and relocate,
   Intel HEX images load through `AVR8IHexLayout`, `AVR8Stack` builds stacks,
   and `Model` returns from AVR function hooks. The test suite builds AVR code with GNU binutils and

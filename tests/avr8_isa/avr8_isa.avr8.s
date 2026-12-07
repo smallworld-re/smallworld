@@ -47,6 +47,25 @@ _start:
     ldi     r30, lo8(table + 1)
     ldi     r31, hi8(table + 1)
     lpm     r7, Z
+    movw    r22, r30        ; r23:r22 = table + 1, where read hooks see lpm read
+
+    ; lpm reads one byte, so it reads the last byte of program memory too.
+    ldi     r30, 0xff
+    ldi     r31, 0xff
+    lpm                     ; r0 = flash[0xffff]
+    sts     0x0147, r0
+
+    ; spm does what SPMCSR selects, and SmallWorld doesn't model
+    ; self-programming: flash stays as it is.  The language once stored
+    ; R1:R0 at 2·Z, which here is _start.
+    ldi     r30, 0x00
+    ldi     r31, 0x08
+    ldi     r16, 0xef
+    mov     r0, r16
+    ldi     r16, 0xbe
+    mov     r1, r16
+    spm
+    clr     r1
 
     ; push and pop.
     ldi     r16, 0x66
