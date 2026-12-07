@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   call twice. PANDA's guess at the return address, which stepped over a call
   instruction at `a11`, is gone; a model's `ra` is now the address after the
   call on every emulator.
+- `UnicornEmulator` maps memory in Unicorn's own page size rather than 4 KiB.
+  Unicorn's TriCore uses 16 KiB pages, so mapping memory that wasn't 16
+  KiB-aligned failed with `UC_ERR_ARG`. ARM and ARM64 now map 1 KiB pages, so
+  an access just past a mapped region there is now an unmapped access.
 - `GhidraSymbolicEmulator` no longer treats a p-code `STORE` into the
   register space as a memory write, which reported it as an unmapped write or
   ran memory hooks on it.

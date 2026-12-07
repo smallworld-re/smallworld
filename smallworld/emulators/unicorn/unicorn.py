@@ -82,6 +82,9 @@ class UnicornEmulator(
             self.machdef.uc_arch, self.machdef.uc_mode, cpu=self.machdef.uc_cpu
         )
         self.machdef.configure_engine(self.engine)
+        # Unicorn maps whole pages of its own size, which varies by
+        # architecture (1 KiB on ARM, 16 KiB on TriCore).
+        self.PAGE_SIZE = self.engine.ctl_get_page_size()
         self.disassembler = capstone.Cs(
             self.platdef.capstone_arch, self.platdef.capstone_mode
         )

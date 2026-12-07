@@ -6116,9 +6116,6 @@ class TriCoreContextSaveAreaTests(unittest.TestCase):
     def test_ghidra_model_returns_as_ret(self):
         self.model_returns_as_ret(emulators.GhidraEmulator)
 
-    @unittest.skip(
-        "Unicorn's TriCore uses 16 KiB pages, but UnicornEmulator maps 4 KiB ones"
-    )
     def test_unicorn_model_returns_as_ret(self):
         self.model_returns_as_ret(emulators.UnicornEmulator)
 
