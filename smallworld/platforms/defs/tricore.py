@@ -83,6 +83,12 @@ def tricore_return_address(emulator: typing.Any, pop: bool = False) -> int:
     This assumes the function was reached by `call`, `calla` or `calli`, not
     by `fcall`, which saves only A11, to the stack.
 
+    Unlike `ret`, this does not check PCXI's UL bit, which says the block
+    holds an upper context: Ghidra's `call` leaves it clear. The `call` that
+    reached the function always saves an upper context, so only a harness
+    that starts at the function, or a model that changes PCXI, can make the
+    block a lower one; that block is then restored as if it were upper.
+
     Arguments:
         emulator: The emulator to read from.
         pop: Whether to also restore the caller's context, as `ret` does.
@@ -91,8 +97,8 @@ def tricore_return_address(emulator: typing.Any, pop: bool = False) -> int:
         The return address.
 
     Raises:
-        EmulationExecExceptionFailure: If ``pop`` and there is no saved upper
-            context to restore, where `ret` would trap.
+        EmulationExecExceptionFailure: If ``pop`` and there is no saved
+            context to restore (PCXI is zero), where `ret` would trap.
     """
     ret = emulator.read_register("a11") & ~1
     if not pop:
@@ -103,10 +109,6 @@ def tricore_return_address(emulator: typing.Any, pop: bool = False) -> int:
     if not pcxi & TRICORE_CSA_LINK_MASK:
         raise exceptions.EmulationExecExceptionFailure(
             "TriCore context list underflow: PCXI is zero", pc
-        )
-    if not pcxi & TRICORE_PCXI_UL:
-        raise exceptions.EmulationExecExceptionFailure(
-            "TriCore context type error: PCXI names a lower context", pc
         )
     address = tricore_csa_address(pcxi)
     block = emulator.read_memory(address, 4 * len(TRICORE_UPPER_CONTEXT))
