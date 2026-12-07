@@ -26,6 +26,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Unicorn's TriCore uses 16 KiB pages, so mapping memory that wasn't 16
   KiB-aligned failed with `UC_ERR_ARG`. ARM and ARM64 now map 1 KiB pages, so
   an access just past a mapped region there is now an unmapped access.
+- `UnicornEmulator` on TriCore reads and writes PSW's status flags (C, V, SV,
+  AV and SAV). Unicorn keeps them apart from PSW, so reading `psw` missed
+  flags that instructions had set, and writing it didn't change the flags
+  that instructions use. A Unicorn machine def can now read and write such
+  registers itself through `read_state_register` and `write_state_register`,
+  as a PANDA machine def can.
 - `GhidraSymbolicEmulator` no longer treats a p-code `STORE` into the
   register space as a memory write, which reported it as an unmapped write or
   ran memory hooks on it.

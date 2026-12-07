@@ -6134,6 +6134,42 @@ class TriCoreContextSaveAreaTests(unittest.TestCase):
             machine.emulate(emu)
 
 
+class TriCoreUnicornPswTests(unittest.TestCase):
+    # QEMU keeps PSW's status flags apart from PSW; reading and writing psw
+    # must reach them.
+    platform = platforms.Platform(
+        platforms.Architecture.TRICORE, platforms.Byteorder.LITTLE
+    )
+
+    def run_code(self, code, **registers):
+        machine = state.Machine()
+        cpu = state.cpus.CPU.for_platform(self.platform)
+        machine.add(cpu)
+        machine.add(state.memory.code.Executable.from_bytes(code, address=0x1000))
+        cpu.pc.set(0x1000)
+        for name, value in registers.items():
+            getattr(cpu, name).set(value)
+        emu = emulators.UnicornEmulator(self.platform)
+        emu.add_exit_point(0x1000 + len(code))
+        machine.emulate(emu)
+        return emu
+
+    def test_written_carry_reaches_addc(self):
+        # addc d1,d2,d3
+        emu = self.run_code(bytes.fromhex("0b325010"), d2=0, d3=0, psw=0x80000B80)
+        self.assertEqual(emu.read_register("d1"), 1)
+
+    def test_read_sees_flags_set(self):
+        # add d1,d2,d3 overflows, setting V, SV, AV and SAV but not C.
+        emu = self.run_code(bytes.fromhex("0b320010"), d2=0x7FFFFFFF, d3=1, psw=0xB80)
+        self.assertEqual(emu.read_register("psw"), 0x78000B80)
+
+    def test_round_trip(self):
+        # nop
+        emu = self.run_code(bytes.fromhex("0000"), psw=0xA8000B80)
+        self.assertEqual(emu.read_register("psw"), 0xA8000B80)
+
+
 class UnicornPPC64InitTests(unittest.TestCase):
     """PPC64MachineDef.__init__ used `super(...)` without calling __init__."""
 

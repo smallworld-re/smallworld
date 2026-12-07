@@ -445,7 +445,9 @@ class UnicornEmulator(
                 f"Unicorn does not support register {name} for {self.platform}"
             )
         try:
-            if is_msr:
+            if self.machdef.is_state_register(name):
+                return self.machdef.read_state_register(name, self.engine)
+            elif is_msr:
                 return self.engine.msr_read(reg)
             elif name == "pc":
                 return self.machdef.pc_from_engine(
@@ -505,7 +507,9 @@ class UnicornEmulator(
                 f"Unicorn does not support register {name} for {self.platform}"
             )
         try:
-            if is_msr:
+            if self.machdef.is_state_register(name):
+                self.machdef.write_state_register(name, content, self.engine)
+            elif is_msr:
                 self.engine.msr_write(reg, content)
             elif name == "pc":
                 self.engine.reg_write(
