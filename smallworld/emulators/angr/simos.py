@@ -1,5 +1,7 @@
 import angr
 
+from ... import exceptions
+
 
 class SyscallHookProcedure(angr.SimProcedure):
     def run(self):
@@ -7,7 +9,7 @@ class SyscallHookProcedure(angr.SimProcedure):
         number = self.cc.syscall_num(self.state)
 
         if number.symbolic:
-            raise NotImplementedError(f"Symbolic syscall number {number}")
+            raise exceptions.SymbolicValueError(f"Syscall number {number} is symbolic")
         number = number.concrete_value
 
         # See if we have a global handler
