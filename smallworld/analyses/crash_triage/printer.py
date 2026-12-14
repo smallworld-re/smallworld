@@ -6,6 +6,7 @@ from .. import analysis
 from .hints import (
     DiagnosisEarly,
     DiagnosisEarlyDiverge,
+    DiagnosisEarlyFailure,
     DiagnosisEarlyHalt,
     DiagnosisEarlyIllegal,
     DiagnosisEarlyMemory,
@@ -102,6 +103,11 @@ class CrashTriagePrinter(analysis.Analysis):
                 f"Triage encountered an illegal instruciton at step {diagnosis.index} ({trace[diagnosis.index]:x})"
             )
             self.print_illegal_instr(trace[diagnosis.index], diagnosis.illegal)
+        elif isinstance(diagnosis, DiagnosisEarlyFailure):
+            log.warning(
+                f"Triage could not run the instruction at step {diagnosis.index} ({trace[diagnosis.index]:x})"
+            )
+            log.warning(f"{diagnosis.failure}: {diagnosis.message}")
         elif isinstance(diagnosis, DiagnosisEarlyMemory):
             log.warning(
                 f"Triage encountered an unconstrained {diagnosis.access.value} at step {diagnosis.index} ({trace[diagnosis.index]:x})"

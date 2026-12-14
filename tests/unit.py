@@ -14566,6 +14566,51 @@ class CrashTriageMemoryMessageTests(unittest.TestCase):
         self.assertIn("read", self._message_for(CrashCause.MEM_READ))
 
 
+class CrashTriageReplayFailureTests(unittest.TestCase):
+    """Crash triage reports angr failing to run an instruction during the
+    replay as an early diagnosis, instead of failing itself.
+
+    Unicorn runs m68k ``cas`` and crashes on the ``illegal`` after it; angr
+    refuses ``cas``, whose p-code branches within itself.
+    """
+
+    # cas.l d1,d2,(a0); illegal
+    CODE = bytes.fromhex("0ed00081" "4afc")
+
+    def test_refused_instruction(self):
+        from smallworld.analyses.crash_triage import hints
+        from smallworld.analyses.crash_triage.crash_triage import CrashTriage
+
+        platform = platforms.Platform(
+            platforms.Architecture.M68K, platforms.Byteorder.BIG
+        )
+        machine = state.Machine()
+        cpu = state.cpus.CPU.for_platform(platform)
+        cpu.pc.set(0x1000)
+        cpu.a0.set(0x2000)
+        machine.add(cpu)
+        machine.add(state.memory.code.Executable.from_bytes(self.CODE, address=0x1000))
+        machine.add_bound(0x1000, 0x1000 + len(self.CODE))
+        data = state.memory.RawMemory.from_bytes(bytes(4), 0x2000)
+        machine.add(data)
+
+        hinter = _RecordingHinter()
+        CrashTriage(hinter).run(machine)
+
+        self.assertEqual(len(hinter.sent), 1)
+        hint = hinter.sent[0]
+        self.assertIsInstance(hint, hints.TriageIllegal)
+        self.assertEqual(
+            hint.diagnosis,
+            hints.DiagnosisEarlyFailure(
+                index=0,
+                failure="EmulationExecFailure",
+                message="angr can't run this instruction: it branches within "
+                "its own p-code",
+            ),
+        )
+
+
 class PointerFinderPointerHintTests(unittest.TestCase):
     """find_the_pointer must put the found operand in PointerHint.pointer.
 
