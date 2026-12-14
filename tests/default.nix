@@ -68,8 +68,8 @@ stdenv.mkDerivation {
     pkgsCross.ppc64.stdenv.cc
     # Builds the 8051 tests; see mcs51_asm.sh and mcs51_cc.sh.
     sdcc
-    # Builds the AVR8 tests: GNU binutils, and avr-gcc with avr-libc.
-    pkgsCross.avr.stdenv.cc
+    # Builds the AVR8 tests, which are all assembly: GNU binutils' avr-as,
+    # avr-ld and avr-objcopy.
     pkgsCross.avr.stdenv.cc.bintools
   ];
   buildInputs = [

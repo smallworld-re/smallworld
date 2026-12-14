@@ -193,9 +193,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as it is, so bootloaders do not run as on the hardware.
   ELF images (`EM_AVR`, classic core families only) load and relocate,
   Intel HEX images load through `AVR8IHexLayout`, `AVR8Stack` builds stacks,
-  and `Model` returns from AVR function hooks. The test suite builds AVR code with GNU binutils and
-  avr-gcc from nixpkgs, and runs the generic integration scenarios and a new
-  `avr8_isa` one.
+  and `Model` returns from AVR function hooks. The test suite assembles its
+  AVR tests with GNU binutils from nixpkgs, and runs the generic integration
+  scenarios and a new `avr8_isa` one; there are no AVR C tests yet.
 - `GhidraEmulator` supports a word-addressed default space (pc stays a byte
   address), address spaces that are views of another's bytes, and machine
   definitions' `register_memory`, memory a language uses as registers.
