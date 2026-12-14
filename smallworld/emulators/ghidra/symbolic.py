@@ -39,8 +39,8 @@ from ... import exceptions, platforms, utils
 from ..emulator import Emulator
 from ..hookable import check_hookable_range, ranges_overlap
 from . import z3bridge
-from .ghidra import missing_userop, unsupported_userop
 from .accesses import InstructionAccesses, direct_accesses, step_direct_accesses
+from .ghidra import missing_userop, unsupported_userop
 from .machdefs import GhidraMachineDef
 from .typing import AbstractGhidraSymbolicEmulator
 
