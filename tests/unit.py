@@ -17262,14 +17262,19 @@ class AVR8Tests(unittest.TestCase):
         def elf(family):
             return SimpleNamespace(header=SimpleNamespace(processor_flag=family))
 
-        for family in (2, 25, 3, 35, 4, 5):
-            self.assertEqual(
-                _avr_architecture(elf(family), None), platforms.Architecture.AVR8
-            )
+        # GNU's tools add 0x80, EF_AVR_LINKRELAX_PREPARED, to e_flags for
+        # objects assembled with --mlink-relax; it is not part of the family.
+        relax = 0x80
+        for family in (1, 2, 25, 3, 35, 4, 5):
+            for flags in (family, family | relax):
+                self.assertEqual(
+                    _avr_architecture(elf(flags), None), platforms.Architecture.AVR8
+                )
         # ELPM, a 22-bit pc, AVRtiny and XMEGA.
         for family in (31, 51, 6, 100, 102):
-            with self.assertRaises(exceptions.ConfigurationError):
-                _avr_architecture(elf(family), None)
+            for flags in (family, family | relax):
+                with self.assertRaises(exceptions.ConfigurationError):
+                    _avr_architecture(elf(flags), None)
 
 
 class MCS51SharedHelperTests(unittest.TestCase):
