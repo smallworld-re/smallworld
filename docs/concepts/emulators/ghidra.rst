@@ -104,6 +104,29 @@ Event Handlers
    Memory accesses that occur in a delay slot will report the program counter
    for the parent instruction, although all other machine state will be correct.
 
+Symbolic Emulation
+------------------
+
+``GhidraSymbolicEmulator`` runs on Ghidra's SymbolicSummaryZ3 extension
+(SymZ3), which computes each p-code operation twice: concretely, and as a
+Z3 expression.
+
+.. warning::
+   SymZ3 has no Z3 form for several p-code operations, and an instruction
+   that uses one fails with ``java.lang.AssertionError: need to implement
+   unary op`` (or ``binary op``), even when all its inputs are concrete:
+
+   - ``INT_NEGATE`` (bitwise NOT), as in x86 ``not`` and ARM ``mvn``
+   - ``INT_2COMP`` (negation), as in x86 ``neg`` and Xtensa ``neg``
+   - ``INT_REM`` and ``INT_SREM``, as in x86 ``div`` and ``idiv``, and most
+     languages' remainder instructions
+   - ``LZCOUNT``, as in x86 ``lzcnt``, ARM ``clz`` and Xtensa ``nsau``
+   - every floating-point operation
+
+   ``GhidraEmulator`` runs these instructions normally. SmallWorld uses SymZ3
+   as Ghidra ships it, so code that needs them can't run on
+   ``GhidraSymbolicEmulator``.
+
 Interacting with Ghidra
 -----------------------
 

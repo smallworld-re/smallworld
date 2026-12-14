@@ -785,6 +785,36 @@ _SPECS = {
         ),
         stack_arguments=((0x44444444, 4),),
     ),
+    "esp8266": StackCaseSpec(
+        platform=PlatformSpec("XTENSA_ESP8266", "LITTLE"),
+        pc_register="pc",
+        result_register="a2",
+        engines=("angr", "pcode"),
+        register_arguments=(
+            ("a2", 0x11111111),
+            ("a3", 0x01010101),
+            ("a4", 0x22222222),
+            ("a5", 0x01010101),
+            ("a6", 0x33333333),
+            ("a7", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4),),
+    ),
+    "esp32": StackCaseSpec(
+        platform=PlatformSpec("XTENSA_ESP32", "LITTLE"),
+        pc_register="pc",
+        result_register="a2",
+        engines=("angr", "pcode"),
+        register_arguments=(
+            ("a2", 0x11111111),
+            ("a3", 0x01010101),
+            ("a4", 0x22222222),
+            ("a5", 0x01010101),
+            ("a6", 0x33333333),
+            ("a7", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4),),
+    ),
 }
 
 # Triton emulates x86, x86-64, ARM32, AArch64 and RISC-V; enroll it on those.

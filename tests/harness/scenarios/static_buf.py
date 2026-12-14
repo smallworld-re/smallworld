@@ -561,6 +561,28 @@ _SPECS = {
         model_address=0x1000,
         exit_offset=0xA,
     ),
+    "esp8266": StaticBufferSpec(
+        platform=PlatformSpec("XTENSA_ESP8266", "LITTLE"),
+        pc_register="pc",
+        result_register="a2",
+        model_register="a2",
+        engines=("angr", "pcode"),
+        entry_offset=4,
+        stack_pointer_register="sp",
+        model_address=0x1000,
+        exit_offset=0xA,
+    ),
+    "esp32": StaticBufferSpec(
+        platform=PlatformSpec("XTENSA_ESP32", "LITTLE"),
+        pc_register="pc",
+        result_register="a2",
+        model_register="a2",
+        engines=("angr", "pcode"),
+        entry_offset=4,
+        stack_pointer_register="sp",
+        model_address=0x1000,
+        exit_offset=0xA,
+    ),
 }
 
 # Triton emulates x86, x86-64, ARM32, AArch64 and RISC-V; enroll it on those.

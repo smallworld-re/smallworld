@@ -257,6 +257,12 @@ Otherwise, we report ``IllegalInstrUnconfirmed``.
 Using the lifter isn't precise, since Vex isn't always consistent
 in labeling illegal instructions with ``Ijk_NoDecode``.
 
+angr can also fail to run an instruction it can decode,
+such as one its machine definition refuses,
+or one that traps on angr but not on Unicorn.
+The analysis then reports ``DiagnosisEarlyFailure``,
+which names the exception angr raised and gives its message.
+
 Diagnosing Memory Errors
 ************************
 

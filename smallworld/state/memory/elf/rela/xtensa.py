@@ -11,7 +11,12 @@ from .rela import ElfRelocator
 
 class XtensaElfRelocator(ElfRelocator):
     supported_platforms = frozenset(
-        {platforms.Platform(platforms.Architecture.XTENSA, platforms.Byteorder.LITTLE)}
+        platforms.Platform(architecture, platforms.Byteorder.LITTLE)
+        for architecture in (
+            platforms.Architecture.XTENSA,
+            platforms.Architecture.XTENSA_ESP8266,
+            platforms.Architecture.XTENSA_ESP32,
+        )
     )
 
     def _compute_value(self, rela: ElfRela, elf):

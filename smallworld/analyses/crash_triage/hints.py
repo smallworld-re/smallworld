@@ -272,6 +272,23 @@ class DiagnosisEarlyIllegal(DiagnosisEarly):
 
 
 @dataclass(frozen=True)
+class DiagnosisEarlyFailure(DiagnosisEarly):
+    """Diagnosis pass terminated because angr couldn't run an instruction.
+
+    angr's lifters and machine definitions refuse some instructions the
+    emulator that found the crash ran, and fail on some it didn't reach.
+
+    Attributes:
+        failure: The name of the exception angr raised, such as
+            ``EmulationExecFailure``
+        message: The exception's message
+    """
+
+    failure: str
+    message: str
+
+
+@dataclass(frozen=True)
 class DiagnosisEarlyMemory(DiagnosisEarly):
     """Diagnosis pass terminated early due to dereferencing an unconstrained address
 
@@ -475,6 +492,7 @@ __all__ = [
     "Diagnosis",
     "DiagnosisEarly",
     "DiagnosisEarlyDiverge",
+    "DiagnosisEarlyFailure",
     "DiagnosisEarlyHalt",
     "DiagnosisEarlyIllegal",
     "DiagnosisEarlyMemory",

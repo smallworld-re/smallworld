@@ -14,6 +14,7 @@ from .concretization import SimConcretizationStrategyFault, UnboundAddressError
 from .hints import (
     DiagnosisEarly,
     DiagnosisEarlyDiverge,
+    DiagnosisEarlyFailure,
     DiagnosisEarlyHalt,
     DiagnosisEarlyIllegal,
     DiagnosisEarlyMemory,
@@ -775,6 +776,20 @@ class CrashTriage(analysis.Analysis):
 
                 illegal = self._diagnose_illegal(emu, crash.trace[i])
                 diagnosis_early = DiagnosisEarlyIllegal(index=i, illegal=illegal)
+                hint = self._get_early_hint(crash, diagnosis_early)
+
+                self.hinter.send(hint)
+                return
+            except exceptions.EmulationExecFailure as e:
+                # angr couldn't run an instruction the first emulator ran,
+                # such as one it refuses, or one that traps on angr alone.
+                log.debug(
+                    f"Unexpected {type(e).__name__} at {crash.trace[i]:x}: {e.args[0]}"
+                )
+
+                diagnosis_early = DiagnosisEarlyFailure(
+                    index=i, failure=type(e).__name__, message=str(e.args[0])
+                )
                 hint = self._get_early_hint(crash, diagnosis_early)
 
                 self.hinter.send(hint)

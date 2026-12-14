@@ -93,6 +93,8 @@ _ARCHS = (
     "v850",
     "x86_16",
     "xtensa",
+    "esp8266",
+    "esp32",
 )
 
 _PER_ARCH: dict[str, dict[str, Any]] = {
@@ -176,6 +178,8 @@ _PER_ARCH: dict[str, dict[str, Any]] = {
     # main is the last instruction; mc91 keeps lp on the stack itself.
     "v850": {"entry_offset": 0x2A},
     "xtensa": {"stack_items": (_fake_return("xtensa"),)},
+    "esp8266": {"stack_items": (_fake_return("esp8266"),)},
+    "esp32": {"stack_items": (_fake_return("esp32"),)},
     "x86_16": {
         "arg_register": None,
         "stack_items": (StackItem("argument", 2), StackItem(0xFFFF, 2)),

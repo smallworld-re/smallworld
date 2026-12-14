@@ -34,7 +34,12 @@ from .superh4 import SuperH4BEMachineDef, SuperH4ELMachineDef
 from .tricore import TriCoreMachineDef
 from .v850 import V850MachineDef
 from .x86_16 import X86RealModeMachineDef
-from .xtensa import XTensaBEMachineDef, XTensaELMachineDef
+from .xtensa import (
+    XTensaBEMachineDef,
+    XTensaELMachineDef,
+    XTensaESP32MachineDef,
+    XTensaESP8266MachineDef,
+)
 
 __all__ = [
     "AArch64MachineDef",
@@ -81,4 +86,6 @@ __all__ = [
     "X86RealModeMachineDef",
     "XTensaBEMachineDef",
     "XTensaELMachineDef",
+    "XTensaESP8266MachineDef",
+    "XTensaESP32MachineDef",
 ]
