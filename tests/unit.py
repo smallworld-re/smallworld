@@ -18893,6 +18893,44 @@ class XtensaAngrFetchTests(unittest.TestCase):
         self.assertEqual(emu.read_register("a3"), 7)
 
 
+class XtensaAngrL32rTests(unittest.TestCase):
+    """L32R loads its literal on angr without the harness setting LITBASE,
+    which the language reads on every core: PC-relative from reset, and from
+    LITBASE once the harness enables Extended L32R where the core has it."""
+
+    # A literal, then l32r a2 of it: the PC-relative literal 4 bytes before
+    # the instruction's word, or, with Extended L32R, 4 bytes before LITBASE.
+    CODE = bytes.fromhex("78563412" "21ffff")
+
+    def _run(self, arch, litbase=None):
+        platform = platforms.Platform(arch, platforms.Byteorder.LITTLE)
+        emu = emulators.AngrEmulator(platform)
+        emu.map_memory(0x1000, 0x2000)
+        emu.write_code(0x1000, self.CODE)
+        emu.write_memory(0x1FFC, (0xCAFEF00D).to_bytes(4, "little"))
+        emu.write_register("pc", 0x1004)
+        if litbase is not None:
+            emu.write_register("litbase", litbase)
+        emu.add_exit_point(0x1000 + len(self.CODE))
+        emu.run()
+        return emu.read_register("a2")
+
+    def test_pc_relative_from_reset(self):
+        for arch in (
+            platforms.Architecture.XTENSA,
+            platforms.Architecture.XTENSA_ESP8266,
+            platforms.Architecture.XTENSA_ESP32,
+        ):
+            with self.subTest(arch=arch):
+                self.assertEqual(self._run(arch), 0x12345678)
+
+    def test_extended(self):
+        self.assertEqual(
+            self._run(platforms.Architecture.XTENSA_ESP8266, litbase=0x2001),
+            0xCAFEF00D,
+        )
+
+
 class XtensaEntryTests(unittest.TestCase):
     """ENTRY sets the callee's as from the caller's as, and only a0-a3."""
 

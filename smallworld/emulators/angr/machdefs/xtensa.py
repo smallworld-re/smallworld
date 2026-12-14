@@ -569,7 +569,19 @@ class XTensaMachineDef(GhidraMachineDef):
             stops.add(state.solver.eval(lend))
             kwargs["extra_stop_points"] = stops
 
+    def initialize_state(self, emulator: typing.Any) -> None:
+        # LITBASE resets with Extended L32R disabled. angr would otherwise
+        # leave it unconstrained, and L32R, which reads it, would load from
+        # a symbolic address.
+        if "litbase" in self.platform_registers:
+            emulator.write_register("litbase", 0)
+
     def successors(self, state: angr.SimState, **kwargs) -> typing.Any:
+        if "litbase" not in self.platform_registers:
+            # The language's L32R reads LITBASE on every core, but this one
+            # has no Extended L32R, so the literal is always PC-relative.
+            state.regs.litbase = claripy.BVV(0, 32)
+
         has_loops = "lend" in self.platform_registers
         if has_loops:
             self._stop_at_loop_end(state, kwargs)
