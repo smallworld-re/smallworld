@@ -6025,6 +6025,27 @@ class AngrPcodeBlockLimitTests(unittest.TestCase):
         emu.run()
         self.assertEqual(emu.read_memory(MCS51_IDATA_BASE + 0x30, 1), b"\x42")
 
+    def test_avr8(self):
+        # The AVR8's blocks are lifted from at most angr's 400 bytes:
+        # `ldi r16, 0x5a`, nops up to byte 398, then `sts 0x0100, r16`
+        # (4 bytes).  Cut after its first word, the sts stores to r0.
+        from smallworld.platforms.defs.avr8 import AVR8_DATA_BASE
+
+        code = bytes.fromhex("0ae5") + b"\x00\x00" * 198 + bytes.fromhex("00930001")
+        emu = emulators.AngrEmulator(
+            platforms.Platform(platforms.Architecture.AVR8, platforms.Byteorder.LITTLE)
+        )
+        emu.map_memory(0, 0x1000)
+        emu.map_memory(AVR8_DATA_BASE, 0x200)
+        emu.write_code(0, code)
+        emu.write_memory(AVR8_DATA_BASE + 0x100, b"\x00")
+        emu.write_register("r0", 0)
+        emu.write_register("pc", 0)
+        emu.add_exit_point(len(code))
+        emu.run()
+        self.assertEqual(emu.read_memory(AVR8_DATA_BASE + 0x100, 1), b"\x5a")
+        self.assertEqual(emu.read_register("r0"), 0)
+
 
 class AngrPcodeSubRegisterTests(unittest.TestCase):
     """angr's p-code engine used a register varnode that starts partway into
