@@ -6829,6 +6829,83 @@ class AngrPcodeSignedDivideTests(unittest.TestCase):
             )
 
 
+class AngrHarnessReadTests(unittest.TestCase):
+    """The harness reading memory on angr doesn't run the program's memory
+    hooks, as on the other emulators; the program's reads still do."""
+
+    # mov eax, [0x2000]; nop
+    CODE = b"\x8b\x04\x25\x00\x20\x00\x00\x90"
+
+    def _emulator(self):
+        platform = platforms.Platform(
+            platforms.Architecture.X86_64, platforms.Byteorder.LITTLE
+        )
+        emu = emulators.AngrEmulator(platform)
+        emu.map_memory(0x1000, 0x2000)
+        emu.write_code(0x1000, self.CODE)
+        emu.write_memory_content(0x2000, b"\x11\x22\x33\x44")
+        emu.write_register("pc", 0x1000)
+        emu.add_exit_point(0x1000 + len(self.CODE))
+        self.reads = []
+        self.writes = []
+
+        def read(emu, address, size, data):
+            self.reads.append((address, size))
+            return b"\xff" * size
+
+        emu.hook_memory_read(0x2000, 0x2004, read)
+        emu.hook_memory_write(
+            0x2000, 0x2004, lambda emu, a, s, d: self.writes.append((a, s))
+        )
+        return emu
+
+    def _run(self, emu):
+        try:
+            emu.run()
+        except exceptions.EmulationStop:
+            pass
+
+    def test_harness_reads_skip_hooks(self):
+        emu = self._emulator()
+        self._run(emu)
+        # The program's read runs the hook, which supplies its data.
+        self.assertEqual(self.reads, [(0x2000, 4)])
+        self.assertEqual(emu.read_register("eax"), 0xFFFFFFFF)
+
+        self.assertEqual(emu.read_memory(0x2000, 4), b"\x11\x22\x33\x44")
+        self.assertEqual(emu.read_memory_symbolic(0x2000, 4).concrete_value, 0x11223344)
+        self.assertIsNone(emu.read_memory_label(0x2000, 4))
+        emu.write_memory_label(0x2000, 4, "label")
+        self.assertEqual(emu.read_memory_label(0x2000, 4), "label")
+        self.assertEqual(self.reads, [(0x2000, 4)])
+        self.assertEqual(self.writes, [])
+
+    def test_a_hook_reading_memory_skips_hooks(self):
+        # A hook's own reads, through the emulator it is given, are the
+        # harness's, not the program's.
+        emu = self._emulator()
+        seen = []
+
+        def read(emu, address, size, data):
+            seen.append(emu.read_memory(0x2000, 4))
+            return None
+
+        emu.unhook_memory_read(0x2000, 0x2004)
+        emu.hook_memory_read(0x2000, 0x2004, read)
+        self._run(emu)
+        self.assertEqual(seen, [b"\x11\x22\x33\x44"])
+        self.assertEqual(emu.read_register("eax"), 0x44332211)
+
+    def test_harness_read_of_unmapped_memory_is_refused(self):
+        emu = self._emulator()
+        emu.error_on_unmapped = True
+        self._run(emu)
+        with self.assertRaises(exceptions.EmulationReadUnmappedFailure):
+            emu.read_memory(0x8000, 4)
+        with self.assertRaises(exceptions.EmulationReadUnmappedFailure):
+            emu.read_memory_symbolic(0x2FFE, 4)
+
+
 class RiscVFPArgFallbackTests(unittest.TestCase):
     """A RiscV floating-point argument with no FP register left goes in
     integer registers while any are free, as riscv64-linux-gnu-gcc passes

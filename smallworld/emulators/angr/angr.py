@@ -654,6 +654,22 @@ class AngrEmulator(
             self.state.registers.store(off, s)
             self.state.solver.add(v == s)
 
+    def _load_for_harness(self, address: int, size: int) -> claripy.ast.bv.BV:
+        """Load memory for the harness, not the program: the program's memory
+        read hooks don't run, as on the other emulators, but unmapped memory is
+        still refused."""
+        if self.error_on_unmapped and self.state.scratch.memory_map.get_missing_ranges(
+            (address, address + size)
+        ):
+            raise exceptions.EmulationReadUnmappedFailure(
+                "Read of unmapped memory",
+                self.state._ip.concrete_value,
+                address=address,
+            )
+        return self.state.memory.load(
+            address, size, inspect=False, disable_actions=True
+        )
+
     def read_memory_content(self, address: int, size: int) -> bytes:
         if not self._initialized:
             raise exceptions.ConfigurationError(
@@ -664,7 +680,7 @@ class AngrEmulator(
             raise NotImplementedError(
                 "Reading memory not supported once execution begins."
             )
-        v = self.state.memory.load(address, size)
+        v = self._load_for_harness(address, size)
         if v.symbolic:
             log.warn(f"Memory at {hex(address)} ({size} bytes) is symbolic")
             raise exceptions.SymbolicValueError(f"Memory at {hex(address)} is symbolic")
@@ -684,7 +700,7 @@ class AngrEmulator(
             raise NotImplementedError(
                 "Reading memory not supported once execution begins."
             )
-        return self.state.memory.load(address, size)
+        return self._load_for_harness(address, size)
 
     def read_memory_type(self, address: int, size: int) -> typing.Optional[typing.Any]:
         return None
@@ -699,7 +715,7 @@ class AngrEmulator(
             raise NotImplementedError(
                 "Writing memory not supported once execution begins."
             )
-        v = self.state.memory.load(address, size)
+        v = self._load_for_harness(address, size)
         if v.symbolic:
             if v.op == "Extract":
                 # You got a piece of a possibly-labeled expression
@@ -782,7 +798,7 @@ class AngrEmulator(
             # This will trigger angr's default value computation,
             # which may cause spurious results in some analyses.
             s = claripy.BVS(label, size * 8, explicit_name=True)
-            v = self.state.memory.load(address, size)
+            v = self._load_for_harness(address, size)
             if not self.state.solver.satisfiable(extra_constraints=[v == s]):
                 # Creating this binding will definitely cause a contradiction.
                 # Have you already used this label somewhere else?
@@ -2020,6 +2036,7 @@ class ConcreteAngrEmulator(AngrEmulator):
         self.platdef: platforms.PlatformDef = parent.platdef
         self.machdef: AngrMachineDef = parent.machdef
         self.pagesize: int = parent.PAGE_SIZE
+        self.error_on_unmapped: bool = parent.error_on_unmapped
 
     # Function hooking is not supported;
     # it relies on state global to the angr project, not individual states.

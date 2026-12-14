@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `AngrEmulator` no longer runs the program's memory read hooks when the
+  harness, a hook or a model reads memory (`read_memory`,
+  `read_memory_symbolic`, labels), or when `Machine.emulate()` reads the
+  final state back, so a read hook no longer changes what they read. The other emulators already
+  behaved this way. Unmapped memory is still refused.
 - `GhidraSymbolicEmulator` no longer treats a p-code `STORE` into the
   register space as a memory write, which reported it as an unmapped write or
   ran memory hooks on it.
