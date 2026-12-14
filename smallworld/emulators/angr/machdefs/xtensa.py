@@ -36,38 +36,11 @@ from ....platforms.defs.xtensa import (
     xtensa_write_user,
 )
 from .machdef import GhidraMachineDef, PcodeEngine
-from .pcode_float import FloatBehaviorFactory
 from .pcode_rewrite import lift_for_rewrite, rewrite_as_syscall
 
 logger = logging.getLogger(__name__)
 
 _M32 = 0xFFFFFFFF
-
-
-class _SignedDivide(angr.engines.pcode.behavior.OpBehavior):
-    # angr's INT_SDIV and INT_SREM divide unsigned: claripy's / and % are
-    # unsigned. This affects every p-code language on angr; only Xtensa's
-    # engine fixes it for now.
-    def __init__(self, opcode, remainder: bool):
-        super().__init__(opcode, False)
-        self.remainder = remainder
-
-    def evaluate_binary(self, size_out, size_in, in1, in2):
-        return in1.SMod(in2) if self.remainder else in1.SDiv(in2)
-
-
-class _XtensaBehaviorFactory(FloatBehaviorFactory):
-    def _register_behaviors(self) -> None:
-        super()._register_behaviors()
-        self._behaviors[pypcode.OpCode.INT_SDIV] = _SignedDivide(
-            pypcode.OpCode.INT_SDIV, False
-        )
-        self._behaviors[pypcode.OpCode.INT_SREM] = _SignedDivide(
-            pypcode.OpCode.INT_SREM, True
-        )
-
-
-_XTENSA_BEHAVIORS = _XtensaBehaviorFactory()
 
 
 # The SimSuccessors artifact holding the successor that fell through.
@@ -83,12 +56,11 @@ class XtensaPcodeEngine(PcodeEngine):
     starting a new block at the same instruction, part way through its
     p-code, and then asserts it never has to. This runs the branch in place
     instead, when its condition is concrete; this block loop is angr's own,
-    otherwise unchanged. It also divides signed correctly; see
-    `_SignedDivide`.
+    otherwise unchanged.
     """
 
     def handle_pcode_block(self, irsb) -> None:
-        irsb.behaviors = _XTENSA_BEHAVIORS
+        irsb.behaviors = self.behaviors
         self.irsb = irsb
         # angr's engine keeps state on the scratch plugin it doesn't declare.
         scratch = typing.cast(typing.Any, self.state.scratch)
