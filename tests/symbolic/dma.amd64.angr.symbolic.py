@@ -128,7 +128,8 @@ machine.add(hdiv)
 
 # Emulate
 emulator = smallworld.emulators.AngrEmulator(platform)
-emulator.add_exit_point(cpu.rip.get() + code.get_capacity())
+# The code ends with `hlt`, which angr raises as a trap; stop before it.
+emulator.add_exit_point(cpu.rip.get() + code.get_capacity() - 1)
 final_machine = machine.emulate(emulator)
 
 # read out the final state

@@ -204,6 +204,15 @@ class CaseRunner:
         run_env = os.environ.copy()
         if env:
             run_env.update(env)
+        if (
+            run_env.get("COVERAGE_CORE") == "sysmon"
+            and self.active_case_id is not None
+            and self.active_case_id.endswith(".panda")
+        ):
+            # Python 3.12's sys.monitoring crashes PANDA: its hooks call
+            # into Python from QEMU's CPU thread, which segfaults waiting
+            # on a lock. Trace those cases the default way.
+            run_env["COVERAGE_CORE"] = "ctrace"
         argv = wrap_python_command(list(argv), env=run_env)
         run_cwd = cwd or self.cwd
         try:

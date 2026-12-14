@@ -4,6 +4,7 @@ import typing
 import claripy
 from ghidra.app.plugin.processors.sleigh import SleighLanguageProvider
 from ghidra.program.model.lang import Language, LanguageID, Register
+from ghidra.program.model.pcode import PcodeOp
 from java.math import BigInteger
 
 from .... import exceptions, platforms, utils
@@ -84,6 +85,29 @@ class GhidraMachineDef:
     # This flag indicates that this machine uses such instructions,
     # and is not safe to step in this manner
     supports_single_step: bool = True
+
+    # Does this machine correct the p-code Ghidra produces for an instruction.
+    #
+    # When set, the emulators ask `pcode_fixes()` for replacements before
+    # running each instruction's p-code.
+    fixes_pcode: bool = False
+
+    def pcode_fixes(self, code: typing.Sequence[PcodeOp]) -> typing.Dict[int, PcodeOp]:
+        """Replacements for ops in one instruction's p-code.
+
+        Any op can be replaced, the first included.  A replacement runs as
+        it is, without the emulator's usual inspection of the op it stands
+        in for: it gets no memory hooks, no unmapped-memory check, and no
+        symbolic fork.  So a replacement must not branch and must not
+        access the default (memory) space.
+
+        Arguments:
+            code: The p-code ops of the instruction about to run
+
+        Returns:
+            A map from an index in `code` to the op to run in its place.
+        """
+        return {}
 
     #: Address spaces SmallWorld's flat memory map covers, as
     #: (Ghidra space name, flat base address, size).  None means the
