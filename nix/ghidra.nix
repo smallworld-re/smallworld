@@ -1,12 +1,14 @@
-# Ghidra with SmallWorld's fixes to its Intel 8051 and Xtensa languages.
+# Ghidra with SmallWorld's fixes to its Intel 8051, TriCore and Xtensa
+# languages.
 #
-# Ghidra's 8051 and Xtensa SLEIGH specifications are written for
+# Ghidra's 8051, TriCore and Xtensa SLEIGH specifications are written for
 # decompilation, and emulate some instructions wrongly; see
-# nix/patches/ghidra-8051.patch and nix/patches/ghidra-xtensa.patch for the
-# lists.  Rebuilding Ghidra from source to change two languages would take
-# hours, so this derivation instead symlinks the stock installation, swaps in
-# patched copies of their language directories, and recompiles their .sla
-# files with Ghidra's own SLEIGH compiler.
+# nix/patches/ghidra-8051.patch, nix/patches/ghidra-tricore.patch and
+# nix/patches/ghidra-xtensa.patch for the lists.  Rebuilding Ghidra from
+# source to change three languages would take hours, so this derivation
+# instead symlinks the stock installation, swaps in patched copies of their
+# language directories, and recompiles their .sla files with Ghidra's own
+# SLEIGH compiler.
 #
 # Ghidra finds its installation root from the canonical path of its bootstrap
 # jar, Utility.jar.  Left as a symlink, that resolves back into the stock
@@ -14,7 +16,7 @@
 # copied as a real file to anchor the root here.  Nothing reports it if a
 # future Ghidra finds its root another way: it silently loads the stock
 # languages, and the first sign is the `mcs51_flags` or `xtensa_nsa`
-# integration case failing.
+# integration case, or a TriCore user op unit test, failing.
 {
   ghidra,
   jdk,
@@ -31,7 +33,7 @@ runCommand "${ghidra.name}-smallworld"
     find $out -type d -exec chmod u+w {} +
 
     root=$out/lib/ghidra
-    for processor in 8051 Xtensa; do
+    for processor in 8051 tricore Xtensa; do
       for f in $root/Ghidra/Processors/$processor/data/languages/*; do
         if [ -L "$f" ]; then
           cp --remove-destination "$(readlink "$f")" "$f"
@@ -41,12 +43,18 @@ runCommand "${ghidra.name}-smallworld"
     done
 
     patch -p1 -d $root < ${./patches/ghidra-8051.patch}
+    patch -p1 -d $root < ${./patches/ghidra-tricore.patch}
     patch -p1 -d $root < ${./patches/ghidra-xtensa.patch}
 
     lang=$root/Ghidra/Processors/8051/data/languages
     rm $lang/8051.sla
     HOME=$TMPDIR JAVA_HOME=${jdk} $root/support/sleigh $lang/8051.slaspec
     test -f $lang/8051.sla
+
+    lang=$root/Ghidra/Processors/tricore/data/languages
+    rm $lang/tricore.sla
+    HOME=$TMPDIR JAVA_HOME=${jdk} $root/support/sleigh $lang/tricore.slaspec
+    test -f $lang/tricore.sla
 
     lang=$root/Ghidra/Processors/Xtensa/data/languages
     for spec in xtensa_le xtensa_be; do

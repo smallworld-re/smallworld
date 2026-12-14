@@ -6583,6 +6583,295 @@ class TriCoreUseropTests(unittest.TestCase):
                     self.run_code(emulator_class, code, psw=psw)
 
 
+class TriCoreLanguagePatchTests(unittest.TestCase):
+    """The instructions SmallWorld's TriCore language patch fills in, which
+    Ghidra's sleigh leaves empty or gets wrong; see
+    nix/patches/make-tricore-patches.py. Unicorn (QEMU) checks the expected
+    values where it has the instruction, and doesn't trap into a hang."""
+
+    platform = TriCoreUseropTests.platform
+    EMULATORS = TriCoreUseropTests.EMULATORS
+    SLEIGH = (emulators.AngrEmulator, emulators.GhidraEmulator)
+    RAM = TriCoreUseropTests.RAM
+    run_code = TriCoreUseropTests.run_code
+    each_emulator = TriCoreUseropTests.each_emulator
+
+    # The context save area: four 64-byte blocks in RAM, the first named by
+    # the link 0x180 and linked to the second.
+    CSA = 0x180
+    ICR = 0x8005  # IE set, CCPN 5
+
+    def check_conversion(self, code, cases, emulator_classes=EMULATORS):
+        for emulator_class in self.each_emulator(emulator_classes):
+            for d1, d0, expected in cases:
+                emu = self.run_code(emulator_class, code, d1=d1, d0=d0)
+                self.assertEqual(
+                    emu.read_register("d2"), expected, f"d1={d1:#x} d0={d0:#x}"
+                )
+
+    def test_ftoi(self):
+        # ftoi d2,d1: to nearest, ties to even, saturating; a NaN gives 0.
+        self.check_conversion(
+            "4b010121",
+            (
+                (_f32(2.5), 0, 2),
+                (_f32(3.5), 0, 4),
+                (_f32(-2.5), 0, 0xFFFFFFFE),
+                (_f32(1e10), 0, 0x7FFFFFFF),
+                (_f32(-1e10), 0, 0x80000000),
+                (0x7FC00000, 0, 0),
+            ),
+        )
+
+    def test_ftoiz(self):
+        # ftoiz d2,d1: toward zero, saturating.
+        self.check_conversion(
+            "4b013121",
+            (
+                (_f32(2.75), 0, 2),
+                (_f32(-2.75), 0, 0xFFFFFFFE),
+                (_f32(1e10), 0, 0x7FFFFFFF),
+                (0x7FC00000, 0, 0),
+            ),
+        )
+
+    def test_ftou(self):
+        # ftou d2,d1: to nearest, ties to even; a negative value gives 0.
+        # Unicorn's QEMU predates ftou, and traps on it.
+        self.check_conversion(
+            "4b012121",
+            (
+                (_f32(2.5), 0, 2),
+                (_f32(3.5), 0, 4),
+                (_f32(3e9), 0, 3000000000),
+                (_f32(5e9), 0, 0xFFFFFFFF),
+                (_f32(-1.0), 0, 0),
+                (0x7FC00000, 0, 0),
+            ),
+            self.SLEIGH,
+        )
+
+    def test_ftouz(self):
+        # ftouz d2,d1: toward zero.
+        self.check_conversion(
+            "4b017121",
+            ((_f32(3.875), 0, 3), (_f32(5e9), 0, 0xFFFFFFFF), (_f32(-0.5), 0, 0)),
+        )
+
+    def test_utof(self):
+        # utof d2,d1: to nearest.
+        self.check_conversion(
+            "4b016121",
+            (
+                (7, 0, _f32(7.0)),
+                (0xFFFFFFFF, 0, _f32(4294967296.0)),
+                (0x80000001, 0, _f32(2147483648.0)),
+            ),
+        )
+
+    # QEMU doesn't have the Q31 conversions; the values follow the manual.
+
+    def test_ftoq31(self):
+        # ftoq31 d2,d1,d0: d1 / 2 ** d0[8:0], as a Q31 fraction, to nearest.
+        self.check_conversion(
+            "4b011121",
+            (
+                (_f32(0.5), 0, 0x40000000),
+                (_f32(3.0), 2, 0x60000000),
+                (_f32(0.25), 0x1FF, 0x40000000),
+                (_f32(1.5 * 2**-31), 0, 2),
+                (_f32(1.0), 0, 0x7FFFFFFF),
+                (_f32(-1.0), 0, 0x80000000),
+                (_f32(-4.0), 0, 0x80000000),
+                (0x00000001, 0x100, 0),  # a subnormal counts as zero
+                (0x7FC00000, 0, 0),
+            ),
+            self.SLEIGH,
+        )
+
+    def test_ftoq31z(self):
+        # ftoq31z d2,d1,d0: toward zero.
+        self.check_conversion(
+            "4b018121",
+            ((_f32(1.5 * 2**-31), 0, 1), (_f32(-0.75), 1, 0xD0000000)),
+            self.SLEIGH,
+        )
+
+    def test_q31tof(self):
+        # q31tof d2,d1,d0: d1 as a Q31 fraction, times 2 ** d0[8:0].
+        self.check_conversion(
+            "4b015121",
+            (
+                (0x40000000, 0, _f32(0.5)),
+                (0x80000000, 0, _f32(-1.0)),
+                (0x40000000, 2, _f32(2.0)),
+                (0x40000000, 0x1FF, _f32(0.25)),
+                (0x00000001, 0x138, 0),  # 2 ** -231 flushes to zero
+                (0xFFFFFFFF, 0x138, 0x80000000),
+            ),
+            self.SLEIGH,
+        )
+
+    def test_unpack(self):
+        # unpack e2,d1: d3 gets the exponent and d2 the 2.30 mantissa.
+        cases = (
+            (_f32(3.0), 1, 0x60000000),
+            (_f32(-3.0), 1, 0x60000000),
+            (0, 0xFFFFFF81, 0),
+            (1, 0xFFFFFF82, 0x80),
+            (0x7F800000, 255, 0),
+        )
+        for emulator_class in self.each_emulator():
+            for d1, exponent, mantissa in cases:
+                emu = self.run_code(emulator_class, "4b018020", d1=d1)
+                self.assertEqual(emu.read_register("d3"), exponent, hex(d1))
+                self.assertEqual(emu.read_register("d2"), mantissa, hex(d1))
+
+    def test_pack(self):
+        # pack d4,e2,d1: d3 holds the exponent, d2 the mantissa, d1's top bit
+        # the sign.
+        cases = (
+            (0, 0xC0000000, 0, _f32(3.0)),
+            (0, 0xC0000000, 0x80000000, _f32(-3.0)),
+            (0, 0xC0000180, 0, 0x40400002),  # rounds up
+            (0, 0xC0000080, 0, 0x40400000),  # a tie rounds to even
+            (255, 0x00400000, 0, 0x7F804000),  # a NaN keeps its payload
+            (127, 0x80000000, 0, 0x7F800000),  # overflows to infinity
+            (0xFFFFFF80, 0x80000000, 0, 0),  # underflows to zero
+            (5, 0, 0, 0),
+        )
+        for emulator_class in self.each_emulator():
+            for d3, d2, d1, expected in cases:
+                emu = self.run_code(emulator_class, "6b010042", d3=d3, d2=d2, d1=d1)
+                self.assertEqual(emu.read_register("d4"), expected, (d3, d2, d1))
+
+    def csa(self, words):
+        return b"".join(word.to_bytes(4, "little") for word in words)
+
+    def lower_context_values(self):
+        return {
+            name: 0x100 + i
+            for i, name in enumerate(platforms.defs.tricore.TRICORE_LOWER_CONTEXT)
+            if name != "pcxi"
+        }
+
+    def check_lower_save(self, code, icr):
+        registers = self.lower_context_values()
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(
+                emulator_class,
+                code,
+                ram=self.csa([self.CSA + 1]),
+                pcxi=0x123,
+                fcx=self.CSA,
+                lcx=self.CSA + 3,
+                icr=self.ICR,
+                **registers,
+            )
+            words = emu.read_memory(self.RAM, 64)
+            for i, name in enumerate(platforms.defs.tricore.TRICORE_LOWER_CONTEXT):
+                expected = 0x123 if name == "pcxi" else registers[name]
+                self.assertEqual(
+                    int.from_bytes(words[4 * i : 4 * i + 4], "little"), expected, name
+                )
+            self.assertEqual(emu.read_register("fcx"), self.CSA + 1)
+            if emulator_class is not emulators.UnicornEmulator:
+                # PCXI links the block as a lower context, with ICR's CCPN
+                # and IE, in TriCore 1.6.1's layout. Unicorn's QEMU puts
+                # them, and ICR's IE, where TriCore 1.3 has them.
+                self.assertEqual(
+                    emu.read_register("pcxi"), (5 << 22) | (1 << 21) | self.CSA
+                )
+                self.assertEqual(emu.read_register("icr"), icr)
+
+    def test_svlcx(self):
+        self.check_lower_save("0d000002", self.ICR)
+
+    def test_bisr(self):
+        # bisr 9 (RC) and bisr 9 (SRC): also set ICR.IE and ICR.CCPN.
+        for code in ("ad900000", "e009"):
+            self.check_lower_save(code, 0x8009)
+
+    def test_rslcx(self):
+        values = [0x200 + i for i in range(16)]
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(
+                emulator_class,
+                "0d004002",
+                ram=self.csa(values),
+                pcxi=self.CSA,
+                fcx=self.CSA + 2,
+            )
+            for i, name in enumerate(platforms.defs.tricore.TRICORE_LOWER_CONTEXT):
+                if name != "pcxi":
+                    self.assertEqual(emu.read_register(name), values[i], name)
+            self.assertEqual(emu.read_register("pcxi"), values[0])
+            self.assertEqual(emu.read_register("fcx"), self.CSA)
+            # The block goes back on the free list.
+            self.assertEqual(emu.read_memory(self.RAM, 4), self.csa([self.CSA + 2]))
+
+    def test_svlcx_and_rslcx_round_trip(self):
+        # svlcx; mov d2,1; rslcx
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(
+                emulator_class,
+                "0d000002" "8212" "0d004002",
+                ram=self.csa([self.CSA + 1]),
+                pcxi=0,
+                fcx=self.CSA,
+                lcx=self.CSA + 3,
+                icr=0,
+                d2=7,
+            )
+            self.assertEqual(emu.read_register("d2"), 7)
+            self.assertEqual(emu.read_register("fcx"), self.CSA)
+            self.assertEqual(emu.read_register("pcxi"), 0)
+
+    def test_context_traps_raise(self):
+        # Unicorn takes the traps through BTV, which this doesn't set up.
+        ram = self.csa([self.CSA + 1])
+        for code, registers, message in (
+            ("0d000002", {"fcx": 0}, "FCX is zero"),
+            ("0d000002", {"fcx": self.CSA, "lcx": self.CSA}, "FCX reached LCX"),
+            ("ad900000", {"fcx": 0}, "FCX is zero"),
+            ("0d004002", {"pcxi": 0}, "PCXI is zero"),
+            ("0d004002", {"pcxi": self.CSA | 1 << 20}, "upper context"),
+        ):
+            for emulator_class in self.each_emulator(self.SLEIGH):
+                with self.assertRaisesRegex(
+                    exceptions.EmulationExecExceptionFailure, message
+                ):
+                    self.run_code(emulator_class, code, ram=ram, **registers)
+
+    def test_angr_patched_language_is_quiet(self):
+        from smallworld.emulators.angr.machdefs import tricore
+
+        tricore._check_language.cache_clear()
+        try:
+            with self.assertNoLogs(tricore.logger, "WARNING"):
+                tricore._check_language("tricore:LE:32:default")
+        finally:
+            tricore._check_language.cache_clear()
+
+    def test_angr_unpatched_language_warns(self):
+        import pypcode
+
+        from smallworld.emulators.angr.machdefs import tricore
+
+        # The stock language lifts svlcx to its instruction mark alone.
+        mark = types.SimpleNamespace(opcode=pypcode.OpCode.IMARK)
+        context = mock.Mock()
+        context.translate.return_value.ops = [mark]
+        tricore._check_language.cache_clear()
+        try:
+            with mock.patch.object(tricore.pypcode, "Context", return_value=context):
+                with self.assertLogs(tricore.logger, "WARNING") as logs:
+                    tricore._check_language("tricore:LE:32:default")
+        finally:
+            tricore._check_language.cache_clear()
+        self.assertIn("unpatched", logs.output[0])
+
+
 class UnicornPPC64InitTests(unittest.TestCase):
     """PPC64MachineDef.__init__ used `super(...)` without calling __init__."""
 

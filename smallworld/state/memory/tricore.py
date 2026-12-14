@@ -89,7 +89,14 @@ class TriCoreContextSaveArea(memory.Memory):
         return self.link(self._block(blocks - 1 - self.reserve))
 
     def set_registers(self, cpu) -> None:
-        """Point ``cpu``'s FCX and LCX at this CSA, with no saved context."""
+        """Point ``cpu``'s FCX and LCX at this CSA, with no saved context.
+
+        This also sets ICR to its reset value, zero: a context save records
+        ICR's priority and interrupt enable in PCXI, and angr would otherwise
+        take them as unconstrained, so that the links a context restore
+        returns to FCX read as symbolic.
+        """
         cpu.fcx.set(self.fcx)
         cpu.lcx.set(self.lcx)
         cpu.pcxi.set(0)
+        cpu.icr.set(0)

@@ -6,6 +6,7 @@ from ....platforms import Architecture, Byteorder
 from ....platforms.defs.tricore import (
     TRICORE_CONTEXT_FIRST_LOADED,
     TRICORE_CONTEXT_REGISTERS,
+    TRICORE_CONTEXT_TRAPS,
     TRICORE_LOWER_CONTEXT,
     TRICORE_NOP_USEROPS,
     TRICORE_PROGRAM_COUNTER_REGISTER,
@@ -92,6 +93,16 @@ def _trap(message: str) -> Userop:
     return trap
 
 
+def _context_trap(emu: typing.Any, mnemonic: str, args: typing.Sequence[int]) -> None:
+    """``context_trap(tin, condition)``, from SmallWorld's language patch: a
+    context management trap, if the condition holds."""
+    tin, condition = args
+    if condition:
+        raise exceptions.EmulationExecExceptionFailure(
+            TRICORE_CONTEXT_TRAPS[tin], emu.read_register_content("pc")
+        )
+
+
 class TriCoreMachineDef(GhidraMachineDef):
     arch = Architecture.TRICORE
     byteorder = Byteorder.LITTLE
@@ -118,4 +129,5 @@ class TriCoreMachineDef(GhidraMachineDef):
         "trap": _trap("TriCore overflow trap"),
         "debug": _trap("TriCore debug event"),
         "wait": _trap("TriCore wait: nothing here will wake the processor"),
+        "context_trap": _context_trap,
     }

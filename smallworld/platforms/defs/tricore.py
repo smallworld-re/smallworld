@@ -92,6 +92,16 @@ TRICORE_NOP_USEROPS = frozenset(
     }
 )
 
+# The context management (class 3) traps, by trap identification number,
+# that SmallWorld's TriCore language patch raises with its `context_trap`
+# user op from `svlcx`, `rslcx` and `bisr`.
+TRICORE_CONTEXT_TRAPS = {
+    1: "TriCore free context list depleted: FCX reached LCX",
+    4: "TriCore free context list underflow: FCX is zero",
+    5: "TriCore context list underflow: PCXI is zero",
+    6: "TriCore context type error: PCXI names an upper context",
+}
+
 # A context link (FCX, LCX and PCXI's low bits) holds a CSA block's address
 # bits 31:28 in bits 19:16 and its bits 21:6 in bits 15:0.
 TRICORE_CSA_LINK_MASK = 0xFFFFF

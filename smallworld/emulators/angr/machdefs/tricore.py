@@ -1,3 +1,5 @@
+import functools
+import logging
 import typing
 
 import angr
@@ -8,6 +10,7 @@ from .... import exceptions
 from ....platforms import Architecture, Byteorder
 from ....platforms.defs.tricore import (
     TRICORE_CONTEXT_REGISTERS,
+    TRICORE_CONTEXT_TRAPS,
     TRICORE_CONTEXT_FIRST_LOADED,
     TRICORE_CSA_LINK_MASK,
     TRICORE_INTEGER_ARGUMENT_REGISTERS,
@@ -26,6 +29,8 @@ from ....platforms.defs.tricore import (
 )
 from .machdef import GhidraMachineDef, PcodeEngine
 from .pcode_rewrite import lift_for_rewrite, pcode_arch, rewrite_as_syscall
+
+logger = logging.getLogger(__name__)
 
 
 class TriCoreEnginePcode(PcodeEngine):
@@ -47,8 +52,10 @@ class TriCoreEnginePcode(PcodeEngine):
     synchronization and cache maintenance do nothing; `crc32`, `bmerge`,
     `bsplit` and the explicit context loads and stores (`ldlcx`, `lducx`,
     `stlcx` and `stucx`) are evaluated; and `trapv`, `trapsv`, `debug` and
-    `wait` raise if they trap, since nothing here handles a trap. `syscall`
-    never gets here; `TriCoreMachineDef` ends the block with it.
+    `wait` raise if they trap, since nothing here handles a trap, as does
+    `context_trap`, which SmallWorld's language patch adds for the context
+    management traps of `svlcx`, `rslcx` and `bisr`. `syscall` never gets
+    here; `TriCoreMachineDef` ends the block with it.
     """
 
     def _execute_callother(self) -> None:
@@ -107,6 +114,15 @@ class TriCoreEnginePcode(PcodeEngine):
                 pass
             elif self.state.solver.satisfiable():
                 raise exceptions.EmulationExecExceptionFailure(_TRAPS[name], pc)
+        elif name == "context_trap":
+            # The trap's condition is an argument, which can only be
+            # possible, not certain, if it's symbolic.
+            tin = self.state.solver.eval(self._get_value(op.inputs[1]))
+            condition = self._get_value(op.inputs[2])
+            if self.state.solver.satisfiable(extra_constraints=[condition != 0]):
+                raise exceptions.EmulationExecExceptionFailure(
+                    TRICORE_CONTEXT_TRAPS[tin], pc
+                )
         else:
             super()._execute_callother()
 
@@ -220,6 +236,26 @@ def _restore_upper_context(state: angr.SimState, pc: int) -> None:
         setattr(state.regs, name, value)
 
 
+# SVLCX, which the stock language leaves empty and
+# nix/patches/pypcode-tricore.patch fills in.
+_PATCHED_PROBE = bytes.fromhex("0d000002")
+
+
+@functools.lru_cache(maxsize=None)
+def _check_language(language: str) -> None:
+    """Warn if pypcode's TriCore language lacks SmallWorld's fixes."""
+    context = pypcode.Context(language)
+    ops = context.translate(_PATCHED_PROBE, 0, max_instructions=1).ops
+    if all(op.opcode == pypcode.OpCode.IMARK for op in ops):
+        logger.warning(
+            "pypcode's TriCore language is unpatched, so angr runs SVLCX, "
+            "RSLCX, BISR, PACK, UNPACK and the floating-point conversions to "
+            "and from unsigned and Q31 values as no-ops, and FTOI and FTOIZ "
+            "wrongly; "
+            "SmallWorld's Nix build patches it (nix/patches/pypcode-tricore.patch)"
+        )
+
+
 class TriCoreMachineDef(GhidraMachineDef):
     arch = Architecture.TRICORE
     byteorder = Byteorder.LITTLE
@@ -233,6 +269,10 @@ class TriCoreMachineDef(GhidraMachineDef):
         TRICORE_STATUS_REGISTER: TRICORE_STATUS_REGISTER,
         **{name: name for name in TRICORE_CONTEXT_REGISTERS},
     }
+
+    def __init__(self):
+        super().__init__()
+        _check_language(self.pcode_language)
 
     def function_return_address(self, emulator: typing.Any) -> typing.Optional[int]:
         # Return as `ret` does: to A11, restoring the caller's upper context

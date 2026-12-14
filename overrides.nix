@@ -77,9 +77,10 @@ setuptoolsOverrides
     dontCheckRuntimeDeps = true;
   });
 
-  # pypcode: patch its Intel 8051 and Xtensa languages as nix/ghidra.nix
-  # patches Ghidra's, so angr emulates them as the hardware does; see
-  # nix/patches/ghidra-8051.patch and nix/patches/pypcode-xtensa.patch.
+  # pypcode: patch its Intel 8051, TriCore and Xtensa languages as
+  # nix/ghidra.nix patches Ghidra's, so angr emulates them as the hardware
+  # does; see nix/patches/ghidra-8051.patch, nix/patches/pypcode-tricore.patch
+  # and nix/patches/pypcode-xtensa.patch.
   # pypcode bundles Ghidra's language sources and its own SLEIGH compiler,
   # which must do the recompiling so the .sla matches pypcode's format.  The
   # compiler comes from the wheel, so patch its ELF interpreter first; the
@@ -96,6 +97,11 @@ setuptoolsOverrides
       chmod u+w $lang $lang/8051_main.sinc $lang/8051.sla
       patch -p6 -d $lang < ${./nix/patches/ghidra-8051.patch}
       $pypcode/bin/sleigh $lang/8051.slaspec $lang/8051.sla
+
+      lang=$pypcode/processors/tricore/data/languages
+      chmod u+w $lang $lang/tricore.sinc $lang/tricore.sla
+      patch -p6 -d $lang < ${./nix/patches/pypcode-tricore.patch}
+      $pypcode/bin/sleigh $lang/tricore.slaspec $lang/tricore.sla
 
       lang=$pypcode/processors/Xtensa/data/languages
       chmod u+w $lang $lang/*.sinc $lang/xtensa_le.sla $lang/xtensa_be.sla

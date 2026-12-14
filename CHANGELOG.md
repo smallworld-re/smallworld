@@ -52,6 +52,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `debug` and `wait` raise `EmulationExecExceptionFailure` when they trap. On
   angr, `syscall` is a syscall that `hook_syscall` catches; Ghidra, which
   can't hook syscalls, raises `EmulationExecExceptionFailure` for it.
+- `AngrEmulator` and `GhidraEmulator` on TriCore run the instructions Ghidra's
+  language leaves empty, which did nothing: `svlcx`, `rslcx` and `bisr` save
+  and restore the lower context, and raise `EmulationExecExceptionFailure` for
+  their context traps; `ftou`, `ftouz`, `ftoq31`, `ftoq31z`, `q31tof`,
+  `utof`, `pack` and `unpack` compute their results. `ftoi` rounds to nearest
+  rather than toward zero, and `ftoi` and `ftoiz` saturate. SmallWorld's Nix
+  build patches the language for both (`nix/patches/ghidra-tricore.patch`);
+  angr warns if its pypcode lacks the patch. `TriCoreContextSaveArea`'s
+  `set_registers` also sets ICR to zero, its reset value.
 - `GhidraSymbolicEmulator` no longer treats a p-code `STORE` into the
   register space as a memory write, which reported it as an unmapped write or
   ran memory hooks on it.
