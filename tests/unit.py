@@ -6775,14 +6775,12 @@ class TriCoreLanguagePatchTests(unittest.TestCase):
                     int.from_bytes(words[4 * i : 4 * i + 4], "little"), expected, name
                 )
             self.assertEqual(emu.read_register("fcx"), self.CSA + 1)
-            if emulator_class is not emulators.UnicornEmulator:
-                # PCXI links the block as a lower context, with ICR's CCPN
-                # and IE, in TriCore 1.6.1's layout. Unicorn's QEMU puts
-                # them, and ICR's IE, where TriCore 1.3 has them.
-                self.assertEqual(
-                    emu.read_register("pcxi"), (5 << 22) | (1 << 21) | self.CSA
-                )
-                self.assertEqual(emu.read_register("icr"), icr)
+            # PCXI links the block as a lower context, with ICR's CCPN and
+            # IE, in TriCore 1.6.1's layout.
+            self.assertEqual(
+                emu.read_register("pcxi"), (5 << 22) | (1 << 21) | self.CSA
+            )
+            self.assertEqual(emu.read_register("icr"), icr)
 
     def test_svlcx(self):
         self.check_lower_save("0d000002", self.ICR)
@@ -6870,6 +6868,57 @@ class TriCoreLanguagePatchTests(unittest.TestCase):
         finally:
             tricore._check_language.cache_clear()
         self.assertIn("unpatched", logs.output[0])
+
+
+class TriCoreUnicornContextFieldTests(unittest.TestCase):
+    """Unicorn puts PCXI's and ICR's context fields where TriCore 1.6.1 has
+    them, with nix/patches/unicorn-tricore-161-context-fields.patch; its
+    QEMU kept TriCore 1.3's positions."""
+
+    run_code = TriCoreUseropTests.run_code
+    platform = TriCoreUseropTests.platform
+    RAM = TriCoreUseropTests.RAM
+    CSA = TriCoreLanguagePatchTests.CSA
+    csa = TriCoreLanguagePatchTests.csa
+
+    def test_call_saves_icr_in_pcxi(self):
+        # call +4; nop; nop
+        emu = self.run_code(
+            emulators.UnicornEmulator,
+            "5c02" "0000" "0000",
+            ram=self.csa([self.CSA + 1]),
+            pcxi=0,
+            fcx=self.CSA,
+            lcx=self.CSA + 3,
+            icr=0x8005,
+        )
+        # CCPN in bits 29:22, PIE in 21 and UL in 20
+        self.assertEqual(emu.read_register("pcxi"), 0x01700180)
+
+    def test_ret_takes_ul_from_bit_20(self):
+        # ret, from the upper context that PCXI names, marked as one in bit
+        # 20, with call depth counting off so that it doesn't underflow
+        saved = [0, 0xB00, 0x7000, 0x4002] + [0] * 12
+        emu = self.run_code(
+            emulators.UnicornEmulator,
+            "0090",
+            ram=self.csa(saved),
+            pcxi=(1 << 20) | self.CSA,
+            fcx=self.CSA + 1,
+            a11=0x4002,
+            psw=0xB00,
+        )
+        self.assertEqual(emu.read_register("pcxi"), 0)
+        self.assertEqual(emu.read_register("fcx"), self.CSA)
+        self.assertEqual(emu.read_register("a10"), 0x7000)
+
+    def test_enable_and_disable_use_bit_15(self):
+        for code, icr, expected in (
+            ("0d000003", 0x0005, 0x8005),  # enable
+            ("0d004003", 0x8005, 0x0005),  # disable
+        ):
+            emu = self.run_code(emulators.UnicornEmulator, code, icr=icr)
+            self.assertEqual(emu.read_register("icr"), expected, code)
 
 
 class UnicornPPC64InitTests(unittest.TestCase):

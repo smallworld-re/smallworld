@@ -1,0 +1,292 @@
+Place TriCore 1.6.1's PCXI and ICR fields where 1.6.1 has them.
+
+TriCore 1.6.1 moved PCXI.PCPN to bits 29:22, PCXI.PIE to bit 21 and
+PCXI.UL to bit 20, and ICR.IE to bit 15. Unicorn's QEMU keeps TriCore
+1.3's positions (bits 31:24, 23 and 22, and bit 8) for every CPU, the
+tc27x included, so call, ret, rfe, rfm, svlcx, svucx, rslcx, bisr, trap
+entry, enable, disable and restore read and write the wrong bits. Code
+built for 1.6.1, such as an RTOS building a task's first context, then
+traps with a context type error, and PCXI and ICR read back wrongly.
+Pick the positions by the CPU's version, as later QEMU does.
+
+Also make bisr set ICR.CCPN to its operand, rather than OR the operand
+into it, as QEMU does.
+
+diff -ru a/qemu/target/tricore/cpu.h b/qemu/target/tricore/cpu.h
+--- a/qemu/target/tricore/cpu.h
++++ b/qemu/target/tricore/cpu.h
+@@ -228,6 +228,8 @@
+ #define MASK_PCXI_PIE_1_3  0x00800000
+ #define MASK_PCXI_PIE_1_6  0x00200000
+ #define MASK_PCXI_UL   0x00400000
++#define MASK_PCXI_PCPN_1_6 0x3fc00000
++#define MASK_PCXI_UL_1_6   0x00100000
+ #define MASK_PCXI_PCXS 0x000f0000
+ #define MASK_PCXI_PCXO 0x0000ffff
+ 
+diff -ru a/qemu/target/tricore/op_helper.c b/qemu/target/tricore/op_helper.c
+--- a/qemu/target/tricore/op_helper.c
++++ b/qemu/target/tricore/op_helper.c
+@@ -23,6 +23,83 @@
+ #include "qemu/crc32c.h"
+ 
+ 
++
++/*
++ * TriCore 1.6.1 moved PCXI's PCPN, PIE and UL fields, and ICR's IE bit;
++ * pick their positions by the CPU's version, as later QEMU does.
++ */
++static bool pcxi_161(CPUTriCoreState *env)
++{
++    return tricore_feature(env, TRICORE_FEATURE_161);
++}
++
++static uint32_t pcxi_get_pcpn(CPUTriCoreState *env)
++{
++    return pcxi_161(env) ? (env->PCXI & MASK_PCXI_PCPN_1_6) >> 22
++                         : (env->PCXI & MASK_PCXI_PCPN) >> 24;
++}
++
++static void pcxi_set_pcpn(CPUTriCoreState *env, uint32_t val)
++{
++    if (pcxi_161(env)) {
++        env->PCXI = (env->PCXI & ~MASK_PCXI_PCPN_1_6) | ((val & 0xff) << 22);
++    } else {
++        env->PCXI = (env->PCXI & ~MASK_PCXI_PCPN) | ((val & 0xff) << 24);
++    }
++}
++
++static uint32_t pcxi_pie_mask(CPUTriCoreState *env)
++{
++    return pcxi_161(env) ? MASK_PCXI_PIE_1_6 : MASK_PCXI_PIE_1_3;
++}
++
++static uint32_t pcxi_get_pie(CPUTriCoreState *env)
++{
++    return (env->PCXI & pcxi_pie_mask(env)) != 0;
++}
++
++static void pcxi_set_pie(CPUTriCoreState *env, uint32_t val)
++{
++    env->PCXI = (env->PCXI & ~pcxi_pie_mask(env)) |
++                (val ? pcxi_pie_mask(env) : 0);
++}
++
++static uint32_t pcxi_ul_mask(CPUTriCoreState *env)
++{
++    return pcxi_161(env) ? MASK_PCXI_UL_1_6 : MASK_PCXI_UL;
++}
++
++static uint32_t pcxi_get_ul(CPUTriCoreState *env)
++{
++    return (env->PCXI & pcxi_ul_mask(env)) != 0;
++}
++
++static void pcxi_set_ul(CPUTriCoreState *env, uint32_t val)
++{
++    env->PCXI = (env->PCXI & ~pcxi_ul_mask(env)) |
++                (val ? pcxi_ul_mask(env) : 0);
++}
++
++static uint32_t icr_ie_mask(CPUTriCoreState *env)
++{
++    return pcxi_161(env) ? MASK_ICR_IE_1_6 : MASK_ICR_IE_1_3;
++}
++
++static uint32_t icr_get_ie(CPUTriCoreState *env)
++{
++    return (env->ICR & icr_ie_mask(env)) != 0;
++}
++
++static void icr_set_ie(CPUTriCoreState *env, uint32_t val)
++{
++    env->ICR = (env->ICR & ~icr_ie_mask(env)) | (val ? icr_ie_mask(env) : 0);
++}
++
++static void icr_set_ccpn(CPUTriCoreState *env, uint32_t val)
++{
++    env->ICR = (env->ICR & ~MASK_ICR_CCPN) | (val & MASK_ICR_CCPN);
++}
++
+ /* Exception helpers */
+ 
+ static void QEMU_NORETURN
+@@ -84,11 +161,9 @@
+       ICR.IE and ICR.CCPN are saved */
+ 
+     /* PCXI.PIE = ICR.IE */
+-    env->PCXI = ((env->PCXI & ~MASK_PCXI_PIE_1_3) +
+-                ((env->ICR & MASK_ICR_IE_1_3) << 15));
++    pcxi_set_pie(env, icr_get_ie(env));
+     /* PCXI.PCPN = ICR.CCPN */
+-    env->PCXI = (env->PCXI & 0xffffff) +
+-                ((env->ICR & MASK_ICR_CCPN) << 24);
++    pcxi_set_pcpn(env, env->ICR & MASK_ICR_CCPN);
+     /* Update PC using the trap vector table */
+     env->PC = env->BTV | (class << 5);
+ 
+@@ -2461,13 +2536,11 @@
+     save_context_upper(env, ea);
+ 
+     /* PCXI.PCPN = ICR.CCPN; */
+-    env->PCXI = (env->PCXI & 0xffffff) +
+-                ((env->ICR & MASK_ICR_CCPN) << 24);
++    pcxi_set_pcpn(env, env->ICR & MASK_ICR_CCPN);
+     /* PCXI.PIE = ICR.IE; */
+-    env->PCXI = ((env->PCXI & ~MASK_PCXI_PIE_1_3) +
+-                ((env->ICR & MASK_ICR_IE_1_3) << 15));
++    pcxi_set_pie(env, icr_get_ie(env));
+     /* PCXI.UL = 1; */
+-    env->PCXI |= MASK_PCXI_UL;
++    pcxi_set_ul(env, 1);
+ 
+     /* PCXI[19: 0] = FCX[19: 0]; */
+     env->PCXI = (env->PCXI & 0xfff00000) + (env->FCX & 0xfffff);
+@@ -2506,7 +2579,7 @@
+         raise_exception_sync_helper(env, TRAPC_CTX_MNG, TIN3_CSU, GETPC());
+     }
+     /* if (PCXI.UL == 0) then trap(CTYP); */
+-    if ((env->PCXI & MASK_PCXI_UL) == 0) {
++    if (pcxi_get_ul(env) == 0) {
+         /* CTYP trap */
+         cdc_increment(&psw); /* restore to the start of helper */
+         psw_write(env, psw);
+@@ -2559,21 +2632,19 @@
+ 
+ 
+     /* PCXI.PCPN = ICR.CCPN */
+-    env->PCXI = (env->PCXI & 0xffffff) +
+-                 ((env->ICR & MASK_ICR_CCPN) << 24);
++    pcxi_set_pcpn(env, env->ICR & MASK_ICR_CCPN);
+     /* PCXI.PIE  = ICR.IE */
+-    env->PCXI = ((env->PCXI & ~MASK_PCXI_PIE_1_3) +
+-                 ((env->ICR & MASK_ICR_IE_1_3) << 15));
++    pcxi_set_pie(env, icr_get_ie(env));
+     /* PCXI.UL = 0 */
+-    env->PCXI &= ~(MASK_PCXI_UL);
++    pcxi_set_ul(env, 0);
+     /* PCXI[19: 0] = FCX[19: 0] */
+     env->PCXI = (env->PCXI & 0xfff00000) + (env->FCX & 0xfffff);
+     /* FXC[19: 0] = new_FCX[19: 0] */
+     env->FCX = (env->FCX & 0xfff00000) + (new_FCX & 0xfffff);
+     /* ICR.IE = 1 */
+-    env->ICR |= MASK_ICR_IE_1_3;
++    icr_set_ie(env, 1);
+ 
+-    env->ICR |= const9; /* ICR.CCPN = const9[7: 0];*/
++    icr_set_ccpn(env, const9); /* ICR.CCPN = const9[7: 0];*/
+ 
+     if (tmp_FCX == env->LCX) {
+         /* FCD trap */
+@@ -2592,7 +2663,7 @@
+         raise_exception_sync_helper(env, TRAPC_CTX_MNG, TIN3_CSU, GETPC());
+     }
+     /* if (PCXI.UL == 0) then trap(CTYP); */
+-    if ((env->PCXI & MASK_PCXI_UL) == 0) {
++    if (pcxi_get_ul(env) == 0) {
+         /* raise CTYP trap */
+         raise_exception_sync_helper(env, TRAPC_CTX_MNG, TIN3_CTYP, GETPC());
+     }
+@@ -2603,11 +2674,9 @@
+     }
+     env->PC = env->gpr_a[11] & ~0x1;
+     /* ICR.IE = PCXI.PIE; */
+-    env->ICR = (env->ICR & ~MASK_ICR_IE_1_3)
+-            + ((env->PCXI & MASK_PCXI_PIE_1_3) >> 15);
++    icr_set_ie(env, pcxi_get_pie(env));
+     /* ICR.CCPN = PCXI.PCPN; */
+-    env->ICR = (env->ICR & ~MASK_ICR_CCPN) +
+-               ((env->PCXI & MASK_PCXI_PCPN) >> 24);
++    icr_set_ccpn(env, pcxi_get_pcpn(env));
+     /*EA = {PCXI.PCXS, 6'b0, PCXI.PCXO, 6'b0};*/
+     ea = ((env->PCXI & MASK_PCXI_PCXS) << 12) +
+          ((env->PCXI & MASK_PCXI_PCXO) << 6);
+@@ -2628,11 +2697,9 @@
+ {
+     env->PC = (env->gpr_a[11] & ~0x1);
+     /* ICR.IE = PCXI.PIE; */
+-    env->ICR = (env->ICR & ~MASK_ICR_IE_1_3)
+-            | ((env->PCXI & MASK_PCXI_PIE_1_3) >> 15);
++    icr_set_ie(env, pcxi_get_pie(env));
+     /* ICR.CCPN = PCXI.PCPN; */
+-    env->ICR = (env->ICR & ~MASK_ICR_CCPN) |
+-               ((env->PCXI & MASK_PCXI_PCPN) >> 24);
++    icr_set_ccpn(env, pcxi_get_pcpn(env));
+     /* {PCXI, PSW, A[10], A[11]} = M(DCX, 4 * word); */
+     env->PCXI = cpu_ldl_data(env, env->DCX);
+     psw_write(env, cpu_ldl_data(env, env->DCX+4));
+@@ -2691,13 +2758,11 @@
+     save_context_lower(env, ea);
+ 
+     /* PCXI.PCPN = ICR.CCPN; */
+-    env->PCXI = (env->PCXI & 0xffffff) +
+-                ((env->ICR & MASK_ICR_CCPN) << 24);
++    pcxi_set_pcpn(env, env->ICR & MASK_ICR_CCPN);
+     /* PCXI.PIE = ICR.IE; */
+-    env->PCXI = ((env->PCXI & ~MASK_PCXI_PIE_1_3) +
+-                ((env->ICR & MASK_ICR_IE_1_3) << 15));
++    pcxi_set_pie(env, icr_get_ie(env));
+     /* PCXI.UL = 0; */
+-    env->PCXI &= ~MASK_PCXI_UL;
++    pcxi_set_ul(env, 0);
+ 
+     /* PCXI[19: 0] = FCX[19: 0]; */
+     env->PCXI = (env->PCXI & 0xfff00000) + (env->FCX & 0xfffff);
+@@ -2734,13 +2799,11 @@
+     save_context_upper(env, ea);
+ 
+     /* PCXI.PCPN = ICR.CCPN; */
+-    env->PCXI = (env->PCXI & 0xffffff) +
+-                ((env->ICR & MASK_ICR_CCPN) << 24);
++    pcxi_set_pcpn(env, env->ICR & MASK_ICR_CCPN);
+     /* PCXI.PIE = ICR.IE; */
+-    env->PCXI = ((env->PCXI & ~MASK_PCXI_PIE_1_3) +
+-                ((env->ICR & MASK_ICR_IE_1_3) << 15));
++    pcxi_set_pie(env, icr_get_ie(env));
+     /* PCXI.UL = 1; */
+-    env->PCXI |= MASK_PCXI_UL;
++    pcxi_set_ul(env, 1);
+ 
+     /* PCXI[19: 0] = FCX[19: 0]; */
+     env->PCXI = (env->PCXI & 0xfff00000) + (env->FCX & 0xfffff);
+@@ -2764,7 +2827,7 @@
+         raise_exception_sync_helper(env, TRAPC_CTX_MNG, TIN3_CSU, GETPC());
+     }
+     /* if (PCXI.UL == 1) then trap(CTYP); */
+-    if ((env->PCXI & MASK_PCXI_UL) != 0) {
++    if (pcxi_get_ul(env) != 0) {
+         /* CTYP trap */
+         raise_exception_sync_helper(env, TRAPC_CTX_MNG, TIN3_CTYP, GETPC());
+     }
+diff -ru a/qemu/target/tricore/translate.c b/qemu/target/tricore/translate.c
+--- a/qemu/target/tricore/translate.c
++++ b/qemu/target/tricore/translate.c
+@@ -8758,12 +8758,14 @@
+         /* raise EXCP_DEBUG */
+         break;
+     case OPC2_32_SYS_DISABLE:
+-        tcg_gen_andi_tl(tcg_ctx, tcg_ctx->cpu_ICR, tcg_ctx->cpu_ICR, ~MASK_ICR_IE_1_3);
++        tcg_gen_andi_tl(tcg_ctx, tcg_ctx->cpu_ICR, tcg_ctx->cpu_ICR,
++                        ~(has_feature(ctx, TRICORE_FEATURE_161) ? MASK_ICR_IE_1_6 : MASK_ICR_IE_1_3));
+         break;
+     case OPC2_32_SYS_DSYNC:
+         break;
+     case OPC2_32_SYS_ENABLE:
+-        tcg_gen_ori_tl(tcg_ctx, tcg_ctx->cpu_ICR, tcg_ctx->cpu_ICR, MASK_ICR_IE_1_3);
++        tcg_gen_ori_tl(tcg_ctx, tcg_ctx->cpu_ICR, tcg_ctx->cpu_ICR,
++                       (has_feature(ctx, TRICORE_FEATURE_161) ? MASK_ICR_IE_1_6 : MASK_ICR_IE_1_3));
+         break;
+     case OPC2_32_SYS_ISYNC:
+         break;
+@@ -8807,7 +8809,10 @@
+         if (has_feature(ctx, TRICORE_FEATURE_16)) {
+             if ((ctx->hflags & TRICORE_HFLAG_KUU) == TRICORE_HFLAG_SM ||
+                 (ctx->hflags & TRICORE_HFLAG_KUU) == TRICORE_HFLAG_UM1) {
+-                tcg_gen_deposit_tl(tcg_ctx, tcg_ctx->cpu_ICR, tcg_ctx->cpu_ICR, tcg_ctx->cpu_gpr_d[r1], 8, 1);
++                tcg_gen_deposit_tl(tcg_ctx, tcg_ctx->cpu_ICR, tcg_ctx->cpu_ICR,
++                                   tcg_ctx->cpu_gpr_d[r1],
++                                   has_feature(ctx, TRICORE_FEATURE_161) ? 15 : 8,
++                                   1);
+             } /* else raise privilege trap */
+         } else {
+             generate_trap(ctx, TRAPC_INSN_ERR, TIN2_IOPC);

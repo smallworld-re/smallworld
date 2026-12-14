@@ -61,6 +61,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   build patches the language for both (`nix/patches/ghidra-tricore.patch`);
   angr warns if its pypcode lacks the patch. `TriCoreContextSaveArea`'s
   `set_registers` also sets ICR to zero, its reset value.
+- `UnicornEmulator` on TriCore puts PCXI's PCPN, PIE and UL fields and ICR's
+  IE bit where TriCore 1.6.1 has them, rather than where TriCore 1.3 does, in
+  `call`, `ret`, `rfe`, `rfm`, `svlcx`, `svucx`, `rslcx`, `bisr`, trap entry,
+  `enable`, `disable` and `restore`; and `bisr` sets ICR.CCPN to its operand,
+  rather than ORing it in. SmallWorld's Nix build patches Unicorn
+  (`nix/patches/unicorn-tricore-161-context-fields.patch`).
 - `GhidraSymbolicEmulator` no longer treats a p-code `STORE` into the
   register space as a memory write, which reported it as an unmapped write or
   ran memory hooks on it.
