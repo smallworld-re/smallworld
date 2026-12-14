@@ -546,6 +546,9 @@ class ElfExecutable(Executable):
         self._page_size = page_size
         self._user_base = user_base
         self._file_base = 0
+        # Whether the file's base is fixed even though it is 0; see
+        # _image_base().
+        self._fixed_file_base = False
         self._segments: typing.Dict[int, typing.Tuple[int, int]] = dict()
         self._section_offsets: typing.Dict[int, int] = dict()
         # Loadable segments the CPU can't address, so not mapped, by the
@@ -623,7 +626,7 @@ class ElfExecutable(Executable):
             self._relocator = ElfRelocator.for_platform(self.platform)
 
         # Determine the file base address.
-        self._file_base = elf.imagebase
+        self._file_base = self._image_base(elf)
         self._determine_base()
 
         # Load this file.
@@ -737,6 +740,23 @@ class ElfExecutable(Executable):
             architecture = self.platform.architecture
         return Platform(architecture, byteorder)
 
+    def _image_base(self, elf) -> int:
+        # LIEF's image base is the lowest p_vaddr - p_offset over the PT_LOAD
+        # segments: where file offset 0 would be mapped.  A segment loaded
+        # below its own file offset - the AVR8's .text, at address 0 - makes
+        # that difference wrap around, and the minimum then comes from some
+        # other segment: an AVR8 image got a base in data memory, with its
+        # code at a negative offset.  Such an image is linked for fixed
+        # addresses, so its base is its lowest segment's, even when that is
+        # 0, which otherwise means "no base".
+        loads = [
+            phdr for phdr in elf.segments if phdr.type == lief.ELF.Segment.TYPE.LOAD
+        ]
+        if any(phdr.virtual_address < phdr.file_offset for phdr in loads):
+            self._fixed_file_base = True
+            return min(phdr.virtual_address for phdr in loads)
+        return elf.imagebase
+
     def _determine_base(self):
         # Determine the base address of this image
         #
@@ -756,7 +776,7 @@ class ElfExecutable(Executable):
 
         if self._user_base is None:
             # No user base requested
-            if self._file_base == 0:
+            if self._file_base == 0 and not self._fixed_file_base:
                 # No file base defined.
                 # Need the user to provide one
                 raise ConfigurationError(
@@ -766,7 +786,7 @@ class ElfExecutable(Executable):
                 self.address = self._file_base
         else:
             # User base requested
-            if self._file_base == 0:
+            if self._file_base == 0 and not self._fixed_file_base:
                 # No file base requested; we are okay with this.
                 self.address = self._user_base
             elif self._user_base == self._file_base:

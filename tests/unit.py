@@ -17164,6 +17164,28 @@ class AVR8Tests(unittest.TestCase):
             machine.add(exe)
             machine.apply(emu)
 
+    def test_elf_base_is_its_lowest_segment(self):
+        # .text is at address 0 but not at file offset 0, which LIEF's image
+        # base (the lowest p_vaddr - p_offset) wraps around on: the base came
+        # from .data instead, and the code sat at a negative offset.
+        path = os.path.join(os.path.dirname(__file__), "elf", "elf.avr8.elf")
+        with open(path, "rb") as f:
+            exe = state.memory.code.Executable.from_elf(f, platform=self.platform)
+        self.assertEqual(exe.address, 0)
+        self.assertEqual(min(exe), 0)
+        self.assertEqual(exe.get_capacity(), 0x30)
+        # The image is linked for fixed addresses, though its base is 0.
+        with open(path, "rb") as f:
+            exe = state.memory.code.Executable.from_elf(
+                f, platform=self.platform, address=0
+            )
+        self.assertEqual(exe.address, 0)
+        with open(path, "rb") as f:
+            with self.assertRaises(exceptions.ConfigurationError):
+                state.memory.code.Executable.from_elf(
+                    f, platform=self.platform, address=0x1000
+                )
+
     def _object(self, name):
         path = os.path.join(os.path.dirname(__file__), "elf", name)
         with open(path, "rb") as f:
