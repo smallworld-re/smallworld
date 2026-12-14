@@ -208,6 +208,9 @@ The general registers live in data memory at 0x00-0x1F, as on the hardware,
 and the emulators map that range, and SREG's byte at 0x5F, themselves. A
 register operand there is not a memory access, so no memory hook sees it, but
 a load or store through a pointer that reaches the register file is.
+``lds`` and ``sts`` name their address in the instruction, and Ghidra's
+language reads that as a register operand, so no memory hook sees an ``lds``
+or ``sts`` that reaches the register file or SREG's byte either.
 Set the registers through the CPU: the emulators refuse a memory write that
 reaches 0x800000-0x80001F, so a harness that maps the data space maps it from
 0x800020, and an ``AVR8Stack`` must start there or above. (The CPU is applied
