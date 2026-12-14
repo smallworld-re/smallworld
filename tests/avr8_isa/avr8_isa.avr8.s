@@ -109,6 +109,45 @@ skipped:
     movw    r12, r0         ; r13:r12 = 0xe000
     clr     r1
 
+    ; C is bit 15 of the product before the shift, and Z whether the
+    ; shifted result is 0; fmulsu multiplies a signed Rd by an unsigned Rr.
+    ; R1:R0 and SREG after each land at data[0x148+], three bytes apiece.
+    out     0x3f, r1
+    ldi     r16, 0xff
+    ldi     r17, 0xff
+    fmul    r16, r17        ; 0xff * 0xff = 0xfe01: 0xfc02, C
+    in      r16, 0x3f
+    sts     0x0148, r0
+    sts     0x0149, r1
+    sts     0x014a, r16
+    clr     r1
+    out     0x3f, r1
+    ldi     r16, 0xff
+    fmulsu  r16, r17        ; -1 * 255 = 0xff01: 0xfe02, C
+    in      r16, 0x3f
+    sts     0x014b, r0
+    sts     0x014c, r1
+    sts     0x014d, r16
+    clr     r1
+    out     0x3f, r1
+    ldi     r16, 0x80
+    ldi     r17, 0x80
+    fmuls   r16, r17        ; -128 * -128 = 0x4000: 0x8000
+    in      r16, 0x3f
+    sts     0x014e, r0
+    sts     0x014f, r1
+    sts     0x0150, r16
+    clr     r1
+    out     0x3f, r1
+    ldi     r16, 0x80
+    ldi     r17, 0
+    fmul    r16, r17        ; 0x80 * 0 = 0: Z
+    in      r16, 0x3f
+    sts     0x0151, r0
+    sts     0x0152, r1
+    sts     0x0153, r16
+    clr     r1
+
     ; SREG through in.
     out     0x3f, r1
     sec

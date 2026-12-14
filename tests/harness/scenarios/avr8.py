@@ -10,14 +10,15 @@ form - ``lds``/``sts``, ``ld``/``st`` through X, Y+q and -Z, ``in``/``out``,
 register through a pointer, and checks where the bytes landed and the flat
 addresses memory hooks report: an instruction's register operands are not
 memory accesses, but a load through a pointer that reaches the register file
-is, and ``lpm`` reads the one byte at Z.  It also checks the skip instructions, ``icall``'s word-addressed target,
-and what ``nix/patches/ghidra-avr8.patch`` fixes: the byte order of the
-return address a call pushes, ``fmul``/``fmuls``, a skip that holds only
-for the instruction straight after the skip instruction, V after ``adc``
-and ``adiw``, H, ``lpm``'s one-byte read, and ``spm``, which leaves flash as
-it is.  Run against an
-unpatched Ghidra, it fails, which makes it the check that the patched
-language loaded (see ``nix/ghidra.nix``).
+is, and ``lpm`` reads the one byte at Z.  It also checks the skip
+instructions, ``icall``'s word-addressed target, and what
+``nix/patches/ghidra-avr8.patch`` fixes: the byte order of the return
+address a call pushes, ``fmul``, ``fmuls`` and ``fmulsu`` with their C and
+Z, a skip that holds only for the instruction straight after the skip
+instruction, V after ``adc`` and ``adiw``, H, ``lpm``'s one-byte read, and
+``spm``, which leaves flash as it is.  Run against an unpatched Ghidra, it
+fails, which makes it the check that the patched language loaded (see
+``nix/ghidra.nix``).
 """
 
 from __future__ import annotations
@@ -119,6 +120,11 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     def data(offset: int) -> int:
         return emulator.read_memory(AVR8_DATA_BASE + offset, 1)[0]
 
+    def data16(offset: int) -> int:
+        return int.from_bytes(
+            emulator.read_memory(AVR8_DATA_BASE + offset, 2), "little"
+        )
+
     checks = {
         "data[0x100] (sts)": (data(0x100), 0x5A),
         "r2 (lds)": (final_cpu.r2.get(), 0x5A),
@@ -153,6 +159,14 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
         "r18 (a branch back runs what cpse skipped)": (final_cpu.r18.get(), 2),
         "r11:r10 (fmul)": (final_cpu.r11r10.get(), 0x2000),
         "r13:r12 (fmuls)": (final_cpu.r13r12.get(), 0xE000),
+        "fmul 0xff * 0xff": (data16(0x148), 0xFC02),
+        "SREG after fmul 0xff * 0xff": (data(0x14A), 0x01),
+        "fmulsu 0xff * 0xff": (data16(0x14B), 0xFE02),
+        "SREG after fmulsu 0xff * 0xff": (data(0x14D), 0x01),
+        "fmuls 0x80 * 0x80": (data16(0x14E), 0x8000),
+        "SREG after fmuls 0x80 * 0x80": (data(0x150), 0x00),
+        "fmul 0x80 * 0": (data16(0x151), 0x0000),
+        "SREG after fmul 0x80 * 0": (data(0x153), 0x02),
         "r14 (in SREG)": (final_cpu.r14.get(), 0x03),
         "SREG after adc 0xff + 0x80": (data(0x140), 0x19),
         "SREG after adc 0x7f + 0 + carry": (data(0x141), 0x2C),
