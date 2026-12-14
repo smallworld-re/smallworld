@@ -9234,6 +9234,42 @@ class ElfIgnorePlatformTests(unittest.TestCase):
         self.assertIsNone(elf.platform)
 
 
+class ElfUnalignedSegmentTests(unittest.TestCase):
+    """Segments whose address and file offset disagree modulo the page size
+    load at their exact addresses, as bare-metal loaders put them.
+
+    TriCore's linker aligns segments to 2 bytes, so this is its default
+    layout; the loader used to load them a page off, at the file offset's
+    page.
+    """
+
+    TEXT = bytes(range(1, 9))
+    DATA = b"\xaa\xbb\xcc\xdd"
+
+    def image(self):
+        # Code at file offset 0x74, address 0x1000; data right after it in
+        # the file, at address 0x1008, in the same page as the code, with
+        # 4 more bytes of bss.
+        text_offset = 0x34 + 2 * 0x20
+        data_offset = text_offset + len(self.TEXT)
+        ehdr = b"\x7fELF" + bytes([1, 1, 1]) + bytes(9)
+        ehdr += struct.pack(
+            "<HHIIIIIHHHHHH", 2, 44, 1, 0x1000, 0x34, 0, 0, 0x34, 0x20, 2, 0x28, 0, 0
+        )
+        phdrs = struct.pack(
+            "<IIIIIIII", 1, text_offset, 0x1000, 0x1000, 8, 8, 5, 2
+        ) + struct.pack("<IIIIIIII", 1, data_offset, 0x1008, 0x1008, 4, 8, 6, 2)
+        return ehdr + phdrs + self.TEXT + self.DATA
+
+    def test_segments_load_at_their_addresses(self):
+        elf = ElfExecutable(io.BytesIO(self.image()))
+        self.assertEqual(elf.read_bytes(0x1000, 8), self.TEXT)
+        self.assertEqual(elf.read_bytes(0x1008, 8), self.DATA + bytes(4))
+        self.assertEqual(elf.entrypoint, 0x1000)
+        self.assertTrue(elf.bounds.contains((0x1000, 0x1008)))
+        self.assertFalse(elf.bounds.contains_value(0x1008))
+
+
 class ElfArmFlaglessPlatformTests(unittest.TestCase):
     """An ARM ELF with no ABI flags, like a core dump, must honor an
     explicitly requested ARM32 platform instead of forcing ARM_V7A."""

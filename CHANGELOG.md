@@ -36,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `EmulationFetchUnmappedFailure`. QEMU's TriCore takes no bus errors and
   reads such memory as zeros, which run as `nop`s, so a jump to NULL or past
   the code slid on instead of failing.
+- The ELF loader places each segment at its exact address, as bare-metal
+  loaders do, rather than mapping whole pages of the file as the kernel
+  does. A segment whose address and file offset didn't agree modulo the page
+  size, the TriCore linker's default, loaded at the wrong address. Segments
+  are no longer padded to pages, so bytes of the file outside a segment, and
+  memory past a segment's end, are no longer part of the image.
 - `GhidraSymbolicEmulator` no longer treats a p-code `STORE` into the
   register space as a memory write, which reported it as an unmapped write or
   ran memory hooks on it.
