@@ -40,12 +40,13 @@ sr8266:
     addx2   a2, a2, a2
     add     a2, a2, a3
     # MMID: written, to no effect; CONFIGID0: written, to no effect, and
-    # read with CONFIGID1. (wsr a4, mmid: the assemblers don't know MMID.)
-    .byte   0x40, 0x59, 0x13
-    wsr     a4, configid0
-    rsr     a3, configid0
+    # read with CONFIGID1. The assemblers don't know MMID, and lx106's
+    # doesn't know CONFIGID0 or CONFIGID1, so these are encoded by hand.
+    .byte   0x40, 0x59, 0x13        # wsr a4, mmid
+    .byte   0x40, 0xb0, 0x13        # wsr a4, configid0
+    .byte   0x30, 0xb0, 0x03        # rsr a3, configid0
     addx2   a2, a2, a2
     add     a2, a2, a3
-    rsr     a3, configid1
+    .byte   0x30, 0xd0, 0x03        # rsr a3, configid1
     addx2   a2, a2, a2
     add     a2, a2, a3
