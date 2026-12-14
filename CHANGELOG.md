@@ -45,6 +45,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - TriCore's Capstone disassembler decodes TriCore 1.6.1, the version every
   emulator runs, rather than 1.3. Instructions TriCore 1.6 added, such as
   `fret` and `div.u`, were undecodable in traces, error reports and analyses.
+- `AngrEmulator` and `GhidraEmulator` on TriCore run the instructions that
+  Ghidra's sleigh leaves to user ops, which raised before. `isync`, `dsync`
+  and the cache maintenance instructions do nothing; `crc32`, `bmerge`,
+  `bsplit`, `stlcx`, `stucx`, `ldlcx` and `lducx` run; and `trapv`, `trapsv`,
+  `debug` and `wait` raise `EmulationExecExceptionFailure` when they trap. On
+  angr, `syscall` is a syscall that `hook_syscall` catches; Ghidra, which
+  can't hook syscalls, raises `EmulationExecExceptionFailure` for it.
 - `GhidraSymbolicEmulator` no longer treats a p-code `STORE` into the
   register space as a memory write, which reported it as an unmapped write or
   ran memory hooks on it.

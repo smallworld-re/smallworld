@@ -6339,6 +6339,178 @@ class TriCoreSleighSemanticsTests(unittest.TestCase):
         self.sha_carry(emulators.UnicornEmulator)
 
 
+class TriCoreUseropTests(unittest.TestCase):
+    """The sleigh leaves these instructions to user ops, which SmallWorld runs
+    on angr and Ghidra. Unicorn (QEMU) runs them itself, and checks the
+    expected values."""
+
+    platform = platforms.Platform(
+        platforms.Architecture.TRICORE, platforms.Byteorder.LITTLE
+    )
+    EMULATORS = (
+        emulators.AngrEmulator,
+        emulators.GhidraEmulator,
+        emulators.UnicornEmulator,
+    )
+    PSW_V = 1 << 30
+    RAM = 0x6000
+
+    def run_code(self, emulator_class, code, ram=b"", **registers):
+        machine = state.Machine()
+        cpu = state.cpus.CPU.for_platform(self.platform)
+        machine.add(cpu)
+        machine.add(
+            state.memory.code.Executable.from_bytes(bytes.fromhex(code), address=0x4000)
+        )
+        machine.add(
+            state.memory.RawMemory.from_bytes(ram.ljust(0x100, b"\0"), self.RAM)
+        )
+        cpu.pc.set(0x4000)
+        cpu.psw.set(0xB80)
+        for name, value in registers.items():
+            getattr(cpu, name).set(value)
+        emu = emulator_class(self.platform)
+        emu.add_exit_point(0x4000 + len(code) // 2)
+        machine.emulate(emu)
+        return emu
+
+    def each_emulator(self, emulator_classes=EMULATORS):
+        for emulator_class in emulator_classes:
+            with self.subTest(emulator=emulator_class.__name__):
+                yield emulator_class
+
+    def test_synchronization_does_nothing(self):
+        # isync; dsync
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(emulator_class, "0d00c0040d008004", d2=7)
+            self.assertEqual(emu.read_register("d2"), 7)
+
+    def test_cache_maintenance_keeps_its_addressing(self):
+        # cachea.i [a2+]4
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(emulator_class, "89208403", a2=self.RAM)
+            self.assertEqual(emu.read_register("a2"), self.RAM + 4)
+
+    def test_crc32(self):
+        # crc32 d2,d1,d0
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(
+                emulator_class, "4b103020", d0=0x12345678, d1=0x0F0F0F0F
+            )
+            self.assertEqual(
+                emu.read_register("d2"),
+                zlib.crc32(bytes.fromhex("12345678"), 0x0F0F0F0F),
+            )
+
+    def test_bmerge(self):
+        # bmerge d2,d0,d1
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(
+                emulator_class, "4b101020", d0=0x12345678, d1=0x0F0F0F0F
+            )
+            self.assertEqual(emu.read_register("d2"), 0x227D2AD5)
+
+    def test_bsplit(self):
+        # bsplit e2,d0
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(emulator_class, "4b009020", d0=0x12345678)
+            self.assertEqual(emu.read_register("d2"), 0x46EC)
+            self.assertEqual(emu.read_register("d3"), 0x1416)
+
+    def context_values(self, context):
+        return {name: 0x100 + i for i, name in enumerate(context) if name != "psw"}
+
+    def check_store(self, code, context):
+        registers = self.context_values(context)
+        registers["a2"] = self.RAM
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(emulator_class, code, **registers)
+            words = emu.read_memory(self.RAM, 4 * len(context))
+            for i, name in enumerate(context):
+                expected = 0xB80 if name == "psw" else registers[name]
+                self.assertEqual(
+                    int.from_bytes(words[4 * i : 4 * i + 4], "little"), expected, name
+                )
+
+    def check_load(self, code, context):
+        ram = b"".join((0x200 + i).to_bytes(4, "little") for i in range(len(context)))
+        registers = self.context_values(context)
+        registers["a2"] = self.RAM
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(emulator_class, code, ram=ram, **registers)
+            for i, name in enumerate(context):
+                if i >= 2:
+                    expected = 0x200 + i
+                elif name == "psw":
+                    expected = 0xB80
+                else:
+                    expected = registers[name]
+                self.assertEqual(emu.read_register(name), expected, name)
+
+    def test_stlcx(self):
+        # stlcx [a2]0
+        self.check_store("49208009", platforms.defs.tricore.TRICORE_LOWER_CONTEXT)
+
+    def test_stucx(self):
+        # stucx [a2]0
+        self.check_store("4920c009", platforms.defs.tricore.TRICORE_UPPER_CONTEXT)
+
+    def test_ldlcx(self):
+        # ldlcx [a2]0, which doesn't load PCXI or A11
+        self.check_load("49200009", platforms.defs.tricore.TRICORE_LOWER_CONTEXT)
+
+    def test_lducx(self):
+        # lducx [a2]0, which doesn't load PCXI or PSW
+        self.check_load("49204009", platforms.defs.tricore.TRICORE_UPPER_CONTEXT)
+
+    def test_angr_syscall_is_hookable(self):
+        # syscall 0x105; mov d3,1
+        numbers = []
+        machine = state.Machine()
+        cpu = state.cpus.CPU.for_platform(self.platform)
+        machine.add(cpu)
+        machine.add(
+            state.memory.code.Executable.from_bytes(
+                bytes.fromhex("ad509000" "82130000"), address=0x4000
+            )
+        )
+        cpu.pc.set(0x4000)
+        emu = emulators.AngrEmulator(self.platform)
+        emu.hook_syscalls(lambda emu, number: numbers.append(number))
+        emu.add_exit_point(0x4006)
+        machine.emulate(emu)
+        self.assertEqual(numbers, [0x105])
+        self.assertEqual(emu.read_register("d3"), 1)
+
+    def test_ghidra_syscall_raises(self):
+        with self.assertRaisesRegex(
+            exceptions.EmulationExecExceptionFailure, "syscall 261"
+        ):
+            self.run_code(emulators.GhidraEmulator, "ad509000")
+
+    def test_debug_without_debug_mode_does_nothing(self):
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(emulator_class, "0d000001", d2=7)
+            self.assertEqual(emu.read_register("d2"), 7)
+
+    def test_trapv_without_overflow_does_nothing(self):
+        # Unicorn hangs on this, so it's left out.
+        for emulator_class in self.each_emulator(
+            (emulators.AngrEmulator, emulators.GhidraEmulator)
+        ):
+            emu = self.run_code(emulator_class, "0d000005", d2=7)
+            self.assertEqual(emu.read_register("d2"), 7)
+
+    def test_traps_raise(self):
+        # trapv with V set; wait
+        for code, psw in (("0d000005", 0xB80 | self.PSW_V), ("0d008005", 0xB80)):
+            for emulator_class in self.each_emulator(
+                (emulators.AngrEmulator, emulators.GhidraEmulator)
+            ):
+                with self.assertRaises(exceptions.EmulationExecExceptionFailure):
+                    self.run_code(emulator_class, code, psw=psw)
+
+
 class UnicornPPC64InitTests(unittest.TestCase):
     """PPC64MachineDef.__init__ used `super(...)` without calling __init__."""
 

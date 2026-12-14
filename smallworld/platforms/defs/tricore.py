@@ -53,6 +53,45 @@ TRICORE_UPPER_CONTEXT = (
     "d15",
 )
 
+# The lower context, in the order `stlcx` stores it.
+TRICORE_LOWER_CONTEXT = (
+    "pcxi",
+    "a11",
+    "a2",
+    "a3",
+    "d0",
+    "d1",
+    "d2",
+    "d3",
+    "a4",
+    "a5",
+    "a6",
+    "a7",
+    "d4",
+    "d5",
+    "d6",
+    "d7",
+)
+
+# `ldlcx` and `lducx` load all but their context's first two words: PCXI,
+# and A11 or PSW.
+TRICORE_CONTEXT_FIRST_LOADED = 2
+
+# User ops in Ghidra's TriCore sleigh for instructions that only synchronize
+# or maintain caches, which have no effect in emulation.
+TRICORE_NOP_USEROPS = frozenset(
+    {
+        "isync",
+        "dsync",
+        "cache_address_ivld",
+        "cache_address_wb",
+        "cache_address_wi",
+        "cache_index_ivld",
+        "cache_index_wb",
+        "cache_index_wi",
+    }
+)
+
 # A context link (FCX, LCX and PCXI's low bits) holds a CSA block's address
 # bits 31:28 in bits 19:16 and its bits 21:6 in bits 15:0.
 TRICORE_CSA_LINK_MASK = 0xFFFFF
