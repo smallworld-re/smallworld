@@ -272,7 +272,9 @@ _SPECS = {
         load_address=0x4000000,
         link_register="lr",
     ),
-    # The fake exit point must fit the AVR's 16-bit word address.
+    # The fake exit point must fit the AVR's 16-bit word address, and its
+    # word address, 0x2D2E, must not read the same in either byte order, so
+    # that returning to it checks the order a call pushes a return address in.
     "avr8": ExitpointSpec(
         platform=PlatformSpec("AVR8", "LITTLE"),
         pc_register="pc",
@@ -280,7 +282,7 @@ _SPECS = {
         engines=("angr", "pcode"),
         mid_exit_offset=2,
         fake_return_size=2,
-        fake_exitpoint=0x5A5A,
+        fake_exitpoint=0x5A5C,
     ),
     "i386": ExitpointSpec(
         platform=PlatformSpec("X86_32", "LITTLE"),
