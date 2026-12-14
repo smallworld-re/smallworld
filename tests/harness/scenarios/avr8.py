@@ -100,19 +100,14 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     emulator.hook_memory_read(AVR8_DATA_BASE, AVR8_DATA_BASE + 0x20, note_read)
 
     # PORTB, which sbi and cbi change, and PINB, which sbis and sbic test,
-    # through a read hook that supplies its value.  Only single-byte reads
-    # are the program's: machine.emulate() reads all of data memory back,
-    # which on angr runs read hooks too.
+    # through a read hook that supplies its value.
     port_accesses = []
 
     def note_port_read(emu, addr, size, data):
-        if size == 1:
-            port_accesses.append(("R", addr, bytes(data)))
+        port_accesses.append(("R", addr, bytes(data)))
         return None
 
     def supply_pin(emu, addr, size, data):
-        if size != 1:
-            return None
         port_accesses.append(("R", addr, bytes(data)))
         return b"\x04"
 
@@ -144,7 +139,6 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     flash = code.to_bytes()
 
     final_cpu = machine.emulate(emulator).get_cpu()
-    port_program = list(port_accesses)
 
     def data(offset: int) -> int:
         return emulator.read_memory(AVR8_DATA_BASE + offset, 1)[0]
@@ -167,10 +161,8 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
         "r6 (in)": (final_cpu.r6.get(), 0x44),
         "r7 (lpm)": (final_cpu.r7.get(), 0x34),
         "data[0x147] (lpm of flash[0xffff])": (data(0x147), 0xA5),
-        # angr's read_memory() fires read hooks too, so the reads that
-        # machine.emulate() and the checks here make come after the program's.
         "program memory reads hooked (lpm)": (
-            code_reads[:2],
+            code_reads,
             [(final_cpu.r23r22.get(), 1), (0xFFFF, 1)],
         ),
         "program memory writes hooked (spm)": (code_writes, []),
@@ -205,7 +197,7 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
         "SREG after neg 1": (data(0x145), 0x35),
         "SREG after add 0x08 + 0x08": (data(0x146), 0x20),
         "I/O accesses hooked (out, sbi, cbi, sbis, sbic)": (
-            port_program,
+            port_accesses,
             [
                 ("W", AVR8_DATA_BASE + 0x25, b"\x01"),
                 ("R", AVR8_DATA_BASE + 0x25, b"\x01"),
