@@ -199,6 +199,20 @@ skipped:
     in      r16, 0x3f
     sts     0x0146, r16
 
+    ; sbi and cbi read I/O memory, change a bit and write it back; sbis and
+    ; sbic read it to decide whether to skip.  Ghidra runs them as ops on
+    ; memory itself, which hooks must still see.  PORTB (data 0x25) starts
+    ; at 1, and a read hook makes PINB (data 0x23) read 0x04.
+    ldi     r16, 0x01
+    out     0x05, r16       ; PORTB = 0x01
+    sbi     0x05, 3         ; PORTB = 0x09
+    cbi     0x05, 0         ; PORTB = 0x08
+    clr     r19
+    sbis    0x03, 2         ; skips, if the hook supplies bit 2
+    ori     r19, 1
+    sbic    0x03, 2         ; doesn't skip
+    ori     r19, 2
+
     ; icall jumps to the word address in Z.
     ldi     r30, pm_lo8(set_r15)
     ldi     r31, pm_hi8(set_r15)

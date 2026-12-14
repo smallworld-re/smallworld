@@ -10,8 +10,9 @@ form - ``lds``/``sts``, ``ld``/``st`` through X, Y+q and -Z, ``in``/``out``,
 register through a pointer, and checks where the bytes landed and the flat
 addresses memory hooks report: an instruction's register operands are not
 memory accesses, but a load through a pointer that reaches the register file
-is, and ``lpm`` reads the one byte at Z.  It also checks the skip
-instructions, ``icall``'s word-addressed target, and what
+is, and ``lpm`` reads the one byte at Z.  ``sbi``, ``cbi``, ``sbis`` and
+``sbic`` reach I/O memory too, and a read hook supplies what they read.  It
+also checks the skip instructions, ``icall``'s word-addressed target, and what
 ``nix/patches/ghidra-avr8.patch`` fixes: the byte order of the return
 address a call pushes, ``fmul``, ``fmuls`` and ``fmulsu`` with their C and
 Z, a skip that holds only for the instruction straight after the skip
@@ -98,6 +99,33 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
 
     emulator.hook_memory_read(AVR8_DATA_BASE, AVR8_DATA_BASE + 0x20, note_read)
 
+    # PORTB, which sbi and cbi change, and PINB, which sbis and sbic test,
+    # through a read hook that supplies its value.  Only single-byte reads
+    # are the program's: machine.emulate() reads all of data memory back,
+    # which on angr runs read hooks too.
+    port_accesses = []
+
+    def note_port_read(emu, addr, size, data):
+        if size == 1:
+            port_accesses.append(("R", addr, bytes(data)))
+        return None
+
+    def supply_pin(emu, addr, size, data):
+        if size != 1:
+            return None
+        port_accesses.append(("R", addr, bytes(data)))
+        return b"\x04"
+
+    emulator.hook_memory_read(
+        AVR8_DATA_BASE + 0x25, AVR8_DATA_BASE + 0x26, note_port_read
+    )
+    emulator.hook_memory_write(
+        AVR8_DATA_BASE + 0x25,
+        AVR8_DATA_BASE + 0x26,
+        lambda emu, addr, size, data: port_accesses.append(("W", addr, bytes(data))),
+    )
+    emulator.hook_memory_read(AVR8_DATA_BASE + 0x23, AVR8_DATA_BASE + 0x24, supply_pin)
+
     # All of program memory: lpm reads it, and spm must not write it.  The
     # language once also read flash at Z/2, and had spm store at 2·Z.
     code_reads = []
@@ -116,6 +144,7 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     flash = code.to_bytes()
 
     final_cpu = machine.emulate(emulator).get_cpu()
+    port_program = list(port_accesses)
 
     def data(offset: int) -> int:
         return emulator.read_memory(AVR8_DATA_BASE + offset, 1)[0]
@@ -175,6 +204,20 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
         "SREG after cpc 0x1f - 0x0f - carry": (data(0x144), 0x20),
         "SREG after neg 1": (data(0x145), 0x35),
         "SREG after add 0x08 + 0x08": (data(0x146), 0x20),
+        "I/O accesses hooked (out, sbi, cbi, sbis, sbic)": (
+            port_program,
+            [
+                ("W", AVR8_DATA_BASE + 0x25, b"\x01"),
+                ("R", AVR8_DATA_BASE + 0x25, b"\x01"),
+                ("W", AVR8_DATA_BASE + 0x25, b"\x09"),
+                ("R", AVR8_DATA_BASE + 0x25, b"\x09"),
+                ("W", AVR8_DATA_BASE + 0x25, b"\x08"),
+                ("R", AVR8_DATA_BASE + 0x23, b"\x00"),
+                ("R", AVR8_DATA_BASE + 0x23, b"\x00"),
+            ],
+        ),
+        "data[0x25] (sbi, cbi)": (data(0x25), 0x08),
+        "r19 (sbis, sbic on the hooked value)": (final_cpu.r19.get(), 2),
         "r15 (icall)": (final_cpu.r15.get(), 0x77),
         "sp": (final_cpu.sp.get(), 0x8FF),
         "memory writes hooked": (writes, [(AVR8_DATA_BASE + 0x100, b"\x5a")]),
