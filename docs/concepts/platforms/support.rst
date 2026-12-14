@@ -177,7 +177,12 @@ ATmega256x, AVRtiny and XMEGA families are not supported, and the ELF loader
 refuses their images. Program memory ends at 64 KiB: Ghidra refuses memory
 past it, while angr's flat memory does not, and angr wraps a jump past it to
 0, as a 64 KiB part's program counter does. Unicorn and Styx have no AVR, and
-SmallWorld's PANDA is built without QEMU's AVR target.
+SmallWorld's PANDA is built without QEMU's AVR target. avr1 parts, such as
+the AT90S1200, have no SRAM or SP, and keep return addresses in a 3-level
+hardware stack, which SmallWorld does not model: their calls push and pop
+through data memory at SP, as the other cores' do. Give avr1 code an
+``AVR8Stack``, or a call overwrites r0; and calls nested more than 3 deep do
+not wrap as they would on the part.
 
 The AVR is a Harvard machine: program memory is addressed in 16-bit words and
 data memory in bytes. SmallWorld lays them side by side in one flat map,

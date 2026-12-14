@@ -343,7 +343,8 @@ EF_AVR_MACH = 0x7F
 # registers, which Ghidra's avr8:LE:16:default language models: avr1, avr2,
 # avr25, avr3, avr35, avr4 and avr5.  avr31 and avr51 read flash with ELPM,
 # avr6 has a 22-bit program counter, avrtiny has only r16-r31, and avrxmega
-# lays out its I/O differently.
+# lays out its I/O differently.  avr1's hardware return stack is not
+# modeled: its calls use data memory at SP, as the other families' do.
 _AVR8_CLASSIC_FAMILIES = frozenset({1, 2, 25, 3, 35, 4, 5})
 
 
