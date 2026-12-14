@@ -27,6 +27,9 @@ from ghidra.pcode.exec import (  # type: ignore[import-not-found]
 )
 from ghidra.program.model.pcode import Varnode  # type: ignore[import-not-found]
 from ghidra.symz3.model import SymValueZ3  # type: ignore[import-not-found]
+from java.lang import (
+    AssertionError as JAssertionError,  # type: ignore[import-not-found]
+)
 from java.lang import String as JString  # type: ignore[import-not-found]
 from org.apache.commons.lang3.tuple import (
     Pair as JPair,  # type: ignore[import-not-found]
@@ -37,6 +40,7 @@ from ..emulator import Emulator
 from ..hookable import check_hookable_range, ranges_overlap
 from . import z3bridge
 from .ghidra import missing_userop, unsupported_userop
+from .accesses import InstructionAccesses, direct_accesses, step_direct_accesses
 from .machdefs import GhidraMachineDef
 from .typing import AbstractGhidraSymbolicEmulator
 
@@ -934,6 +938,18 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
                     pc,
                     None,
                 ) from e
+            except JAssertionError as exc:
+                # SymZ3's register state takes only fixed register offsets, so
+                # p-code that computes a register-space address (SPARC's
+                # register-window bank, for one) fails an internal assertion.
+                if "symbolic register" not in str(exc):
+                    raise
+                raise exceptions.EmulationExecInvalidFailure(
+                    "GhidraSymbolicEmulator cannot run an instruction that "
+                    "computes a register-space address",
+                    pc,
+                    None,
+                ) from exc
             except PcodeExecutionException as e:
                 if not missing_userop(e):
                     raise
@@ -1031,18 +1047,46 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
         raise exceptions.EmulationStop("Path diverged at symbolic CBRANCH")
 
     def _step_pcode_ops(self) -> tuple[bool, bool]:
-        """Per-pcode-op step loop with LOAD/STORE/COPY interception for hooks.
+        """Per-pcode-op step loop, which runs memory hooks around each op that
+        reaches memory: LOAD, STORE, and any op with a varnode in memory.
 
         Returns whether the instruction fell through, rather than taking a
         branch, and whether it wrote anything besides temporaries: a register,
         memory, or whatever a userop changes.
         """
         skip = False
+        stepped = False
         wrote_state = False
+        accesses = InstructionAccesses()
+        replacement = None
+        fixes = None
+        frame = None
         default_space = self.machdef.language.getDefaultSpace()
         default_space_id = default_space.getSpaceID()
+
+        def mapped_space(space_id: int):
+            return (default_space, 0) if space_id == default_space_id else None
+
+        def writes_state(op) -> bool:
+            # Whether Ghidra or SmallWorld runs it.
+            out = op.getOutput()
+            return (
+                op.getOpcode() in (op.STORE, op.CALLOTHER)
+                or (out is not None and not out.isUnique())
+            ) and not self.machdef.is_nop_userop(op)
+
         while True:
-            if skip:
+            if replacement is not None:
+                # Run the machine's corrected op in place of the next one.
+                self._thread.getExecutor().stepOp(
+                    replacement, frame, self._thread.getUseropLibrary()
+                )
+                self._thread.skipPcodeOp()
+                replacement = None
+            elif stepped:
+                # The op ran already, around the memory it accesses
+                stepped = False
+            elif skip:
                 skip = False
                 self._thread.skipPcodeOp()
             else:
@@ -1057,52 +1101,62 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
                 return fell_through, wrote_state
 
             code = frame.getCode()
+            if self.machdef.fixes_pcode:
+                if fixes is None:
+                    fixes = self.machdef.pcode_fixes(code)
+                replacement = fixes.get(frame.index())
+                if replacement is not None:
+                    wrote_state = wrote_state or writes_state(replacement)
+                    continue
+
             op = code[frame.index()]
             opcode = op.getOpcode()
-            # The op about to run, whether Ghidra or SmallWorld runs it.
-            out = op.getOutput()
-            if (
-                opcode in (op.STORE, op.CALLOTHER)
-                or (out is not None and not out.isUnique())
-            ) and not self.machdef.is_nop_userop(op):
-                wrote_state = True
+            wrote_state = wrote_state or writes_state(op)
 
             if opcode == op.STORE:
-                _, addr_var, data_var = op.getInputs()
-                self._process_write_breakpoint(addr_var, data_var)
+                space_var, addr_var, data_var = op.getInputs()
+                # Only the primary address space is memory; a STORE can also
+                # target the register space, where sleigh keeps indexed
+                # register files.
+                if space_var.getAddress().getOffset() == default_space_id:
+                    self._process_write_breakpoint(addr_var, data_var)
             elif opcode == op.LOAD:
                 space_var, addr_var = op.getInputs()
                 out_var = op.getOutput()
                 if space_var.getAddress().getOffset() == default_space_id:
                     self._process_read_breakpoint(addr_var, out_var)
                     skip = True
-            elif opcode == op.COPY:
-                in_var = op.getInputs()[0]
-                out_var = op.getOutput()
-                in_space = in_var.getAddress().getAddressSpace()
-                out_space = out_var.getAddress().getAddressSpace()
-                if in_space == default_space and out_space == default_space:
-                    raise NotImplementedError(
-                        f"RAM-to-RAM copy from {in_var} to {out_var}"
-                    )
-                if in_space == default_space:
-                    self._process_read_breakpoint(in_var, out_var, direct=True)
-                    skip = True
-                elif out_space == default_space:
-                    self._process_write_breakpoint(out_var, in_var, direct=True)
-                    skip = True
-            elif opcode == op.CBRANCH:
-                # Inspect the condition for a user-symbolic value. If both
-                # directions are SAT, this raises EmulationStop after
-                # setting self._fork_constraints; otherwise it returns
-                # and the next iteration's stepPcodeOp() executes the
-                # CBRANCH normally on the concrete side.
-                self._maybe_fork_on_symbolic_cbranch(op)
             elif self.machdef.is_nop_userop(op):
                 skip = True
-            elif self.machdef.userop(op) is not None:
-                self._run_userop(op)
-                skip = True
+            else:
+                if opcode == op.CBRANCH:
+                    # Inspect the condition for a user-symbolic value. If
+                    # both directions are SAT, this raises EmulationStop
+                    # after setting self._fork_constraints; otherwise it
+                    # returns and the CBRANCH runs normally on the concrete
+                    # side.
+                    self._maybe_fork_on_symbolic_cbranch(op)
+                # Any op may read or write memory at a fixed address,
+                # through a varnode in the default space.
+                reads, write = direct_accesses(op, mapped_space)
+                run = self._run_userop if self.machdef.userop(op) is not None else None
+                if reads or write is not None:
+                    step_direct_accesses(
+                        self._thread,
+                        op,
+                        reads,
+                        write,
+                        run,
+                        accesses,
+                        lambda var, _: self._process_read_breakpoint(
+                            var, var, direct=True
+                        ),
+                        self._write_hooks,
+                    )
+                    stepped = True
+                elif run is not None:
+                    run(op)
+                    skip = True
 
     def current_instruction_bytes(self) -> bytes:
         """The bytes of the instruction being executed, in memory order, for a
@@ -1250,6 +1304,14 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
         direct: bool = False,
     ) -> None:
         addr = self._resolve_address(addr_var, direct)
+        state = self._thread.getState()
+        pair = state.getVar(data_var, PcodeExecutorStatePiece.Reason.INSPECT)
+        self._write_hooks(addr, pair)
+
+    def _write_hooks(self, addr: int, pair: typing.Any) -> None:
+        """Check that a write's memory is mapped and run the write hooks,
+        given its address and its data as Ghidra holds it, before the write
+        lands."""
         if not self._memory_map.contains_value(addr):
             raise exceptions.EmulationWriteUnmappedFailure(
                 "Write of unmapped data",
@@ -1257,8 +1319,6 @@ class GhidraSymbolicEmulator(AbstractGhidraSymbolicEmulator):
                 address=addr,
             )
 
-        state = self._thread.getState()
-        pair = state.getVar(data_var, PcodeExecutorStatePiece.Reason.INSPECT)
         concrete = self.bytes_java_to_py(pair.getLeft())
         size = len(concrete)
         end_addr = addr + size

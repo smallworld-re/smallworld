@@ -66,14 +66,17 @@ class UnicornMachineDef(metaclass=abc.ABCMeta):
         return False
 
     def configure_engine(self, engine: unicorn.Uc) -> None:
-        """Set up a newly created Unicorn engine
+        """Adjust a newly created Unicorn engine's processor state
 
-        This is for CPU state the machine state doesn't model,
-        but that user-space code expects, such as enabled FPUs.
-        The default does nothing.
+        Called once, before any memory or register is set, for state
+        Unicorn's CPU reset leaves unsuitable for running user code, such
+        as disabled FPUs. The default does nothing.
 
         Arguments:
             engine: The new engine
+
+        Raises:
+            ConfigurationError: if this Unicorn build cannot run the machine.
         """
         pass
 

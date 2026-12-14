@@ -93,7 +93,8 @@ class XtensaPcodeEngine(PcodeEngine):
         # angr's engine keeps state on the scratch plugin it doesn't declare.
         scratch = typing.cast(typing.Any, self.state.scratch)
         scratch.exit_handled = False
-        self._pcode_tmps = {}
+        # The block's temporaries, by varnode offset, as angr keeps them.
+        self._pcode_tmps: typing.Dict[int, typing.Any] = {}
 
         fallthru_addr = irsb.addr
         scratch.ins_addr = irsb.addr

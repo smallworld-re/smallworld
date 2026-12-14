@@ -1,12 +1,16 @@
 import abc
+import inspect
 import typing
 
 import angr
 import archinfo
 import claripy
+from angr.engines.pcode.behavior import OpBehavior
+from angr.engines.pcode.lifter import IRSB_MAX_SIZE, PcodeLifterEngineMixin
+from pypcode import OpCode
 
 from .... import exceptions, platforms, utils
-from .pcode_float import FloatPcodeEngine
+from .pcode_float import FloatBehaviorFactory, FloatPcodeEngine
 from .pcode_rewrite import find_pcode_relative_branch, lift_for_rewrite
 
 
@@ -278,11 +282,38 @@ class AngrMachineDef:
             raise ValueError(f"No machine model for {platform}") from e
 
 
-class PcodeEngine(FloatPcodeEngine):
-    """angr's p-code engine, with floating-point operations, reading and
-    writing parts of registers correctly.
+class _SignedDivide(OpBehavior):
+    """INT_SDIV or INT_SREM, which angr computes as unsigned: its behaviors
+    use claripy's ``/`` and ``%``, which are unsigned."""
 
-    The floating-point operations come from :class:`FloatPcodeEngine`.
+    def __init__(self, opcode, remainder: bool):
+        super().__init__(opcode, False)
+        self.remainder = remainder
+
+    def evaluate_binary(self, size_out, size_in, in1, in2):
+        # SMod takes the dividend's sign, as INT_SREM does.
+        return in1.SMod(in2) if self.remainder else in1.SDiv(in2)
+
+
+class PcodeBehaviorFactory(FloatBehaviorFactory):
+    """angr's p-code behaviors, with the floating-point ones implemented and
+    signed division signed."""
+
+    def _register_behaviors(self) -> None:
+        super()._register_behaviors()
+        self._behaviors[OpCode.INT_SDIV] = _SignedDivide(OpCode.INT_SDIV, False)
+        self._behaviors[OpCode.INT_SREM] = _SignedDivide(OpCode.INT_SREM, True)
+
+
+PCODE_BEHAVIORS = PcodeBehaviorFactory()
+
+
+class PcodeEngine(FloatPcodeEngine):
+    """angr's p-code engine, with floating-point operations, signed
+    division, and reading and writing parts of registers correctly.
+
+    The floating-point operations come from :class:`FloatPcodeEngine`, and
+    signed division from :class:`PcodeBehaviorFactory`.
     angr resolves a register varnode by the name of the register it lies in,
     which loses where in that register the varnode starts. A varnode for the
     low half of a big-endian register (`mulu.w r4,r4` reads r4's bytes 2-3)
@@ -303,6 +334,44 @@ class PcodeEngine(FloatPcodeEngine):
             # angr already mapped an unknown register to its scratch area.
             return offset
         return offset + (varnode.offset - base)
+
+    behaviors = PCODE_BEHAVIORS
+
+    def lift_pcode(self, *args, **kwargs):
+        # A block is lifted from at most so many bytes - the ones it is
+        # given, which PatchedObjectFactory.block caps at 4096, or else
+        # IRSB_MAX_SIZE - but pypcode decodes an instruction that runs past
+        # them with zeros for its missing bytes: an m68k
+        # `move.l #0x12345678, (0x2000).l` cut after its first word stores 0
+        # to 0.  End the block before such an instruction instead; the next
+        # block starts at it, with room to decode it whole.
+        irsb = super().lift_pcode(*args, **kwargs)
+        bound = _LIFT_PCODE.bind(self, *args, **kwargs)
+        insn_bytes = bound.arguments.get("insn_bytes")
+        size = bound.arguments.get("size")
+        if insn_bytes is not None:
+            limit = len(insn_bytes)
+        elif size is None:
+            limit = IRSB_MAX_SIZE
+        else:
+            limit = min(size, IRSB_MAX_SIZE)
+        if irsb.size <= limit:
+            return irsb
+        last = irsb.instruction_addresses[-1] if irsb.instruction_addresses else None
+        if last is None or last <= irsb.addr:
+            # Its only instruction runs past the bytes; there is nothing
+            # to end the block before.
+            return irsb
+        if insn_bytes is not None:
+            # angr lifts all of the bytes it is given, whatever the size.
+            bound.arguments["insn_bytes"] = insn_bytes[: last - irsb.addr]
+        else:
+            bound.arguments["size"] = last - irsb.addr
+        return super().lift_pcode(*bound.args[1:], **bound.kwargs)
+
+
+# How angr's lift_pcode names its arguments, which callers pass by position.
+_LIFT_PCODE = inspect.signature(PcodeLifterEngineMixin.lift_pcode)
 
 
 class GhidraMachineDef(AngrMachineDef):
