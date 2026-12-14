@@ -19071,7 +19071,7 @@ class XtensaTrapTests(unittest.TestCase):
     WAITI = bytes.fromhex("007000")  # waiti 0
     RFE = bytes.fromhex("003000")
     # movi a2, 7, before and after the instruction: the one before must run
-    # first, and angr stops at an exit point before taking a signal.
+    # first, and the exit point comes after the one after.
     MOVI = bytes.fromhex("22a007")
 
     def _run(self, emulator_class, instruction):
@@ -19095,13 +19095,12 @@ class XtensaTrapTests(unittest.TestCase):
         self.assertIs(type(error), expected, error)
         self.assertEqual(error.pc, 0x1003)
 
-    def _ghidra(self, emulator_class):
-        _ensure_pyghidra_started()
+    def _check_all(self, emulator_class, exceptions_raised):
         for instruction in (self.ILL, self.ILL_N):
             self._check(
                 emulator_class, instruction, exceptions.EmulationExecInvalidFailure
             )
-        for instruction in (self.BREAK, self.BREAK_N, self.SYSCALL, self.WAITI):
+        for instruction in exceptions_raised:
             self._check(
                 emulator_class, instruction, exceptions.EmulationExecExceptionFailure
             )
@@ -19110,19 +19109,22 @@ class XtensaTrapTests(unittest.TestCase):
         )
 
     def test_ghidra(self):
-        self._ghidra(emulators.GhidraEmulator)
+        _ensure_pyghidra_started()
+        self._check_all(
+            emulators.GhidraEmulator,
+            (self.BREAK, self.BREAK_N, self.SYSCALL, self.WAITI),
+        )
 
     def test_ghidra_symbolic(self):
-        self._ghidra(emulators.GhidraSymbolicEmulator)
+        _ensure_pyghidra_started()
+        self._check_all(
+            emulators.GhidraSymbolicEmulator,
+            (self.BREAK, self.BREAK_N, self.SYSCALL, self.WAITI),
+        )
 
     def test_angr(self):
-        # angr ends the block with a signal; SYSCALL goes to its syscall
-        # hooks, so isn't checked here.
-        for instruction in (self.ILL, self.ILL_N, self.BREAK, self.WAITI):
-            self._run(emulators.AngrEmulator, instruction)
-        self._check(
-            emulators.AngrEmulator, self.RFE, exceptions.EmulationExecUnsupportedFailure
-        )
+        # SYSCALL goes to angr's syscall hooks, so isn't checked here.
+        self._check_all(emulators.AngrEmulator, (self.BREAK, self.BREAK_N, self.WAITI))
 
 
 class XtensaBigEndianAngrTests(unittest.TestCase):
