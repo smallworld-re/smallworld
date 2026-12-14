@@ -109,6 +109,19 @@ class EmulationExecExceptionFailure(EmulationExecFailure):
     pass
 
 
+class EmulationExecUnsupportedFailure(EmulationExecFailure):
+    """Raised if the emulator can't run the current instruction, though the
+    platform has it.
+
+    Unlike `EmulationExecInvalidFailure`, this says nothing about the program:
+    the instruction is valid, and the emulator is what falls short. Analyses
+    that tell crashes apart, such as crash triage, shouldn't take it for an
+    illegal instruction.
+    """
+
+    pass
+
+
 class EmulationMemoryFailure(EmulationFailure):
     """Raised if something went wrong accessing memory"""
 
@@ -257,6 +270,7 @@ __all__ = [
     "EmulationExecFailure",
     "EmulationExecInvalidFailure",
     "EmulationExecExceptionFailure",
+    "EmulationExecUnsupportedFailure",
     "EmulationMemoryFailure",
     "EmulationReadFailure",
     "EmulationReadUnmappedFailure",

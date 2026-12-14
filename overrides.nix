@@ -77,13 +77,14 @@ setuptoolsOverrides
     dontCheckRuntimeDeps = true;
   });
 
-  # pypcode: patch its Intel 8051 and AVR8 languages as nix/ghidra.nix patches
-  # Ghidra's, so angr emulates them as the hardware does; see
-  # nix/patches/ghidra-8051.patch and nix/patches/ghidra-avr8.patch.  pypcode
-  # bundles Ghidra's language sources and its own SLEIGH compiler, which must
-  # do the recompiling so the .sla matches pypcode's format.  The compiler
-  # comes from the wheel, so patch its ELF interpreter first; the fixup phase
-  # would only do that after postInstall.
+  # pypcode: patch its Intel 8051, AVR8 and Xtensa languages as nix/ghidra.nix
+  # patches Ghidra's, so angr emulates them as the hardware does; see
+  # nix/patches/ghidra-8051.patch, nix/patches/ghidra-avr8.patch and
+  # nix/patches/pypcode-xtensa.patch.  pypcode bundles Ghidra's language
+  # sources and its own SLEIGH compiler, which must do the recompiling so the
+  # .sla matches pypcode's format.  The compiler comes from the wheel, so patch
+  # its ELF interpreter first; the fixup phase would only do that after
+  # postInstall.
   pypcode = (addSetuptools "pypcode").overrideAttrs (old: {
     nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.patch ];
     postInstall = (old.postInstall or "") + ''
@@ -103,6 +104,13 @@ setuptoolsOverrides
       patch -p6 -d $lang < ${./nix/patches/ghidra-avr8.patch}
       for variant in avr8 avr8e avr8eind avr8xmega; do
         $pypcode/bin/sleigh $lang/$variant.slaspec $lang/$variant.sla
+      done
+
+      lang=$pypcode/processors/Xtensa/data/languages
+      chmod u+w $lang $lang/*.sinc $lang/xtensa_le.sla $lang/xtensa_be.sla
+      patch -p6 -d $lang < ${./nix/patches/pypcode-xtensa.patch}
+      for e in le be; do
+        $pypcode/bin/sleigh $lang/xtensa_$e.slaspec $lang/xtensa_$e.sla
       done
     '';
   });

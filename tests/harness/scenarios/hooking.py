@@ -568,6 +568,24 @@ _SPECS = {
         engines=("angr", "pcode"),
         string_source=StringSource(register="a2"),
     ),
+    "esp8266": HookingSpec(
+        platform=PlatformSpec("XTENSA_ESP8266", "LITTLE"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=8,
+        engines=("angr", "pcode"),
+        string_source=StringSource(register="a2"),
+    ),
+    "esp32": HookingSpec(
+        platform=PlatformSpec("XTENSA_ESP32", "LITTLE"),
+        pointer_size=4,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=8,
+        engines=("angr", "pcode"),
+        string_source=StringSource(register="a2"),
+    ),
 }
 
 # Triton emulates x86, x86-64, ARM32, AArch64 and RISC-V; enroll it on those.

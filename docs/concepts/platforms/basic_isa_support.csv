@@ -53,3 +53,5 @@ tricore,            **Yes**,    **Yes**,    **Yes**,    No,         **Yes**
 v850,               **Yes**,    **Yes**,    No Support, No Support, No Support
 x86-16,             **Yes**,    **Yes**,    No,         No,         **Yes**
 xtensa,             **Yes**,    **Yes**,    No Support, No,         No Support
+xtensa-esp8266,     **Yes**,    **Yes**,    No Support, No,         No Support
+xtensa-esp32,       **Yes**,    **Yes**,    No Support, No,         No Support

@@ -6,7 +6,12 @@ import claripy
 import jpype
 from ghidra.pcode.emu import PcodeEmulator, PcodeThread
 from ghidra.pcode.emulate import InstructionDecodeException
-from ghidra.pcode.exec import DecodePcodeExecutionException, PcodeExecutorStatePiece
+from ghidra.pcode.exec import (
+    DecodePcodeExecutionException,
+    PcodeExecutionException,
+    PcodeExecutorStatePiece,
+    SleighLinkException,
+)
 from ghidra.program.model.address import AddressRangeImpl
 from ghidra.program.model.pcode import Varnode
 
@@ -19,6 +24,20 @@ from .machdefs.machdef import GhidraWrites
 from .typing import AbstractGhidraEmulator
 
 log = logging.getLogger(__name__)
+
+
+def missing_userop(error) -> bool:
+    """Whether a ``PcodeExecutionException`` is Ghidra's for a userop that
+    neither its emulator nor the machine definition implements."""
+    return isinstance(error.getCause(), SleighLinkException)
+
+
+def unsupported_userop(error, pc: int) -> exceptions.EmulationExecUnsupportedFailure:
+    """The SmallWorld exception for a `missing_userop`. The instruction is
+    the platform's, so this is the emulator falling short, not the program."""
+    return exceptions.EmulationExecUnsupportedFailure(
+        f"Instruction at {hex(pc)} isn't supported: {error.getMessage()}", pc
+    )
 
 
 class GhidraEmulator(AbstractGhidraEmulator):
@@ -686,6 +705,7 @@ class GhidraEmulator(AbstractGhidraEmulator):
             replacement = None
             fixes = None
             frame = None
+            fell_through = True
             # We need to step individual pcode ops to capture hooks
             # There is an exception-based hooking mechanism,
             # but it's unworkable for SmallWorld's purpose.
@@ -721,6 +741,10 @@ class GhidraEmulator(AbstractGhidraEmulator):
                             pc,
                             None,
                         ) from e
+                    except PcodeExecutionException as e:
+                        if not missing_userop(e):
+                            raise
+                        raise unsupported_userop(e, pc) from e
 
                 frame = self._thread.getFrame()
 
@@ -730,6 +754,7 @@ class GhidraEmulator(AbstractGhidraEmulator):
 
                 if frame.isFinished():
                     # Frame is finished; this is the end of the instruction
+                    fell_through = frame.isFallThrough()
                     self._thread.finishInstruction()
                     break
 
@@ -835,6 +860,9 @@ class GhidraEmulator(AbstractGhidraEmulator):
                     elif run is not None:
                         run(op)
                         skip = True
+
+            # The machine may redirect where the instruction went.
+            self.machdef.after_instruction(self, pc, fell_through)
 
         if self._tracks_writes:
             self._update_derived_state()

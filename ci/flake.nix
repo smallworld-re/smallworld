@@ -117,6 +117,45 @@
         else
           pkgs.callPackage "${nixpkgs-esp-dev}/pkgs/esp8266/gcc-xtensa-lx106-elf-bin.nix" { };
 
+      # Espressif's Xtensa toolchain for the ESP32 family, which builds the
+      # ESP32 option tests. lx106 binutils, above, only assembles the ESP8266's
+      # options; each Xtensa core's binutils knows only its own.
+      mkXtensaEspGcc =
+        system:
+        let
+          pkgs = pkgsFor system;
+          version = "14.4.0_20261030";
+          tarballs = {
+            x86_64-linux = {
+              arch = "x86_64";
+              hash = "sha256-r/xrrSJJyAvwjVJK9J2BvMD7SfD0f8zWxyg69tmafgo=";
+            };
+            aarch64-linux = {
+              arch = "aarch64";
+              hash = "sha256-kVbpaqNKZUHHgGMU/cJ+k+HYRxKHVjim8cEHFYbMVJs=";
+            };
+          };
+          tarball = tarballs.${system};
+        in
+        pkgs.stdenv.mkDerivation {
+          pname = "xtensa-esp-elf-bin";
+          inherit version;
+
+          src = pkgs.fetchurl {
+            url = "https://github.com/espressif/crosstool-NG/releases/download/esp-${version}/xtensa-esp-elf-${version}-${tarball.arch}-linux-gnu.tar.xz";
+            inherit (tarball) hash;
+          };
+
+          nativeBuildInputs = [ pkgs.autoPatchelfHook ];
+          buildInputs = [ pkgs.stdenv.cc.cc.lib ];
+
+          dontConfigure = true;
+          dontBuild = true;
+          installPhase = ''
+            cp -r . "$out"
+          '';
+        };
+
       # Unlike TriCore and Xtensa, SuperH is a first-class binutils target in
       # nixpkgs, so there is no prebuilt tarball to patchelf: we just build the
       # cross assembler/linker/objcopy from source. `binutils-unwrapped` is
@@ -276,6 +315,7 @@
         let
           pkgs = pkgsFor system;
           xtensaGcc = mkXtensaGcc system;
+          xtensaEspGcc = mkXtensaEspGcc system;
           tricoreGcc = mkTricoreGcc system;
           superHBinutils = mkSuperHBinutils system;
           sparcBinutils = mkSparcBinutils system;
@@ -296,6 +336,7 @@
               tricoreGcc
               v850Binutils
               xtensaGcc
+              xtensaEspGcc
               ;
             x86_64_glibc_path = x86LinuxPkgs.glibc.outPath;
             # zig 0.17 dropped glibc support for 32-bit PowerPC (only musl

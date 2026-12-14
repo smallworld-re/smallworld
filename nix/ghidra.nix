@@ -1,20 +1,21 @@
-# Ghidra with SmallWorld's fixes to its Intel 8051 and AVR8 languages.
+# Ghidra with SmallWorld's fixes to its Intel 8051, AVR8 and Xtensa languages.
 #
-# Ghidra's 8051 and AVR8 SLEIGH specifications are written for decompilation,
-# and emulate some instructions wrongly; see nix/patches/ghidra-8051.patch and
-# nix/patches/ghidra-avr8.patch for the lists.  Rebuilding Ghidra from source
-# to change two languages would take hours, so this derivation instead
-# symlinks the stock installation, swaps in patched copies of the language
-# directories, and recompiles their .sla files with Ghidra's own SLEIGH
-# compiler.
+# Ghidra's 8051, AVR8 and Xtensa SLEIGH specifications are written for
+# decompilation, and emulate some instructions wrongly; see
+# nix/patches/ghidra-8051.patch, nix/patches/ghidra-avr8.patch and
+# nix/patches/ghidra-xtensa.patch for the lists.  Rebuilding Ghidra from
+# source to change three languages would take hours, so this derivation
+# instead symlinks the stock installation, swaps in patched copies of the
+# language directories, and recompiles their .sla files with Ghidra's own
+# SLEIGH compiler.
 #
 # Ghidra finds its installation root from the canonical path of its bootstrap
 # jar, Utility.jar.  Left as a symlink, that resolves back into the stock
-# installation, which then loads the stock 8051 language; so Utility.jar is
+# installation, which then loads the stock languages; so Utility.jar is
 # copied as a real file to anchor the root here.  Nothing reports it if a
 # future Ghidra finds its root another way: it silently loads the stock
-# languages, and the first sign is the `mcs51_flags` or `avr8_isa`
-# integration case failing.
+# languages, and the first sign is the `mcs51_flags`, `avr8_isa` or
+# `xtensa_nsa` integration case failing.
 {
   ghidra,
   jdk,
@@ -59,6 +60,13 @@ runCommand "${ghidra.name}-smallworld"
     patch -p1 -d $root < ${./patches/ghidra-avr8.patch}
     for variant in avr8 avr8e avr8eind avr8xmega; do
       compile $lang/$variant
+    done
+
+    lang=$root/Ghidra/Processors/Xtensa/data/languages
+    unlink_languages $lang
+    patch -p1 -d $root < ${./patches/ghidra-xtensa.patch}
+    for spec in xtensa_le xtensa_be; do
+      compile $lang/$spec
     done
 
     jar=$root/Ghidra/Framework/Utility/lib/Utility.jar

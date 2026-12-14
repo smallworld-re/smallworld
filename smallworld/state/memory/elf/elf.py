@@ -332,6 +332,21 @@ def _superh_architecture(elf, requested):
         raise ConfigurationError(f"Unsupported SuperH ISA in e_flags: {hex(mach)}")
 
 
+_XTENSA_ARCHITECTURES = (
+    Architecture.XTENSA,
+    Architecture.XTENSA_ESP8266,
+    Architecture.XTENSA_ESP32,
+)
+
+
+def _xtensa_architecture(elf, requested):
+    # An Xtensa ELF doesn't say which core it was built for, so a requested
+    # processor model wins; otherwise it loads as the core ISA.
+    if requested is not None and requested.architecture in _XTENSA_ARCHITECTURES:
+        return requested.architecture
+    return Architecture.XTENSA
+
+
 def _v850_architecture(elf, requested):
     # SmallWorld's V850 model has no RH850 (V850E3v5) instructions. Most
     # RH850-only instructions fail to decode, but RH850 reused some encodings
@@ -458,7 +473,7 @@ ARCHITECTURE_DETECTORS: typing.Dict[int, ArchitectureDetector] = {
     EM_V800: _v800_architecture,
     EM_V850: _v850_architecture,
     EM_X86_64: _fixed_architecture(Architecture.X86_64),
-    EM_XTENSA: _fixed_architecture(Architecture.XTENSA),
+    EM_XTENSA: _xtensa_architecture,
 }
 
 # Families whose e_machine value cannot tell their members apart well enough,

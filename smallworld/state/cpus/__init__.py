@@ -40,7 +40,7 @@ from .superh4 import SuperH4BE, SuperH4EL
 from .tricore import TriCore
 from .v850 import V850
 from .x86_16 import X86RealMode
-from .xtensa import XTensaBE, XTensaEL
+from .xtensa import XTensaBE, XTensaEL, XTensaESP32, XTensaESP8266
 
 __all__ = __cpu__ + [
     "AArch64",
@@ -99,4 +99,6 @@ __all__ = __cpu__ + [
     "X86RealMode",
     "XTensaBE",
     "XTensaEL",
+    "XTensaESP8266",
+    "XTensaESP32",
 ]
