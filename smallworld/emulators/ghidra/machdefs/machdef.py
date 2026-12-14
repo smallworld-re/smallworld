@@ -106,6 +106,12 @@ class GhidraMachineDef:
     #: :meth:`initialize_state`.
     register_memory: typing.Tuple[typing.Tuple[int, int], ...] = ()
 
+    #: Flat ranges, as (start, end), that hold the CPU's general registers
+    #: and nothing else, as the AVR's r0-r31 do.  Writing memory there would
+    #: overwrite registers the harness set through the CPU - which is
+    #: applied first - so the emulator refuses it.
+    register_file: typing.Tuple[typing.Tuple[int, int], ...] = ()
+
     def initialize_state(self, emulator: typing.Any) -> None:
         """Set machine state the hardware fixes before emulation starts.
 

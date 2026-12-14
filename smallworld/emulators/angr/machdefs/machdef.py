@@ -46,6 +46,12 @@ class AngrMachineDef:
     # synthesized register is refused.
     labeled_synthesized_registers: typing.FrozenSet[str] = frozenset()
 
+    # Flat ranges, as (start, end), that hold the CPU's general registers
+    # and nothing else (AVR8: r0-r31, in data memory). Writing memory there
+    # would overwrite registers the harness set through the CPU - which is
+    # applied first - so the emulator refuses it.
+    register_file: typing.Tuple[typing.Tuple[int, int], ...] = ()
+
     # The angr execution engine.
     # Setting this to "none" uses the default Vex engine.
     # This only needs to be overridden if you're a pcode machine, or a VEX

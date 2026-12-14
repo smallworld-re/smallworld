@@ -11,6 +11,7 @@ from ....platforms.defs.avr8 import (
     AVR8_ADDRESS_SPACES,
     AVR8_DATA_BASE,
     AVR8_POINTER_REGISTERS,
+    AVR8_REGISTER_FILE,
     AVR8_REGISTER_MEMORY,
     AVR8_REGISTER_PAIRS,
     AVR8_SREG,
@@ -127,6 +128,10 @@ class AVR8MachineDef(GhidraMachineDef):
     # and `out`.
     synthesized_registers = frozenset({*_REGISTERS_IN_MEMORY, AVR8_STATUS_REGISTER})
     labeled_synthesized_registers = synthesized_registers
+
+    # The general registers' bytes in data memory; memory may not be written
+    # over them.
+    register_file = (AVR8_REGISTER_FILE,)
 
     def read_synthesized(self, state: angr.SimState, name: str) -> claripy.ast.bv.BV:
         if name == AVR8_STATUS_REGISTER:

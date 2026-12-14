@@ -6,6 +6,7 @@ from ....platforms.defs.avr8 import (
     AVR8_GENERAL_REGISTERS,
     AVR8_POINTER_REGISTERS,
     AVR8_PROGRAM_COUNTER_REGISTER,
+    AVR8_REGISTER_FILE,
     AVR8_REGISTER_MEMORY,
     AVR8_REGISTER_PAIRS,
     AVR8_SREG_FLAGS,
@@ -29,6 +30,7 @@ class AVR8MachineDef(GhidraMachineDef):
 
     address_spaces = AVR8_ADDRESS_SPACES
     register_memory = AVR8_REGISTER_MEMORY
+    register_file = (AVR8_REGISTER_FILE,)
 
     # sleep waits for an interrupt and wdr resets the watchdog, neither of
     # which SmallWorld models; break stops for an on-chip debugger, which is

@@ -296,6 +296,9 @@ class GhidraEmulator(AbstractGhidraEmulator):
     ):
         if isinstance(content, claripy.ast.bv.BV):
             raise TypeError("Pcode emulator can't handle symbolic expressions")
+        self._refuse_register_file_write(
+            self.machdef.register_file, address, len(content)
+        )
 
         # Get the thread's memory state
         shared = self._emu.getSharedState()

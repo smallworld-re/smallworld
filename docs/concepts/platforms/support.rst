@@ -202,6 +202,10 @@ The general registers live in data memory at 0x00-0x1F, as on the hardware,
 and the emulators map that range, and SREG's byte at 0x5F, themselves. A
 register operand there is not a memory access, so no memory hook sees it, but
 a load or store through a pointer that reaches the register file is.
+Set the registers through the CPU: the emulators refuse a memory write that
+reaches 0x800000-0x80001F, so a harness that maps the data space maps it from
+0x800020, and an ``AVR8Stack`` must start there or above. (The CPU is applied
+before memory, so memory written there would silently replace the registers.)
 SmallWorld keeps the registers in pairs - ``r1r0`` to ``r25r24``, then ``x``,
 ``y`` and ``z`` - and ``r0`` to ``r31``, ``xl`` to ``zh`` are aliases of their
 halves. Ghidra's language keeps SP in a register of its own, though, and

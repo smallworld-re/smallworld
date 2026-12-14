@@ -1,7 +1,7 @@
 import typing
 
 from .... import exceptions, platforms
-from ....platforms.defs.avr8 import AVR8_DATA_BASE
+from ....platforms.defs.avr8 import AVR8_DATA_BASE, AVR8_REGISTER_FILE
 from ... import state
 from . import stack
 
@@ -20,7 +20,7 @@ class AVR8Stack(stack.Stack):
 
     Raises:
         ConfigurationError: If the stack is not within data memory, which SP
-            indexes.
+            indexes, or overlaps the general registers at its start.
     """
 
     platform = platforms.Platform(
@@ -38,6 +38,12 @@ class AVR8Stack(stack.Stack):
                 f"An AVR8 stack must be in data memory, {hex(AVR8_DATA_BASE)} to "
                 f"{hex(AVR8_DATA_BASE + _DATA_SIZE)}, not {hex(address)} to "
                 f"{hex(address + size)}"
+            )
+        if address < AVR8_REGISTER_FILE[1]:
+            raise exceptions.ConfigurationError(
+                f"An AVR8 stack must not overlap the general registers, "
+                f"{hex(AVR8_REGISTER_FILE[0])} to {hex(AVR8_REGISTER_FILE[1])}, "
+                f"but starts at {hex(address)}"
             )
         super().__init__(address, size)
         # Nothing pushed yet, so SP points at the region's last byte.

@@ -755,6 +755,8 @@ class AngrEmulator(
     def write_memory_content(
         self, address: int, content: typing.Union[bytes, claripy.ast.bv.BV]
     ) -> None:
+        size = len(content) if isinstance(content, bytes) else content.size() // 8
+        self._refuse_register_file_write(self.machdef.register_file, address, size)
         if not self._initialized:
             self._memory_contents.append((address, content))
         elif self._dirty and not self._linear:

@@ -17034,6 +17034,44 @@ class AVR8Tests(unittest.TestCase):
         self.assertEqual(stack.to_bytes()[-2:], b"\x01\x23")
         with self.assertRaises(exceptions.ConfigurationError):
             state.memory.stack.Stack.for_platform(self.platform, 0x100, 0x100)
+        # Nor may it overlap the general registers.
+        with self.assertRaises(exceptions.ConfigurationError):
+            state.memory.stack.Stack.for_platform(
+                self.platform, AVR8_DATA_BASE + 0x10, 0x100
+            )
+
+    def test_memory_over_the_register_file_is_refused(self):
+        # The CPU is applied before memory, so memory over r0-r31 would
+        # replace the registers the harness set.
+        from smallworld.platforms.defs.avr8 import AVR8_DATA_BASE
+
+        def machine(data_start: int) -> state.Machine:
+            machine = state.Machine()
+            cpu = state.cpus.CPU.for_platform(self.platform)
+            cpu.pc.set(0x1000)
+            cpu.r25r24.set(0x1234)
+            machine.add(cpu)
+            machine.add(state.memory.code.Executable.from_bytes(b"\0\0", 0x1000))  # nop
+            machine.add(
+                state.memory.RawMemory.from_bytes(
+                    b"\0" * (AVR8_DATA_BASE + 0x900 - data_start), data_start
+                )
+            )
+            machine.add_exit_point(0x1002)
+            return machine
+
+        for make in (emulators.GhidraEmulator, emulators.AngrEmulator):
+            with self.subTest(make.__name__):
+                with self.assertRaises(exceptions.ConfigurationError):
+                    machine(AVR8_DATA_BASE).emulate(make(self.platform))
+                final = machine(AVR8_DATA_BASE + 0x20).emulate(make(self.platform))
+                self.assertEqual(final.get_cpu().r25r24.get(), 0x1234)
+
+                emu = make(self.platform)
+                with self.assertRaises(exceptions.ConfigurationError):
+                    emu.write_memory(AVR8_DATA_BASE + 0x1F, b"\0\0")
+                # SREG's byte holds no register: the flags are elsewhere.
+                emu.write_memory(AVR8_DATA_BASE + 0x5F, b"\0")
 
     def test_program_memory_ends_at_64_kib(self):
         # The supported cores have at most 64 KiB of flash.
