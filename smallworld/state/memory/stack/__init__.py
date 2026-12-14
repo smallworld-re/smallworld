@@ -35,7 +35,12 @@ from .superh import (
 from .tricore import TriCoreStack
 from .v850 import V850Stack
 from .x86_16 import X86RealModeStack
-from .xtensa import XTensaBEStack, XTensaELStack
+from .xtensa import (
+    XTensaBEStack,
+    XTensaELStack,
+    XTensaESP32Stack,
+    XTensaESP8266Stack,
+)
 
 __all__ = __stack__ + [
     "AArch64Stack",
@@ -82,4 +87,6 @@ __all__ = __stack__ + [
     "V850Stack",
     "XTensaBEStack",
     "XTensaELStack",
+    "XTensaESP8266Stack",
+    "XTensaESP32Stack",
 ]

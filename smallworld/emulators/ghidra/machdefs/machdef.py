@@ -144,6 +144,25 @@ class GhidraMachineDef:
         """
         pass
 
+    def after_instruction(
+        self, emulator: typing.Any, address: int, fell_through: bool
+    ) -> None:
+        """Act after an instruction, before the emulator checks where it
+        went against its exit points and bounds.
+
+        Called once after every instruction the emulator runs (not after a
+        function hook), so it may redirect execution, as a zero-overhead
+        loop does at its end.  Most machines have nothing to do.
+
+        Arguments:
+            emulator: The emulator.
+            address: The instruction's address.
+            fell_through: Whether it continued to the next instruction,
+                rather than taking a branch; a branch to the very next
+                instruction is still taken.
+        """
+        pass
+
     def redirect_store(self, emulator: typing.Any, address: int, data: bytes) -> bool:
         """Perform an instruction's store some other way, as the hardware does.
 

@@ -639,6 +639,25 @@ ARCH_REGISTERS: dict[str, ArchInfo] = {
         pointer_size=4,
         engines=("angr", "pcode"),
     ),
+    # The Xtensa processor models run the generic Xtensa programs too.
+    "esp8266": ArchInfo(
+        platform=PlatformSpec("XTENSA_ESP8266", "LITTLE"),
+        pc_register="pc",
+        arg_register="a2",
+        result_register="a2",
+        stack_pointer_register="sp",
+        pointer_size=4,
+        engines=("angr", "pcode"),
+    ),
+    "esp32": ArchInfo(
+        platform=PlatformSpec("XTENSA_ESP32", "LITTLE"),
+        pc_register="pc",
+        arg_register="a2",
+        result_register="a2",
+        stack_pointer_register="sp",
+        pointer_size=4,
+        engines=("angr", "pcode"),
+    ),
 }
 
 
