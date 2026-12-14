@@ -2496,6 +2496,16 @@ class PlatformDefMetadataTests(unittest.TestCase):
         pdef = self._pdef(platforms.Architecture.MSP430)
         self.assertLessEqual({"jne", "jnz"}, pdef.conditional_branch_mnemonics)
 
+    def test_tricore_capstone_mode_decodes_tricore_1_6(self):
+        # The emulators run TriCore 1.6.1; a TriCore 1.3 decoder couldn't
+        # decode the instructions it added, such as fret and div.u.
+        pdef = self._pdef(platforms.Architecture.TRICORE)
+        md = capstone.Cs(pdef.capstone_arch, pdef.capstone_mode)
+        for code, mnemonic in (("0070", "fret"), ("4b101122", "div.u")):
+            with self.subTest(mnemonic=mnemonic):
+                insns = list(md.disasm(bytes.fromhex(code), 0x1000))
+                self.assertEqual([i.mnemonic for i in insns], [mnemonic])
+
 
 class GhidraMachdefLanguageIdTests(unittest.TestCase):
     """The SLEIGH language id belongs to PlatformDef, not the machine defs.

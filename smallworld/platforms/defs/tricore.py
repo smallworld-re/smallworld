@@ -143,7 +143,9 @@ class TriCore(PlatformDef):
     address_size = 4
 
     capstone_arch = capstone.CS_ARCH_TRICORE
-    capstone_mode = capstone.CS_MODE_TRICORE_130
+    # TriCore 1.6.1 (AURIX TC2xx): PANDA and Unicorn run QEMU's tc27x, and
+    # Ghidra's sleigh lacks TriCore 1.6.2's additions, such as popcnt.w.
+    capstone_mode = capstone.CS_MODE_TRICORE_161
 
     conditional_branch_mnemonics = {
         "jge",

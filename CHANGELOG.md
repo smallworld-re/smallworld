@@ -42,6 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   size, the TriCore linker's default, loaded at the wrong address. Segments
   are no longer padded to pages, so bytes of the file outside a segment, and
   memory past a segment's end, are no longer part of the image.
+- TriCore's Capstone disassembler decodes TriCore 1.6.1, the version every
+  emulator runs, rather than 1.3. Instructions TriCore 1.6 added, such as
+  `fret` and `div.u`, were undecodable in traces, error reports and analyses.
 - `GhidraSymbolicEmulator` no longer treats a p-code `STORE` into the
   register space as a memory write, which reported it as an unmapped write or
   ran memory hooks on it.
