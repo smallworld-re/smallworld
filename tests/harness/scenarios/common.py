@@ -805,7 +805,8 @@ def push_return_address(stack, address: int, size: int | None, label=None) -> in
     """Push a return address onto a scenario's stack, as a call leaves it.
 
     Most platforms push it as an integer of the stack's byte order.  The AVR
-    pushes a word address, high byte first; its stack does that itself.
+    pushes a word address low byte first, so it lies in memory high byte
+    first; its stack does that itself.
     """
     push = getattr(stack, "push_return_address", None)
     if push is not None:

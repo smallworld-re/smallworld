@@ -194,7 +194,8 @@ written by ``spm`` (see below). Code addresses are byte addresses, as in ELF fil
 the emulators convert pc to and from the word address the hardware holds.
 Pointers still hold the CPU's own 16-bit data addresses, so SP of 0x08FF
 means flat address 0x8008FF; ``AVR8Stack`` builds a stack in data memory and
-pushes return addresses as a call does, as word addresses high byte first.
+pushes return addresses as a call does: a word address, low byte first, so
+it lies in memory high byte first.
 Function pointers and return addresses are word addresses too;
 ``avr8_return_address()`` reads a return address as a byte address.
 
@@ -218,8 +219,10 @@ Ghidra's AVR8 language is written for decompilation and gets some things
 wrong when emulated, so SmallWorld's Nix environment applies
 ``nix/patches/ghidra-avr8.patch`` to both Ghidra's and pypcode's copies:
 
-- calls push their return address high byte first, as the hardware does and
-  avr-libc's ``setjmp`` and ``longjmp`` expect;
+- calls push their return address a byte at a time, low byte first, as the
+  hardware does, so it lies in memory high byte first, as avr-libc's
+  ``setjmp`` and ``longjmp`` expect; the stock language stores it as one
+  little-endian word;
 - ``fmul``, ``fmuls`` and ``fmulsu``, which the stock language leaves
   unimplemented, run;
 - ``cpse``, ``sbrc``, ``sbrs``, ``sbic`` and ``sbis`` skip the next

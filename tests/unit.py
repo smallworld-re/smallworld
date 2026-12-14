@@ -17012,7 +17012,8 @@ class AVR8Tests(unittest.TestCase):
             avr8_return_address,
         )
 
-        # A call to the word address 0x0123 pushed high byte first.
+        # A call to the word address 0x0123: pushed low byte first, so it
+        # lies in memory high byte first.
         emu = emulators.GhidraEmulator(self.platform)
         emu.map_memory(AVR8_DATA_BASE + 0x100, 0x100)
         emu.write_memory(AVR8_DATA_BASE + 0x1FE, b"\x01\x23")

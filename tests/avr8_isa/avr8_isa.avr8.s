@@ -72,8 +72,9 @@ _start:
     push    r16
     pop     r8
 
-    ; A call pushes its return address high byte first, as a word address,
-    ; where code that reads it (avr-libc's setjmp) expects it.
+    ; A call pushes its return address, a word address, low byte first, so
+    ; it lies in memory high byte first, as code that reads it (avr-libc's
+    ; setjmp) expects.
     ldi     r24, pm_lo8(after)
     ldi     r25, pm_hi8(after)
     rcall   peek
