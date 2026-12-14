@@ -481,9 +481,11 @@ class FloatPcodeEngine(angr.engines.UberEnginePcode):
     """angr's p-code engine, with floating-point operations.
 
     angr's lifter attaches its own behaviors to every block it lifts, so this
-    engine replaces them before running the block.
+    engine replaces them, with `behaviors`, before running the block.
     """
 
+    behaviors: BehaviorFactory = FLOAT_BEHAVIORS
+
     def handle_pcode_block(self, irsb) -> None:
-        irsb.behaviors = FLOAT_BEHAVIORS
+        irsb.behaviors = self.behaviors
         super().handle_pcode_block(irsb)

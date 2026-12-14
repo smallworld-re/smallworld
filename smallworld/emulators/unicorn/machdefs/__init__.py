@@ -31,6 +31,7 @@ from .mips import (
 )
 from .ppc import PPC32MachineDef, PPC64MachineDef
 from .riscv64 import RISCV32MachineDef, RISCV64MachineDef
+from .sparc import SPARC32MachineDef
 from .tricore import TriCoreMachineDef
 from .x86_16 import X86RealModeMachineDef
 
@@ -63,6 +64,7 @@ __all__ = [
     "PPC64MachineDef",
     "RISCV32MachineDef",
     "RISCV64MachineDef",
+    "SPARC32MachineDef",
     "TriCoreMachineDef",
     "X86RealModeMachineDef",
     "UnicornMachineDef",

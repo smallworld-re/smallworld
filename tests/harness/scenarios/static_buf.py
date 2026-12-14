@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-from typing import Sequence
+from typing import Any, Sequence
 
 from .common import (
     PlatformSpec,
@@ -11,6 +11,7 @@ from .common import (
     make_emulator,
     make_platform,
     make_stack,
+    model_base,
     set_register,
     split_variant,
 )
@@ -515,6 +516,16 @@ _SPECS = {
         stack_pointer_register="sp",
         model_address=0x1000,
     ),
+    "sparc32": StaticBufferSpec(
+        platform=PlatformSpec("SPARC32", "BIG"),
+        pc_register="pc",
+        result_register="o0",
+        model_register="o0",
+        engines=("unicorn", "angr", "pcode"),
+        entry_offset=4,
+        stack_pointer_register="sp",
+        model_address=0x1000,
+    ),
     # The buffer's flat address, 0x10000, is XDATA offset 0 on the 8051.
     "mcs51": StaticBufferSpec(
         platform=PlatformSpec("MCS51", "BIG"),
@@ -634,7 +645,9 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     platform_value = platform
     abi_value = smallworld.platforms.ABI.NONE
 
-    class FoobarModel(smallworld.state.models.Model):
+    base: Any = model_base(smallworld, platform_value)
+
+    class FoobarModel(base):
         name = "foobar"
         platform = platform_value
         abi = abi_value

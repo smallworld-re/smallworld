@@ -32,6 +32,7 @@ from .msp430 import MSP430, MSP430X
 from .platformdef import IsaBit, PlatformDef, RegisterAliasDef, RegisterDef
 from .powerpc import PowerPC32, PowerPC32VLE, PowerPC64
 from .riscv import RiscV32, RiscV64
+from .sparc import SPARC32
 from .superh import SH1, SH2, SH2AFPU
 from .superh4 import SuperH4BE, SuperH4EL
 from .tricore import TriCore
@@ -91,6 +92,7 @@ __all__ = [
     "SH1",
     "SH2",
     "SH2AFPU",
+    "SPARC32",
     "SuperH4BE",
     "SuperH4EL",
     "TriCore",

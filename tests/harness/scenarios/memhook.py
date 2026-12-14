@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from .spec import ScenarioInfo, from_variants, script_assert_outputs
+from .spec import ScenarioInfo, from_variants, script_assert_lines
 
 NATIVE_PARITY = True
 
@@ -170,9 +170,7 @@ _WIDE_ARCHES = {
 }
 
 
-def _memhook_expectations(
-    variant: str, kwargs: Mapping[str, Any]
-) -> tuple[tuple[tuple[str, ...], str], ...]:
+def _memhook_expectations(variant: str, kwargs: Mapping[str, Any]) -> tuple[str, ...]:
     arch = variant.split(".")[0]
     width = "8" if arch in _WIDE_ARCHES else "4"
     qux_addr = "0x1030" if width == "8" else "0x1034"
@@ -187,7 +185,7 @@ def _memhook_expectations(
         f"span_lo: read {width} bytes at 0x1040",
         f"span_hi: read {width} bytes at 0x1040",
     )
-    return tuple(((), line) for line in lines)
+    return lines
 
 
 def _memhook_variant_transform(variant: str) -> str:
@@ -203,10 +201,9 @@ SCENARIO_INFO = ScenarioInfo(
     scenario="memhook",
     tags=("scenario", "memhook"),
     variants_source=from_variants(_VARIANTS),
-    run_factory=script_assert_outputs(
+    run_factory=script_assert_lines(
         _memhook_expectations,
         script_template="memhook/memhook.{variant}.py",
-        line=True,
         variant_transform=_memhook_variant_transform,
     ),
 )
