@@ -6,6 +6,7 @@ import typing
 import angr
 import claripy
 import cle
+import pypcode
 
 from ... import exceptions, platforms, utils
 from .. import emulator
@@ -13,10 +14,65 @@ from ..hookable import check_hookable_range, ranges_overlap
 from .default import configure_default_plugins, configure_default_strategy
 from .factory import PatchedObjectFactory
 from .machdefs import AngrMachineDef
+from .machdefs.machdef import GhidraMachineDef
 from .replacement import MemoizingReplacementSolver
 from .simos import HookableSimOS
 
 log = logging.getLogger(__name__)
+
+
+def _running_instruction(
+    state: angr.SimState,
+    machdef: AngrMachineDef,
+    instruction: typing.Optional[int] = None,
+) -> typing.Optional[int]:
+    """angr's address of the instruction a state is running, partway through
+    a block.
+
+    angr's p-code engine runs a block at a time and moves the pc register
+    only at its end, so partway through it still holds the block's first
+    address.  The engine notes the instruction it is on in scratch.ins_addr
+    - but only after the instruction breakpoint, so an instruction hook
+    passes the breakpoint's address instead - and that holds while the state
+    runs the block lifted at its pc, scratch.bbl_addr.  Anywhere else - a
+    model, between blocks, a hook that has moved the pc, or angr's VEX
+    engine, which keeps the pc register up to date - the pc register is
+    right.
+
+    A branch's delay slot is folded into the branch: one instruction mark
+    names both, and angr fires the instruction breakpoint for each, but
+    records the branch as the instruction running, as Ghidra treats it.  So
+    a hook on the delay slot gets the branch's address too, as a memory hook
+    on what the delay slot does would.
+
+    Arguments:
+        state: The state.
+        machdef: The emulator's machine definition.
+        instruction: The address an instruction breakpoint fired for.
+
+    Returns:
+        The address, in angr's terms, or None where the pc register is right.
+    """
+    pc = state._ip
+    if pc.symbolic or not isinstance(machdef, GhidraMachineDef):
+        return None
+    if state.scratch.bbl_addr != pc.concrete_value:
+        return None
+    if instruction is None:
+        return state.scratch.ins_addr
+    irsb = state.scratch.irsb
+    if irsb is not None:
+        for op in irsb._ops:
+            if op.opcode == pypcode.OpCode.IMARK and len(op.inputs) > 1:
+                if any(vn.offset == instruction for vn in op.inputs[1:]):
+                    return op.inputs[0].offset
+    return instruction
+
+
+def _faulting_address(state: angr.SimState, machdef: AngrMachineDef) -> int:
+    """angr's address of the instruction a state is running, to report a fault."""
+    address = _running_instruction(state, machdef)
+    return state._ip.concrete_value if address is None else address
 
 
 class HookHandler(angr.SimProcedure):
@@ -330,7 +386,9 @@ class AngrEmulator(
                 > 0
             ):
                 raise exceptions.EmulationReadUnmappedFailure(
-                    "Read of unmapped memory", state._ip.concrete_value, address=addr
+                    "Read of unmapped memory",
+                    _faulting_address(state, self.machdef),
+                    address=addr,
                 )
 
         self.state.inspect.b("mem_read", when=angr.BP_BEFORE, action=sym_read_callback)
@@ -352,7 +410,9 @@ class AngrEmulator(
                 > 0
             ):
                 raise exceptions.EmulationWriteUnmappedFailure(
-                    "Write of unmapped memory", state._ip.concrete_value, address=addr
+                    "Write of unmapped memory",
+                    _faulting_address(state, self.machdef),
+                    address=addr,
                 )
 
         self.state.inspect.b(
@@ -871,7 +931,9 @@ class AngrEmulator(
         else:
 
             def hook_handler(state):
-                emu = ConcreteAngrEmulator(state, self)
+                emu = ConcreteAngrEmulator(
+                    state, self, instruction=state.inspect.instruction
+                )
                 function(emu)
 
                 # An update to angr means some operations on `state`
@@ -931,7 +993,9 @@ class AngrEmulator(
         else:
 
             def hook_handler(state):
-                emu = ConcreteAngrEmulator(state, self)
+                emu = ConcreteAngrEmulator(
+                    state, self, instruction=state.inspect.instruction
+                )
                 function(emu)
 
                 # An update to angr means some operations on `state`
@@ -2022,7 +2086,19 @@ class ConcreteAngrEmulator(AngrEmulator):
         # Page Size should be inherited from the parent.
         return self.pagesize
 
-    def __init__(self, state: angr.SimState, parent: AngrEmulator):
+    def __init__(
+        self,
+        state: angr.SimState,
+        parent: AngrEmulator,
+        instruction: typing.Optional[int] = None,
+    ):
+        """
+        Arguments:
+            state: The state to access.
+            parent: The emulator running it.
+            instruction: The address an instruction breakpoint fired for,
+                for an instruction hook.
+        """
         # Do NOT call the superclass constructor.
         # It initializes the angr project, and we've already done that.
         self._initialized: bool = True
@@ -2037,6 +2113,18 @@ class ConcreteAngrEmulator(AngrEmulator):
         self.machdef: AngrMachineDef = parent.machdef
         self.pagesize: int = parent.PAGE_SIZE
         self.error_on_unmapped: bool = parent.error_on_unmapped
+        self._instruction: typing.Optional[int] = instruction
+
+    def read_register_symbolic(self, name: str) -> claripy.ast.bv.BV:
+        value = super().read_register_symbolic(name)
+        if self._is_pc(name):
+            # Partway through a block, angr's pc register still holds the
+            # block's first address.
+            address = _running_instruction(self.state, self.machdef, self._instruction)
+            if address is not None:
+                pc = self.machdef.pc_from_engine(self.state, address)
+                return claripy.BVV(pc, value.size())
+        return value
 
     # Function hooking is not supported;
     # it relies on state global to the angr project, not individual states.
