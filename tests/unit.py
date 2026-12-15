@@ -6884,6 +6884,36 @@ class AngrMidBlockPcTests(unittest.TestCase):
         emu.run()
         self.assertEqual(seen, [0x1004])
 
+    def test_delay_slot_reports_its_branch(self):
+        # A delay slot is folded into its branch, which angr records as the
+        # instruction running, as Ghidra treats it: a hook on the delay slot
+        # and a memory hook on its store both see the branch's address.
+        # nop; bra 0x1006; mov.l r0, @r1 (the delay slot); nop
+        code = bytes.fromhex("0009" "a000" "2102" "0009")
+        emu = emulators.AngrEmulator(
+            platforms.Platform(
+                platforms.Architecture.SUPERH_SH2A_FPU, platforms.Byteorder.BIG
+            )
+        )
+        emu.map_memory(0x1000, 0x1000)
+        emu.map_memory(0x2000, 0x100)
+        emu.write_code(0x1000, code)
+        emu.write_memory(0x2000, bytes(4))
+        emu.write_register("r0", 0x11223344)
+        emu.write_register("r1", 0x2000)
+        emu.write_register("pc", 0x1000)
+        emu.add_exit_point(0x1000 + len(code))
+        slot = []
+        emu.hook_instruction(0x1004, lambda e: slot.append(e.read_register("pc")))
+        stores = []
+        emu.hook_memory_write(
+            0x2000, 0x2004, lambda e, a, s, d: stores.append(e.read_register("pc"))
+        )
+        emu.run()
+        self.assertEqual(slot, [0x1002])
+        self.assertEqual(stores, [0x1002])
+        self.assertEqual(emu.read_memory(0x2000, 4), bytes.fromhex("11223344"))
+
     def test_unmapped_read_reports_the_instruction(self):
         emu = self._emulator()
         emu.error_on_unmapped = True

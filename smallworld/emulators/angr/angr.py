@@ -6,6 +6,7 @@ import typing
 import angr
 import claripy
 import cle
+import pypcode
 
 from ... import exceptions, platforms, utils
 from .. import emulator
@@ -38,6 +39,12 @@ def _running_instruction(
     engine, which keeps the pc register up to date - the pc register is
     right.
 
+    A branch's delay slot is folded into the branch: one instruction mark
+    names both, and angr fires the instruction breakpoint for each, but
+    records the branch as the instruction running, as Ghidra treats it.  So
+    a hook on the delay slot gets the branch's address too, as a memory hook
+    on what the delay slot does would.
+
     Arguments:
         state: The state.
         machdef: The emulator's machine definition.
@@ -52,7 +59,13 @@ def _running_instruction(
     if state.scratch.bbl_addr != pc.concrete_value:
         return None
     if instruction is None:
-        instruction = state.scratch.ins_addr
+        return state.scratch.ins_addr
+    irsb = state.scratch.irsb
+    if irsb is not None:
+        for op in irsb._ops:
+            if op.opcode == pypcode.OpCode.IMARK and len(op.inputs) > 1:
+                if any(vn.offset == instruction for vn in op.inputs[1:]):
+                    return op.inputs[0].offset
     return instruction
 
 

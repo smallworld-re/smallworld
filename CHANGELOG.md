@@ -19,7 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instruction running. angr moves its pc register only at the end of a
   block, so partway through one they got the block's first address on
   machines whose language doesn't write the pc itself, such as M68K and
-  microMIPS.
+  microMIPS. A hook on a delay slot, which the engine folds into its branch,
+  still sees the branch's address, as a memory hook on the slot's access
+  does.
 - `GhidraSymbolicEmulator` no longer treats a p-code `STORE` into the
   register space as a memory write, which reported it as an unmapped write or
   ran memory hooks on it.
