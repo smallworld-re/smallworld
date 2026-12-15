@@ -1,0 +1,21 @@
+# Local PANDA/QEMU patch for TriCore 1.6.1's PCXI and ICR fields.
+# QEMU's FIELD_SETTER_WITH_FEATURE writes a field at TriCore 1.6.1's
+# position and then, lacking an `else`, at TriCore 1.3's too. The 1.3
+# PCXI.PIE and PCXI.UL bits (23 and 22) and the top of the 1.3 PCPN (31:24)
+# land in or over the 1.6.1 PCPN (29:22), so call, bisr, svlcx and trap
+# entry save a corrupt priority that rfe and rslcx then restore into
+# ICR.CCPN. Remove once upstream QEMU sets only the CPU's own field.
+diff --git a/target/tricore/helper.c b/target/tricore/helper.c
+--- a/target/tricore/helper.c
++++ b/target/tricore/helper.c
+@@ -170,8 +170,9 @@
+ {                                                                         \
+     if (tricore_has_feature(env, TRICORE_FEATURE_##FEATURE)) {            \
+         env->REG = FIELD_DP32(env->REG, REG, FIELD ## _ ## FEATURE, val); \
++    } else {                                                              \
++        env->REG = FIELD_DP32(env->REG, REG, FIELD ## _13, val);          \
+     }                                                                     \
+-    env->REG = FIELD_DP32(env->REG, REG, FIELD ## _13, val);              \
+ }
+ 
+ #define FIELD_SETTER(NAME, REG, FIELD)                \

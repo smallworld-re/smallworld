@@ -50,7 +50,7 @@ for reg in platdef.registers.keys():
 
 writeback_registers = ()
 if architecture == platforms.Architecture.TRICORE:
-    writeback_registers = ("d2", "d4", "a4", "sp", "ra")
+    writeback_registers = ("d2", "d4", "a4", "sp", "ra", "fcx", "lcx", "pcxi", "btv")
 elif architecture in (
     platforms.Architecture.SUPERH_SH4,
     platforms.Architecture.SUPERH_SH2A_FPU,

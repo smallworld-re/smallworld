@@ -7,6 +7,7 @@ from typing import Any, Mapping, Sequence
 from .common import (
     PlatformSpec,
     StringSource,
+    add_tricore_csa,
     enroll_triton,
     load_raw_code,
     make_emulator,
@@ -18,7 +19,6 @@ from .common import (
     split_variant,
 )
 from .spec import ScenarioInfo, assert_outputs, from_arch_table
-from .tricore_panda import install_tricore_panda_hooking_compatibility
 
 
 @dataclasses.dataclass(frozen=True)
@@ -35,9 +35,6 @@ class HookingSpec:
     stack_base: int = 0x2000
     fake_return: int = 0xFFFFFFFF
     stack_padding_bytes: dict[str, int] = dataclasses.field(default_factory=dict)
-    tricore_panda_callsite_offsets: dict[str, int] = dataclasses.field(
-        default_factory=dict
-    )
 
 
 _SPECS = {
@@ -519,7 +516,6 @@ _SPECS = {
         pc_offset=8,
         engines=("angr", "panda", "pcode"),
         string_source=StringSource(register="a4"),
-        tricore_panda_callsite_offsets={"gets": 0x0C, "puts": 0x12},
     ),
     "v850": HookingSpec(
         platform=PlatformSpec("V850", "LITTLE"),
@@ -649,33 +645,24 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     set_register(cpu, spec.pc_register, code.address + spec.pc_offset)
     stack.push_integer(spec.fake_return, spec.pointer_size, "fake return address")
     set_register(cpu, spec.stack_pointer_register, stack.get_pointer() + stack_adjust)
+    add_tricore_csa(smallworld, machine, cpu, arch)
 
-    if not install_tricore_panda_hooking_compatibility(
-        arch,
-        engine,
-        smallworld,
-        machine,
-        code,
-        pc_register=spec.pc_register,
-        string_source=spec.string_source,
-        callsite_offsets=spec.tricore_panda_callsite_offsets,
-    ):
-        machine.add(
-            make_gets_model(
-                smallworld,
-                platform=platform,
-                address=spec.gets_address,
-                destination=spec.string_source,
-            )
+    machine.add(
+        make_gets_model(
+            smallworld,
+            platform=platform,
+            address=spec.gets_address,
+            destination=spec.string_source,
         )
-        machine.add(
-            make_puts_model(
-                smallworld,
-                platform=platform,
-                address=spec.puts_address,
-                source=spec.string_source,
-            )
+    )
+    machine.add(
+        make_puts_model(
+            smallworld,
+            platform=platform,
+            address=spec.puts_address,
+            source=spec.string_source,
         )
+    )
 
     emulator = make_emulator(smallworld, platform, engine)
     emulator.add_exit_point(code.address + code.get_capacity())

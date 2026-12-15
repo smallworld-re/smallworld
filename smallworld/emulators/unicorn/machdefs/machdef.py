@@ -57,6 +57,26 @@ class UnicornMachineDef(metaclass=abc.ABCMeta):
                 f"Unknown register for {self.arch}:{self.byteorder}: {name}"
             )
 
+    _state_registers: typing.FrozenSet[str] = frozenset()
+    """Registers Unicorn's register accessors don't read or write correctly.
+
+    The machine def reads and writes these itself, through
+    ``read_state_register`` and ``write_state_register``.
+    """
+
+    def is_state_register(self, name: str) -> bool:
+        return name in self._state_registers
+
+    def read_state_register(self, name: str, engine: unicorn.Uc) -> int:
+        raise exceptions.UnsupportedRegisterError(
+            f"Unicorn does not support register {name} for {self.arch}:{self.byteorder}"
+        )
+
+    def write_state_register(self, name: str, value: int, engine: unicorn.Uc) -> None:
+        raise exceptions.UnsupportedRegisterError(
+            f"Unicorn does not support register {name} for {self.arch}:{self.byteorder}"
+        )
+
     def is_fetch_fault(self, intno: int) -> bool:
         """Whether interrupt `intno` reports a failed instruction fetch
 

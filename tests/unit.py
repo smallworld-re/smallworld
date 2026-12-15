@@ -2508,6 +2508,16 @@ class PlatformDefMetadataTests(unittest.TestCase):
         pdef = self._pdef(platforms.Architecture.MSP430)
         self.assertLessEqual({"jne", "jnz"}, pdef.conditional_branch_mnemonics)
 
+    def test_tricore_capstone_mode_decodes_tricore_1_6(self):
+        # The emulators run TriCore 1.6.1; a TriCore 1.3 decoder couldn't
+        # decode the instructions it added, such as fret and div.u.
+        pdef = self._pdef(platforms.Architecture.TRICORE)
+        md = capstone.Cs(pdef.capstone_arch, pdef.capstone_mode)
+        for code, mnemonic in (("0070", "fret"), ("4b101122", "div.u")):
+            with self.subTest(mnemonic=mnemonic):
+                insns = list(md.disasm(bytes.fromhex(code), 0x1000))
+                self.assertEqual([i.mnemonic for i in insns], [mnemonic])
+
 
 class GhidraMachdefLanguageIdTests(unittest.TestCase):
     """The SLEIGH language id belongs to PlatformDef, not the machine defs.
@@ -6070,6 +6080,923 @@ class AngrPcodeSubRegisterTests(unittest.TestCase):
         self.assertEqual(emu.read_memory(0x2000, 2), b"\xef\xbe")
 
 
+class TriCoreContextSaveAreaTests(unittest.TestCase):
+    platform = platforms.Platform(
+        platforms.Architecture.TRICORE, platforms.Byteorder.LITTLE
+    )
+
+    def test_links(self):
+        self.assertEqual(state.memory.TriCoreContextSaveArea.link(0xD0008040), 0xD0201)
+        self.assertEqual(
+            state.memory.TriCoreContextSaveArea.address_of(0xD0201), 0xD0008040
+        )
+        for address in (0x8020, 0x00400000):
+            with self.assertRaises(ValueError):
+                state.memory.TriCoreContextSaveArea.link(address)
+
+    def test_free_list(self):
+        csa = state.memory.TriCoreContextSaveArea(0x8000, 0x100)
+        self.assertEqual(csa.fcx, 0x200)
+        # Two blocks follow the one LCX names.
+        self.assertEqual(csa.lcx, 0x201)
+        words = [
+            int.from_bytes(csa.to_bytes()[i : i + 4], "little")
+            for i in range(0, 0x100, 0x40)
+        ]
+        self.assertEqual(words, [0x201, 0x202, 0x203, 0])
+
+    def test_bad_shapes(self):
+        for address, size, reserve in (
+            (0x8010, 0x100, 2),
+            (0x8000, 0x110, 2),
+            (0x8000, 0x80, 2),
+        ):
+            with self.assertRaises(ValueError):
+                state.memory.TriCoreContextSaveArea(address, size, reserve)
+
+    def call_and_return(self, emulator_class):
+        # mov d8,0x1111; movh.a a12,0x1234; call f; nop; nop
+        # f: mov d8,0x2222; movh.a a12,0x5678; sub.a a10,16; ret
+        code = bytes.fromhex(
+            "3b101181914023c16d00040000000000" "3b202282918067c520100090"
+        )
+        machine = state.Machine()
+        cpu = state.cpus.CPU.for_platform(self.platform)
+        machine.add(cpu)
+        machine.add(state.memory.code.Executable.from_bytes(code, address=0x1000))
+        machine.add(state.memory.RawMemory.from_bytes(b"\x00" * 0x100, 0x6F00))
+        csa = state.memory.TriCoreContextSaveArea(0x8000, 0x1000)
+        machine.add(csa)
+        csa.set_registers(cpu)
+        cpu.pc.set(0x1000)
+        cpu.sp.set(0x7000)
+        cpu.psw.set(0xB80)
+        cpu.icr.set(0)
+        emu = emulator_class(self.platform)
+        emu.add_exit_point(0x100C)
+        machine.emulate(emu)
+
+        # ret restored the caller's upper context and freed the block.
+        self.assertEqual(emu.read_register("d8"), 0x1111)
+        self.assertEqual(emu.read_register("a12"), 0x12340000)
+        self.assertEqual(emu.read_register("sp"), 0x7000)
+        self.assertEqual(emu.read_register("fcx"), csa.fcx)
+        self.assertEqual(emu.read_register("pcxi"), 0)
+        # The saved context is in the first block: d8 is its fifth word.
+        self.assertEqual(emu.read_memory(0x8010, 4), (0x1111).to_bytes(4, "little"))
+
+    def test_angr_call_saves_to_csa(self):
+        self.call_and_return(emulators.AngrEmulator)
+
+    def test_ghidra_call_saves_to_csa(self):
+        self.call_and_return(emulators.GhidraEmulator)
+
+    def model_returns_as_ret(self, emulator_class):
+        # mov d2,0; mov d3,0; mov d8,0x1111; call f; nop
+        # f: mov d8,0x2222; call m; call m; add d2,1; ret
+        code = bytes.fromhex(
+            "3b0000203b0000303b1011816d00030000003b2022826d00f5076d00f307c2120090"
+        )
+        platform = self.platform
+
+        class Counter(state.models.Model):
+            name = "counter"
+            platform = self.platform
+            abi = platforms.ABI.NONE
+
+            def model(self, emulator):
+                emulator.write_register("d3", emulator.read_register("d3") + 1)
+
+        machine = state.Machine()
+        cpu = state.cpus.CPU.for_platform(platform)
+        machine.add(cpu)
+        machine.add(state.memory.code.Executable.from_bytes(code, address=0x1000))
+        machine.add(Counter(0x2000))
+        csa = state.memory.TriCoreContextSaveArea(0x8000, 0x1000)
+        machine.add(csa)
+        csa.set_registers(cpu)
+        cpu.pc.set(0x1000)
+        cpu.sp.set(0x7000)
+        cpu.psw.set(0xB80)
+        cpu.icr.set(0)
+        emu = emulator_class(platform)
+        emu.add_exit_point(0x1010)
+        machine.emulate(emu)
+
+        # Both modeled calls returned to the next instruction, and f's tail
+        # and ret ran once each.
+        self.assertEqual(emu.read_register("d3"), 2)
+        self.assertEqual(emu.read_register("d2"), 1)
+        self.assertEqual(emu.read_register("d8"), 0x1111)
+        self.assertEqual(emu.read_register("sp"), 0x7000)
+        self.assertEqual(emu.read_register("fcx"), csa.fcx)
+        self.assertEqual(emu.read_register("pcxi"), 0)
+
+    def test_angr_model_returns_as_ret(self):
+        self.model_returns_as_ret(emulators.AngrEmulator)
+
+    def test_ghidra_model_returns_as_ret(self):
+        self.model_returns_as_ret(emulators.GhidraEmulator)
+
+    def test_unicorn_model_returns_as_ret(self):
+        self.model_returns_as_ret(emulators.UnicornEmulator)
+
+    def test_angr_call_without_csa(self):
+        # call; the free list is empty.
+        code = bytes.fromhex("6d000200" "0000")
+        machine = state.Machine()
+        cpu = state.cpus.CPU.for_platform(self.platform)
+        machine.add(cpu)
+        machine.add(state.memory.code.Executable.from_bytes(code, address=0x1000))
+        cpu.pc.set(0x1000)
+        cpu.fcx.set(0)
+        emu = emulators.AngrEmulator(self.platform)
+        emu.add_exit_point(0x1006)
+        with self.assertRaises(exceptions.EmulationExecExceptionFailure):
+            machine.emulate(emu)
+
+
+class TriCoreUnicornPswTests(unittest.TestCase):
+    # QEMU keeps PSW's status flags apart from PSW; reading and writing psw
+    # must reach them.
+    platform = platforms.Platform(
+        platforms.Architecture.TRICORE, platforms.Byteorder.LITTLE
+    )
+
+    def run_code(self, code, **registers):
+        machine = state.Machine()
+        cpu = state.cpus.CPU.for_platform(self.platform)
+        machine.add(cpu)
+        machine.add(state.memory.code.Executable.from_bytes(code, address=0x1000))
+        cpu.pc.set(0x1000)
+        for name, value in registers.items():
+            getattr(cpu, name).set(value)
+        emu = emulators.UnicornEmulator(self.platform)
+        emu.add_exit_point(0x1000 + len(code))
+        machine.emulate(emu)
+        return emu
+
+    def test_written_carry_reaches_addc(self):
+        # addc d1,d2,d3
+        emu = self.run_code(bytes.fromhex("0b325010"), d2=0, d3=0, psw=0x80000B80)
+        self.assertEqual(emu.read_register("d1"), 1)
+
+    def test_read_sees_flags_set(self):
+        # add d1,d2,d3 overflows, setting V, SV, AV and SAV but not C.
+        emu = self.run_code(bytes.fromhex("0b320010"), d2=0x7FFFFFFF, d3=1, psw=0xB80)
+        self.assertEqual(emu.read_register("psw"), 0x78000B80)
+
+    def test_round_trip(self):
+        # nop
+        emu = self.run_code(bytes.fromhex("0000"), psw=0xA8000B80)
+        self.assertEqual(emu.read_register("psw"), 0xA8000B80)
+
+
+class TriCoreSleighSemanticsTests(unittest.TestCase):
+    # Ghidra's TriCore sleigh, which angr runs through pypcode's copy, gets
+    # these wrong; Unicorn (QEMU) gets them right. Each expected failure is a
+    # sleigh bug to fix upstream in Ghidra's tricore.sinc.
+    platform = platforms.Platform(
+        platforms.Architecture.TRICORE, platforms.Byteorder.LITTLE
+    )
+
+    PSW_C = 1 << 31
+    PSW_V = 1 << 30
+
+    def run_code(self, emulator_class, code, **registers):
+        machine = state.Machine()
+        cpu = state.cpus.CPU.for_platform(self.platform)
+        machine.add(cpu)
+        machine.add(
+            state.memory.code.Executable.from_bytes(bytes.fromhex(code), address=0x4000)
+        )
+        cpu.pc.set(0x4000)
+        cpu.psw.set(0xB80)
+        for name, value in registers.items():
+            getattr(cpu, name).set(value)
+        emu = emulator_class(self.platform)
+        emu.add_exit_point(0x4000 + len(code) // 2)
+        machine.emulate(emu)
+        return emu
+
+    def adds_saturates(self, emulator_class):
+        # adds d2,d0,d1
+        emu = self.run_code(emulator_class, "0b102020", d0=0x7FFFFFFF, d1=1)
+        self.assertEqual(emu.read_register("d2"), 0x7FFFFFFF)
+
+    def sub_overflow(self, emulator_class):
+        # sub d2,d0,d1: 1 - 0x7fffffff doesn't overflow, though the result's
+        # sign bit is set. The sleigh takes V from the sign bit.
+        emu = self.run_code(emulator_class, "0b108020", d0=1, d1=0x7FFFFFFF)
+        self.assertEqual(emu.read_register("psw") & self.PSW_V, 0)
+
+    def subx_subc(self, emulator_class):
+        # subx d2,d0,d1; subc d3,d4,d5: 0x1_00000000 - 1. pypcode's subx sets
+        # C as a borrow, but its subc takes C as a carry.
+        emu = self.run_code(emulator_class, "0b10c0200b54d030", d0=0, d1=1, d4=1, d5=0)
+        self.assertEqual(emu.read_register("d2"), 0xFFFFFFFF)
+        self.assertEqual(emu.read_register("d3"), 0)
+
+    def subc_without_carry(self, emulator_class):
+        # subc d3,d4,d5 with C clear: 5 - 7 + 0 - 1. Ghidra's subc takes C as
+        # a borrow.
+        emu = self.run_code(emulator_class, "0b54d030", d4=5, d5=7)
+        self.assertEqual(emu.read_register("d3"), 0xFFFFFFFD)
+
+    def sub_b(self, emulator_class):
+        # sub.b d2,d0,d1. The sleigh keeps only byte 0.
+        emu = self.run_code(emulator_class, "0b108024", d0=1, d1=0x7FFFFFFF)
+        self.assertEqual(emu.read_register("d2"), 0x81010102)
+
+    def parity(self, emulator_class):
+        # parity d2,d0. The sleigh keeps only byte 0's parity.
+        emu = self.run_code(emulator_class, "4b002020", d0=0x7FFFFFFF)
+        self.assertEqual(emu.read_register("d2"), 0x01000000)
+
+    def mul_u(self, emulator_class):
+        # mul.u e2,d0,d1. The sleigh multiplies in 32 bits.
+        emu = self.run_code(emulator_class, "73106820", d0=0x7FFFFFFF, d1=0xFFFFFFFF)
+        self.assertEqual(emu.read_register("d2"), 0x80000001)
+        self.assertEqual(emu.read_register("d3"), 0x7FFFFFFE)
+
+    def sha_carry(self, emulator_class):
+        # sha d2,d0,d1: 7 << 30 shifts a 1 out, which sets C.
+        emu = self.run_code(emulator_class, "0f101020", d0=7, d1=30)
+        self.assertEqual(emu.read_register("psw") & self.PSW_C, self.PSW_C)
+
+    @unittest.expectedFailure
+    def test_angr_adds_saturates(self):
+        self.adds_saturates(emulators.AngrEmulator)
+
+    @unittest.expectedFailure
+    def test_ghidra_adds_saturates(self):
+        self.adds_saturates(emulators.GhidraEmulator)
+
+    def test_unicorn_adds_saturates(self):
+        self.adds_saturates(emulators.UnicornEmulator)
+
+    @unittest.expectedFailure
+    def test_angr_sub_overflow(self):
+        self.sub_overflow(emulators.AngrEmulator)
+
+    @unittest.expectedFailure
+    def test_ghidra_sub_overflow(self):
+        self.sub_overflow(emulators.GhidraEmulator)
+
+    def test_unicorn_sub_overflow(self):
+        self.sub_overflow(emulators.UnicornEmulator)
+
+    @unittest.expectedFailure
+    def test_angr_subx_subc(self):
+        self.subx_subc(emulators.AngrEmulator)
+
+    def test_ghidra_subx_subc(self):
+        self.subx_subc(emulators.GhidraEmulator)
+
+    def test_unicorn_subx_subc(self):
+        self.subx_subc(emulators.UnicornEmulator)
+
+    def test_angr_subc_without_carry(self):
+        self.subc_without_carry(emulators.AngrEmulator)
+
+    @unittest.expectedFailure
+    def test_ghidra_subc_without_carry(self):
+        self.subc_without_carry(emulators.GhidraEmulator)
+
+    def test_unicorn_subc_without_carry(self):
+        self.subc_without_carry(emulators.UnicornEmulator)
+
+    @unittest.expectedFailure
+    def test_angr_sub_b(self):
+        self.sub_b(emulators.AngrEmulator)
+
+    @unittest.expectedFailure
+    def test_ghidra_sub_b(self):
+        self.sub_b(emulators.GhidraEmulator)
+
+    def test_unicorn_sub_b(self):
+        self.sub_b(emulators.UnicornEmulator)
+
+    @unittest.expectedFailure
+    def test_angr_parity(self):
+        self.parity(emulators.AngrEmulator)
+
+    @unittest.expectedFailure
+    def test_ghidra_parity(self):
+        self.parity(emulators.GhidraEmulator)
+
+    def test_unicorn_parity(self):
+        self.parity(emulators.UnicornEmulator)
+
+    @unittest.expectedFailure
+    def test_angr_mul_u(self):
+        self.mul_u(emulators.AngrEmulator)
+
+    @unittest.expectedFailure
+    def test_ghidra_mul_u(self):
+        self.mul_u(emulators.GhidraEmulator)
+
+    def test_unicorn_mul_u(self):
+        self.mul_u(emulators.UnicornEmulator)
+
+    @unittest.expectedFailure
+    def test_angr_sha_carry(self):
+        self.sha_carry(emulators.AngrEmulator)
+
+    @unittest.expectedFailure
+    def test_ghidra_sha_carry(self):
+        self.sha_carry(emulators.GhidraEmulator)
+
+    def test_unicorn_sha_carry(self):
+        self.sha_carry(emulators.UnicornEmulator)
+
+
+class TriCoreUseropTests(unittest.TestCase):
+    """The sleigh leaves these instructions to user ops, which SmallWorld runs
+    on angr and Ghidra. Unicorn (QEMU) runs them itself, and checks the
+    expected values."""
+
+    platform = platforms.Platform(
+        platforms.Architecture.TRICORE, platforms.Byteorder.LITTLE
+    )
+    EMULATORS = (
+        emulators.AngrEmulator,
+        emulators.GhidraEmulator,
+        emulators.UnicornEmulator,
+    )
+    PSW_V = 1 << 30
+    RAM = 0x6000
+
+    def run_code(self, emulator_class, code, ram=b"", **registers):
+        machine = state.Machine()
+        cpu = state.cpus.CPU.for_platform(self.platform)
+        machine.add(cpu)
+        machine.add(
+            state.memory.code.Executable.from_bytes(bytes.fromhex(code), address=0x4000)
+        )
+        machine.add(
+            state.memory.RawMemory.from_bytes(ram.ljust(0x100, b"\0"), self.RAM)
+        )
+        cpu.pc.set(0x4000)
+        cpu.psw.set(0xB80)
+        for name, value in registers.items():
+            getattr(cpu, name).set(value)
+        emu = emulator_class(self.platform)
+        emu.add_exit_point(0x4000 + len(code) // 2)
+        machine.emulate(emu)
+        return emu
+
+    def each_emulator(self, emulator_classes=EMULATORS):
+        for emulator_class in emulator_classes:
+            with self.subTest(emulator=emulator_class.__name__):
+                yield emulator_class
+
+    def test_synchronization_does_nothing(self):
+        # isync; dsync
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(emulator_class, "0d00c0040d008004", d2=7)
+            self.assertEqual(emu.read_register("d2"), 7)
+
+    def test_cache_maintenance_keeps_its_addressing(self):
+        # cachea.i [a2+]4
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(emulator_class, "89208403", a2=self.RAM)
+            self.assertEqual(emu.read_register("a2"), self.RAM + 4)
+
+    def test_crc32(self):
+        # crc32 d2,d1,d0
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(
+                emulator_class, "4b103020", d0=0x12345678, d1=0x0F0F0F0F
+            )
+            self.assertEqual(
+                emu.read_register("d2"),
+                zlib.crc32(bytes.fromhex("12345678"), 0x0F0F0F0F),
+            )
+
+    def test_bmerge(self):
+        # bmerge d2,d0,d1
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(
+                emulator_class, "4b101020", d0=0x12345678, d1=0x0F0F0F0F
+            )
+            self.assertEqual(emu.read_register("d2"), 0x227D2AD5)
+
+    def test_bsplit(self):
+        # bsplit e2,d0
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(emulator_class, "4b009020", d0=0x12345678)
+            self.assertEqual(emu.read_register("d2"), 0x46EC)
+            self.assertEqual(emu.read_register("d3"), 0x1416)
+
+    def context_values(self, context):
+        return {name: 0x100 + i for i, name in enumerate(context) if name != "psw"}
+
+    def check_store(self, code, context):
+        registers = self.context_values(context)
+        registers["a2"] = self.RAM
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(emulator_class, code, **registers)
+            words = emu.read_memory(self.RAM, 4 * len(context))
+            for i, name in enumerate(context):
+                expected = 0xB80 if name == "psw" else registers[name]
+                self.assertEqual(
+                    int.from_bytes(words[4 * i : 4 * i + 4], "little"), expected, name
+                )
+
+    def check_load(self, code, context):
+        ram = b"".join((0x200 + i).to_bytes(4, "little") for i in range(len(context)))
+        registers = self.context_values(context)
+        registers["a2"] = self.RAM
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(emulator_class, code, ram=ram, **registers)
+            for i, name in enumerate(context):
+                if i >= 2:
+                    expected = 0x200 + i
+                elif name == "psw":
+                    expected = 0xB80
+                else:
+                    expected = registers[name]
+                self.assertEqual(emu.read_register(name), expected, name)
+
+    def test_stlcx(self):
+        # stlcx [a2]0
+        self.check_store("49208009", platforms.defs.tricore.TRICORE_LOWER_CONTEXT)
+
+    def test_stucx(self):
+        # stucx [a2]0
+        self.check_store("4920c009", platforms.defs.tricore.TRICORE_UPPER_CONTEXT)
+
+    def test_ldlcx(self):
+        # ldlcx [a2]0, which doesn't load PCXI or A11
+        self.check_load("49200009", platforms.defs.tricore.TRICORE_LOWER_CONTEXT)
+
+    def test_lducx(self):
+        # lducx [a2]0, which doesn't load PCXI or PSW
+        self.check_load("49204009", platforms.defs.tricore.TRICORE_UPPER_CONTEXT)
+
+    def test_angr_syscall_is_hookable(self):
+        # syscall 0x105; mov d3,1
+        numbers = []
+        machine = state.Machine()
+        cpu = state.cpus.CPU.for_platform(self.platform)
+        machine.add(cpu)
+        machine.add(
+            state.memory.code.Executable.from_bytes(
+                bytes.fromhex("ad509000" "82130000"), address=0x4000
+            )
+        )
+        cpu.pc.set(0x4000)
+        emu = emulators.AngrEmulator(self.platform)
+        emu.hook_syscalls(lambda emu, number: numbers.append(number))
+        emu.add_exit_point(0x4006)
+        machine.emulate(emu)
+        self.assertEqual(numbers, [0x105])
+        self.assertEqual(emu.read_register("d3"), 1)
+
+    def test_ghidra_syscall_raises(self):
+        with self.assertRaisesRegex(
+            exceptions.EmulationExecExceptionFailure, "syscall 261"
+        ):
+            self.run_code(emulators.GhidraEmulator, "ad509000")
+
+    def test_debug_without_debug_mode_does_nothing(self):
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(emulator_class, "0d000001", d2=7)
+            self.assertEqual(emu.read_register("d2"), 7)
+
+    def test_trapv_without_overflow_does_nothing(self):
+        # Unicorn hangs on this, so it's left out.
+        for emulator_class in self.each_emulator(
+            (emulators.AngrEmulator, emulators.GhidraEmulator)
+        ):
+            emu = self.run_code(emulator_class, "0d000005", d2=7)
+            self.assertEqual(emu.read_register("d2"), 7)
+
+    def test_traps_raise(self):
+        # trapv with V set; wait
+        for code, psw in (("0d000005", 0xB80 | self.PSW_V), ("0d008005", 0xB80)):
+            for emulator_class in self.each_emulator(
+                (emulators.AngrEmulator, emulators.GhidraEmulator)
+            ):
+                with self.assertRaises(exceptions.EmulationExecExceptionFailure):
+                    self.run_code(emulator_class, code, psw=psw)
+
+
+class TriCoreLanguagePatchTests(unittest.TestCase):
+    """The instructions SmallWorld's TriCore language patch fills in, which
+    Ghidra's sleigh leaves empty or gets wrong; see
+    nix/patches/make-tricore-patches.py. Unicorn (QEMU) checks the expected
+    values where it has the instruction, and doesn't trap into a hang."""
+
+    platform = TriCoreUseropTests.platform
+    EMULATORS = TriCoreUseropTests.EMULATORS
+    SLEIGH = (emulators.AngrEmulator, emulators.GhidraEmulator)
+    RAM = TriCoreUseropTests.RAM
+    run_code = TriCoreUseropTests.run_code
+    each_emulator = TriCoreUseropTests.each_emulator
+
+    # The context save area: four 64-byte blocks in RAM, the first named by
+    # the link 0x180 and linked to the second.
+    CSA = 0x180
+    ICR = 0x8005  # IE set, CCPN 5
+
+    def check_conversion(self, code, cases, emulator_classes=EMULATORS):
+        for emulator_class in self.each_emulator(emulator_classes):
+            for d1, d0, expected in cases:
+                emu = self.run_code(emulator_class, code, d1=d1, d0=d0)
+                self.assertEqual(
+                    emu.read_register("d2"), expected, f"d1={d1:#x} d0={d0:#x}"
+                )
+
+    def test_ftoi(self):
+        # ftoi d2,d1: to nearest, ties to even, saturating; a NaN gives 0.
+        self.check_conversion(
+            "4b010121",
+            (
+                (_f32(2.5), 0, 2),
+                (_f32(3.5), 0, 4),
+                (_f32(-2.5), 0, 0xFFFFFFFE),
+                (_f32(1e10), 0, 0x7FFFFFFF),
+                (_f32(-1e10), 0, 0x80000000),
+                (0x7FC00000, 0, 0),
+            ),
+        )
+
+    def test_ftoiz(self):
+        # ftoiz d2,d1: toward zero, saturating.
+        self.check_conversion(
+            "4b013121",
+            (
+                (_f32(2.75), 0, 2),
+                (_f32(-2.75), 0, 0xFFFFFFFE),
+                (_f32(1e10), 0, 0x7FFFFFFF),
+                (0x7FC00000, 0, 0),
+            ),
+        )
+
+    def test_ftou(self):
+        # ftou d2,d1: to nearest, ties to even; a negative value gives 0.
+        # Unicorn's QEMU predates ftou, and traps on it.
+        self.check_conversion(
+            "4b012121",
+            (
+                (_f32(2.5), 0, 2),
+                (_f32(3.5), 0, 4),
+                (_f32(3e9), 0, 3000000000),
+                (_f32(5e9), 0, 0xFFFFFFFF),
+                (_f32(-1.0), 0, 0),
+                (0x7FC00000, 0, 0),
+            ),
+            self.SLEIGH,
+        )
+
+    def test_ftouz(self):
+        # ftouz d2,d1: toward zero.
+        self.check_conversion(
+            "4b017121",
+            ((_f32(3.875), 0, 3), (_f32(5e9), 0, 0xFFFFFFFF), (_f32(-0.5), 0, 0)),
+        )
+
+    def test_utof(self):
+        # utof d2,d1: to nearest.
+        self.check_conversion(
+            "4b016121",
+            (
+                (7, 0, _f32(7.0)),
+                (0xFFFFFFFF, 0, _f32(4294967296.0)),
+                (0x80000001, 0, _f32(2147483648.0)),
+            ),
+        )
+
+    # QEMU doesn't have the Q31 conversions; the values follow the manual.
+
+    def test_ftoq31(self):
+        # ftoq31 d2,d1,d0: d1 / 2 ** d0[8:0], as a Q31 fraction, to nearest.
+        self.check_conversion(
+            "4b011121",
+            (
+                (_f32(0.5), 0, 0x40000000),
+                (_f32(3.0), 2, 0x60000000),
+                (_f32(0.25), 0x1FF, 0x40000000),
+                (_f32(1.5 * 2**-31), 0, 2),
+                (_f32(1.0), 0, 0x7FFFFFFF),
+                (_f32(-1.0), 0, 0x80000000),
+                (_f32(-4.0), 0, 0x80000000),
+                (0x00000001, 0x100, 0),  # a subnormal counts as zero
+                (0x7FC00000, 0, 0),
+            ),
+            self.SLEIGH,
+        )
+
+    def test_ftoq31z(self):
+        # ftoq31z d2,d1,d0: toward zero.
+        self.check_conversion(
+            "4b018121",
+            ((_f32(1.5 * 2**-31), 0, 1), (_f32(-0.75), 1, 0xD0000000)),
+            self.SLEIGH,
+        )
+
+    def test_q31tof(self):
+        # q31tof d2,d1,d0: d1 as a Q31 fraction, times 2 ** d0[8:0].
+        self.check_conversion(
+            "4b015121",
+            (
+                (0x40000000, 0, _f32(0.5)),
+                (0x80000000, 0, _f32(-1.0)),
+                (0x40000000, 2, _f32(2.0)),
+                (0x40000000, 0x1FF, _f32(0.25)),
+                (0x00000001, 0x138, 0),  # 2 ** -231 flushes to zero
+                (0xFFFFFFFF, 0x138, 0x80000000),
+            ),
+            self.SLEIGH,
+        )
+
+    def test_unpack(self):
+        # unpack e2,d1: d3 gets the exponent and d2 the 2.30 mantissa.
+        cases = (
+            (_f32(3.0), 1, 0x60000000),
+            (_f32(-3.0), 1, 0x60000000),
+            (0, 0xFFFFFF81, 0),
+            (1, 0xFFFFFF82, 0x80),
+            (0x7F800000, 255, 0),
+        )
+        for emulator_class in self.each_emulator():
+            for d1, exponent, mantissa in cases:
+                emu = self.run_code(emulator_class, "4b018020", d1=d1)
+                self.assertEqual(emu.read_register("d3"), exponent, hex(d1))
+                self.assertEqual(emu.read_register("d2"), mantissa, hex(d1))
+
+    def test_pack(self):
+        # pack d4,e2,d1: d3 holds the exponent, d2 the mantissa, d1's top bit
+        # the sign.
+        cases = (
+            (0, 0xC0000000, 0, _f32(3.0)),
+            (0, 0xC0000000, 0x80000000, _f32(-3.0)),
+            (0, 0xC0000180, 0, 0x40400002),  # rounds up
+            (0, 0xC0000080, 0, 0x40400000),  # a tie rounds to even
+            (255, 0x00400000, 0, 0x7F804000),  # a NaN keeps its payload
+            (127, 0x80000000, 0, 0x7F800000),  # overflows to infinity
+            (0xFFFFFF80, 0x80000000, 0, 0),  # underflows to zero
+            (5, 0, 0, 0),
+        )
+        for emulator_class in self.each_emulator():
+            for d3, d2, d1, expected in cases:
+                emu = self.run_code(emulator_class, "6b010042", d3=d3, d2=d2, d1=d1)
+                self.assertEqual(emu.read_register("d4"), expected, (d3, d2, d1))
+
+    def csa(self, words):
+        return b"".join(word.to_bytes(4, "little") for word in words)
+
+    def lower_context_values(self):
+        return {
+            name: 0x100 + i
+            for i, name in enumerate(platforms.defs.tricore.TRICORE_LOWER_CONTEXT)
+            if name != "pcxi"
+        }
+
+    def check_lower_save(self, code, icr):
+        registers = self.lower_context_values()
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(
+                emulator_class,
+                code,
+                ram=self.csa([self.CSA + 1]),
+                pcxi=0x123,
+                fcx=self.CSA,
+                lcx=self.CSA + 3,
+                icr=self.ICR,
+                **registers,
+            )
+            words = emu.read_memory(self.RAM, 64)
+            for i, name in enumerate(platforms.defs.tricore.TRICORE_LOWER_CONTEXT):
+                expected = 0x123 if name == "pcxi" else registers[name]
+                self.assertEqual(
+                    int.from_bytes(words[4 * i : 4 * i + 4], "little"), expected, name
+                )
+            self.assertEqual(emu.read_register("fcx"), self.CSA + 1)
+            # PCXI links the block as a lower context, with ICR's CCPN and
+            # IE, in TriCore 1.6.1's layout.
+            self.assertEqual(
+                emu.read_register("pcxi"), (5 << 22) | (1 << 21) | self.CSA
+            )
+            self.assertEqual(emu.read_register("icr"), icr)
+
+    def test_svlcx(self):
+        self.check_lower_save("0d000002", self.ICR)
+
+    def test_bisr(self):
+        # bisr 9 (RC) and bisr 9 (SRC): also set ICR.IE and ICR.CCPN.
+        for code in ("ad900000", "e009"):
+            self.check_lower_save(code, 0x8009)
+
+    def test_rslcx(self):
+        values = [0x200 + i for i in range(16)]
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(
+                emulator_class,
+                "0d004002",
+                ram=self.csa(values),
+                pcxi=self.CSA,
+                fcx=self.CSA + 2,
+            )
+            for i, name in enumerate(platforms.defs.tricore.TRICORE_LOWER_CONTEXT):
+                if name != "pcxi":
+                    self.assertEqual(emu.read_register(name), values[i], name)
+            self.assertEqual(emu.read_register("pcxi"), values[0])
+            self.assertEqual(emu.read_register("fcx"), self.CSA)
+            # The block goes back on the free list.
+            self.assertEqual(emu.read_memory(self.RAM, 4), self.csa([self.CSA + 2]))
+
+    def test_svlcx_and_rslcx_round_trip(self):
+        # svlcx; mov d2,1; rslcx
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(
+                emulator_class,
+                "0d000002" "8212" "0d004002",
+                ram=self.csa([self.CSA + 1]),
+                pcxi=0,
+                fcx=self.CSA,
+                lcx=self.CSA + 3,
+                icr=0,
+                d2=7,
+            )
+            self.assertEqual(emu.read_register("d2"), 7)
+            self.assertEqual(emu.read_register("fcx"), self.CSA)
+            self.assertEqual(emu.read_register("pcxi"), 0)
+
+    def test_context_traps_raise(self):
+        # Unicorn takes the traps through BTV, which this doesn't set up.
+        ram = self.csa([self.CSA + 1])
+        for code, registers, message in (
+            ("0d000002", {"fcx": 0}, "FCX is zero"),
+            ("0d000002", {"fcx": self.CSA, "lcx": self.CSA}, "FCX reached LCX"),
+            ("ad900000", {"fcx": 0}, "FCX is zero"),
+            ("0d004002", {"pcxi": 0}, "PCXI is zero"),
+            ("0d004002", {"pcxi": self.CSA | 1 << 20}, "upper context"),
+        ):
+            for emulator_class in self.each_emulator(self.SLEIGH):
+                with self.assertRaisesRegex(
+                    exceptions.EmulationExecExceptionFailure, message
+                ):
+                    self.run_code(emulator_class, code, ram=ram, **registers)
+
+    def test_angr_patched_language_is_quiet(self):
+        from smallworld.emulators.angr.machdefs import tricore
+
+        tricore._check_language.cache_clear()
+        try:
+            with self.assertNoLogs(tricore.logger, "WARNING"):
+                tricore._check_language("tricore:LE:32:default")
+        finally:
+            tricore._check_language.cache_clear()
+
+    def test_angr_unpatched_language_warns(self):
+        import pypcode
+
+        from smallworld.emulators.angr.machdefs import tricore
+
+        # The stock language lifts svlcx to its instruction mark alone.
+        mark = types.SimpleNamespace(opcode=pypcode.OpCode.IMARK)
+        context = mock.Mock()
+        context.translate.return_value.ops = [mark]
+        tricore._check_language.cache_clear()
+        try:
+            with mock.patch.object(tricore.pypcode, "Context", return_value=context):
+                with self.assertLogs(tricore.logger, "WARNING") as logs:
+                    tricore._check_language("tricore:LE:32:default")
+        finally:
+            tricore._check_language.cache_clear()
+        self.assertIn("unpatched", logs.output[0])
+
+
+class TriCoreCallContextTests(unittest.TestCase):
+    """`call` and `ret` save and restore the upper context as the manual
+    says, with PCXI's fields where TriCore 1.6.1 has them: on Ghidra through
+    SmallWorld's own `saveCallerState` and `restoreCallerState`, which
+    replace Ghidra's, on Unicorn with
+    nix/patches/unicorn-tricore-161-context-fields.patch, and on PANDA with
+    nix/patches/panda-qemu-tricore-161-field-setter.patch."""
+
+    run_code = TriCoreUseropTests.run_code
+    each_emulator = TriCoreUseropTests.each_emulator
+    platform = TriCoreUseropTests.platform
+    EMULATORS = TriCoreUseropTests.EMULATORS
+    SLEIGH = TriCoreLanguagePatchTests.SLEIGH
+    RAM = TriCoreUseropTests.RAM
+    CSA = TriCoreLanguagePatchTests.CSA
+    csa = TriCoreLanguagePatchTests.csa
+
+    def test_call(self):
+        # call +4; nop; nop
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(
+                emulator_class,
+                "5c02" "0000" "0000",
+                ram=self.csa([self.CSA + 1]),
+                pcxi=0x123,
+                fcx=self.CSA,
+                lcx=self.CSA + 3,
+                icr=0x8005,
+                d8=0x88,
+            )
+            # CCPN in bits 29:22, PIE in 21 and UL in 20
+            self.assertEqual(emu.read_register("pcxi"), 0x01700180)
+            self.assertEqual(emu.read_register("fcx"), self.CSA + 1)
+            # The block holds the old PCXI, and D8 in its fifth word.
+            self.assertEqual(emu.read_memory(self.RAM, 4), self.csa([0x123]))
+            self.assertEqual(emu.read_memory(self.RAM + 16, 4), self.csa([0x88]))
+
+    PANDA_CALL_SCRIPT = """
+import unit
+from smallworld import emulators
+
+tests = unit.TriCoreCallContextTests()
+emu = tests.run_code(
+    emulators.PandaEmulator,
+    "5c02" "0000" "0000",
+    ram=tests.csa([tests.CSA + 1]),
+    pcxi=0x123,
+    fcx=tests.CSA,
+    lcx=tests.CSA + 3,
+    icr=0x8005,
+)
+print(hex(emu.read_register("pcxi")), flush=True)
+"""
+
+    def test_call_on_panda(self):
+        # PANDA's QEMU also wrote TriCore 1.3's fields over PCPN, without
+        # nix/patches/panda-qemu-tricore-161-field-setter.patch. A separate
+        # process, since one process can't run two PANDAs.
+        cwd = os.path.abspath(os.path.dirname(__file__))
+        result = subprocess.run(
+            wrap_python_command(["python3", "-c", self.PANDA_CALL_SCRIPT]),
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=300,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertEqual(result.stdout.split()[-1], b"0x1700180")
+
+    def test_ret(self):
+        # ret, from the upper context that PCXI names, with call depth
+        # counting off so that it doesn't underflow. PSW bits 25:24 stay.
+        saved = [0x456, 0xB00, 0x7000, 0x4002] + [0] * 12
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(
+                emulator_class,
+                "0090",
+                ram=self.csa(saved),
+                pcxi=(1 << 20) | self.CSA,
+                fcx=self.CSA + 1,
+                a11=0x4002,
+                psw=0x03000B00,
+            )
+            self.assertEqual(emu.read_register("pcxi"), 0x456)
+            self.assertEqual(emu.read_register("fcx"), self.CSA)
+            self.assertEqual(emu.read_register("a10"), 0x7000)
+            self.assertEqual(emu.read_register("psw"), 0x03000B00)
+            self.assertEqual(emu.read_memory(self.RAM, 4), self.csa([self.CSA + 1]))
+
+    def test_context_traps_raise(self):
+        # Unicorn takes the traps through BTV, which this doesn't set up.
+        ram = self.csa([self.CSA + 1])
+        for code, registers, message in (
+            ("5c02" "0000" "0000", {"fcx": 0}, "FCX is zero"),
+            (
+                "5c02" "0000" "0000",
+                {"fcx": self.CSA, "lcx": self.CSA},
+                "FCX reached LCX",
+            ),
+            ("0090", {"pcxi": 0, "psw": 0xB00}, "PCXI is zero"),
+            ("0090", {"pcxi": self.CSA, "psw": 0xB00}, "lower context"),
+        ):
+            for emulator_class in self.each_emulator(self.SLEIGH):
+                with self.assertRaisesRegex(
+                    exceptions.EmulationExecExceptionFailure, message
+                ):
+                    self.run_code(emulator_class, code, ram=ram, **registers)
+
+
+class TriCoreUnicornContextFieldTests(unittest.TestCase):
+    """Unicorn's enable and disable use ICR.IE where TriCore 1.6.1 has it,
+    with nix/patches/unicorn-tricore-161-context-fields.patch; its QEMU kept
+    TriCore 1.3's position."""
+
+    run_code = TriCoreUseropTests.run_code
+    platform = TriCoreUseropTests.platform
+    RAM = TriCoreUseropTests.RAM
+
+    def test_enable_and_disable_use_bit_15(self):
+        for code, icr, expected in (
+            ("0d000003", 0x0005, 0x8005),  # enable
+            ("0d004003", 0x8005, 0x0005),  # disable
+        ):
+            emu = self.run_code(emulators.UnicornEmulator, code, icr=icr)
+            self.assertEqual(emu.read_register("icr"), expected, code)
+
+
 class UnicornPPC64InitTests(unittest.TestCase):
     """PPC64MachineDef.__init__ used `super(...)` without calling __init__."""
 
@@ -9268,6 +10195,42 @@ class ElfIgnorePlatformTests(unittest.TestCase):
                 f, platform=None, ignore_platform=True, user_base=0x100000
             )
         self.assertIsNone(elf.platform)
+
+
+class ElfUnalignedSegmentTests(unittest.TestCase):
+    """Segments whose address and file offset disagree modulo the page size
+    load at their exact addresses, as bare-metal loaders put them.
+
+    TriCore's linker aligns segments to 2 bytes, so this is its default
+    layout; the loader used to load them a page off, at the file offset's
+    page.
+    """
+
+    TEXT = bytes(range(1, 9))
+    DATA = b"\xaa\xbb\xcc\xdd"
+
+    def image(self):
+        # Code at file offset 0x74, address 0x1000; data right after it in
+        # the file, at address 0x1008, in the same page as the code, with
+        # 4 more bytes of bss.
+        text_offset = 0x34 + 2 * 0x20
+        data_offset = text_offset + len(self.TEXT)
+        ehdr = b"\x7fELF" + bytes([1, 1, 1]) + bytes(9)
+        ehdr += struct.pack(
+            "<HHIIIIIHHHHHH", 2, 44, 1, 0x1000, 0x34, 0, 0, 0x34, 0x20, 2, 0x28, 0, 0
+        )
+        phdrs = struct.pack(
+            "<IIIIIIII", 1, text_offset, 0x1000, 0x1000, 8, 8, 5, 2
+        ) + struct.pack("<IIIIIIII", 1, data_offset, 0x1008, 0x1008, 4, 8, 6, 2)
+        return ehdr + phdrs + self.TEXT + self.DATA
+
+    def test_segments_load_at_their_addresses(self):
+        elf = ElfExecutable(io.BytesIO(self.image()))
+        self.assertEqual(elf.read_bytes(0x1000, 8), self.TEXT)
+        self.assertEqual(elf.read_bytes(0x1008, 8), self.DATA + bytes(4))
+        self.assertEqual(elf.entrypoint, 0x1000)
+        self.assertTrue(elf.bounds.contains((0x1000, 0x1008)))
+        self.assertFalse(elf.bounds.contains_value(0x1008))
 
 
 class ElfArmFlaglessPlatformTests(unittest.TestCase):

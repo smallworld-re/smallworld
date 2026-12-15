@@ -82,6 +82,9 @@ class UnicornEmulator(
             self.machdef.uc_arch, self.machdef.uc_mode, cpu=self.machdef.uc_cpu
         )
         self.machdef.configure_engine(self.engine)
+        # Unicorn maps whole pages of its own size, which varies by
+        # architecture (1 KiB on ARM, 16 KiB on TriCore).
+        self.PAGE_SIZE = self.engine.ctl_get_page_size()
         self.disassembler = capstone.Cs(
             self.platdef.capstone_arch, self.platdef.capstone_mode
         )
@@ -442,7 +445,9 @@ class UnicornEmulator(
                 f"Unicorn does not support register {name} for {self.platform}"
             )
         try:
-            if is_msr:
+            if self.machdef.is_state_register(name):
+                return self.machdef.read_state_register(name, self.engine)
+            elif is_msr:
                 return self.engine.msr_read(reg)
             elif name == "pc":
                 return self.machdef.pc_from_engine(
@@ -502,7 +507,9 @@ class UnicornEmulator(
                 f"Unicorn does not support register {name} for {self.platform}"
             )
         try:
-            if is_msr:
+            if self.machdef.is_state_register(name):
+                self.machdef.write_state_register(name, content, self.engine)
+            elif is_msr:
                 self.engine.msr_write(reg, content)
             elif name == "pc":
                 self.engine.reg_write(

@@ -36,7 +36,8 @@ let
   # was built with, so keep this in step with it by hand.
   ghidraJdk = pkgs: pkgs.jdk25;
 
-  # Ghidra with SmallWorld's 8051 and Xtensa language fixes; see nix/ghidra.nix.
+  # Ghidra with SmallWorld's 8051, TriCore and Xtensa language fixes; see
+  # nix/ghidra.nix.
   ghidraFor = pkgs: pkgs.callPackage ./ghidra.nix { jdk = ghidraJdk pkgs; };
 
   # Ghidra is the only tool in the regular runtime that needs both binaries on

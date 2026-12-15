@@ -1,5 +1,6 @@
 from ... import platforms, state
 from ...platforms.defs.tricore import (
+    TRICORE_CONTEXT_REGISTERS,
     TRICORE_PROGRAM_COUNTER_REGISTER,
     TRICORE_REGISTER_ALIASES,
     TRICORE_STATUS_REGISTER,
@@ -32,3 +33,8 @@ class TriCore(cpu.CPU):
         self.add(self.pc)
         self.psw = state.Register(TRICORE_STATUS_REGISTER, 4)
         self.add(self.psw)
+
+        for name in TRICORE_CONTEXT_REGISTERS:
+            register = state.Register(name, 4)
+            setattr(self, name, register)
+            self.add(register)

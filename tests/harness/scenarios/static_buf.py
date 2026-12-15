@@ -6,6 +6,7 @@ from typing import Any, Sequence
 
 from .common import (
     PlatformSpec,
+    add_tricore_csa,
     enroll_triton,
     load_raw_code,
     make_emulator,
@@ -657,6 +658,7 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
         spec.stack_pointer_register,
         stack.get_pointer() + stack_adjust + spec.stack_pointer_adjust,
     )
+    add_tricore_csa(smallworld, machine, cpu, arch)
 
     static_buffer_address = 0x10000
     model_address = (
