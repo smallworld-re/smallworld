@@ -13,6 +13,8 @@ from .common import (
     load_raw_code,
     make_emulator,
     make_platform,
+    make_stack,
+    push_return_address,
     set_register,
     split_variant,
 )
@@ -33,6 +35,9 @@ class StrlenSpec:
     stack_argument_size: int | None = None
     print_stack: bool = False
     print_address: bool = False
+    # From the stack pointer to the string pushed: the AVR's SP points at the
+    # first free byte, just below it.
+    string_offset: int = 0
 
 
 _ARCHS = (
@@ -61,6 +66,7 @@ _ARCHS = (
     "armv8abe",
     "armv8r",
     "armv8rbe",
+    "avr8",
     "i386",
     "la32",
     "la64",
@@ -126,6 +132,7 @@ _SPECS = build_specs(
         "i386": {"arg_register": None, "stack_argument_size": 4},
         "m68k": {"arg_register": None, "stack_argument_size": 4},
         "x86_16": {"arg_register": None, "stack_argument_size": 2},
+        "avr8": {"string_offset": 1},
         # tricore receives a pointer in a4, not the canonical integer-arg d4.
         "tricore": {"arg_register": "a4"},
         # Only amd64 prints the stack and pointer address; others print result only.
@@ -210,7 +217,7 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     machine.add(code)
     set_register(cpu, spec.pc_register, code.address)
 
-    stack = smallworld.state.memory.stack.Stack.for_platform(platform, 0x2000, 0x4000)
+    stack, stack_adjust = make_stack(smallworld, platform, 0x2000, 0x4000)
     machine.add(stack)
 
     string = ns.value.encode("utf-8") + b"\0"
@@ -219,15 +226,15 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     if spec.print_stack:
         print(stack)
 
-    saddr = stack.get_pointer()
+    saddr = stack.get_pointer() + spec.string_offset + stack_adjust
     if spec.print_address:
         print(hex(saddr))
 
     if spec.stack_argument_size is not None:
         stack.push_integer(saddr, spec.stack_argument_size, None)
 
-    stack.push_integer(0x00000000, spec.return_address_size, None)
-    set_register(cpu, spec.stack_pointer_register, stack.get_pointer())
+    push_return_address(stack, 0x00000000, spec.return_address_size)
+    set_register(cpu, spec.stack_pointer_register, stack.get_pointer() + stack_adjust)
 
     if spec.arg_register is not None:
         set_register(cpu, spec.arg_register, saddr)

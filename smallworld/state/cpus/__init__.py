@@ -22,6 +22,7 @@ from .arm import (
     ARMv8R,
     ARMv8RBE,
 )
+from .avr8 import AVR8
 from .cpu import *  # noqa: F401, F403
 from .cpu import __all__ as __cpu__
 from .i386 import I386
@@ -67,6 +68,7 @@ __all__ = __cpu__ + [
     "ARMv8ABE",
     "ARMv8RBE",
     "ARMv7A",
+    "AVR8",
     "I386",
     "LoongArch32",
     "LoongArch64",

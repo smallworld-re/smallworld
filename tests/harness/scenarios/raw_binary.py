@@ -13,6 +13,7 @@ from .common import (
     make_emulator,
     make_platform,
     make_stack,
+    push_return_address,
     set_register,
     split_variant,
 )
@@ -76,7 +77,8 @@ def _configure_stack(
         stack.push_integer(argument, spec.stack.argument_size, None)
 
     if spec.stack.fake_return_size is not None:
-        stack.push_integer(
+        push_return_address(
+            stack,
             spec.stack.fake_return,
             spec.stack.fake_return_size,
             "fake return address",

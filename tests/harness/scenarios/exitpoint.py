@@ -15,6 +15,7 @@ from .common import (
     make_emulator,
     make_platform,
     make_stack,
+    push_return_address,
     run_case_subprocess,
     set_register,
     split_variant,
@@ -270,6 +271,18 @@ _SPECS = {
         mid_exit_offset=12,
         load_address=0x4000000,
         link_register="lr",
+    ),
+    # The fake exit point must fit the AVR's 16-bit word address, and its
+    # word address, 0x2D2E, must not read the same in either byte order, so
+    # that returning to it checks the order a call pushes a return address in.
+    "avr8": ExitpointSpec(
+        platform=PlatformSpec("AVR8", "LITTLE"),
+        pc_register="pc",
+        result_register="r25r24",
+        engines=("angr", "pcode"),
+        mid_exit_offset=2,
+        fake_return_size=2,
+        fake_exitpoint=0x5A5C,
     ),
     "i386": ExitpointSpec(
         platform=PlatformSpec("X86_32", "LITTLE"),
@@ -565,7 +578,7 @@ def _build_machine(smallworld, arch: str, engine: str, spec: ExitpointSpec):
     stack, stack_adjust = make_stack(smallworld, platform, 0x2000, 0x4000)
     machine.add(stack)
     if spec.fake_return_size is not None:
-        stack.push_integer(spec.fake_exitpoint, spec.fake_return_size, None)
+        push_return_address(stack, spec.fake_exitpoint, spec.fake_return_size)
     set_register(cpu, spec.stack_pointer_register, stack.get_pointer() + stack_adjust)
 
     if spec.link_register is not None:

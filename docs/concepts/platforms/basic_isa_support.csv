@@ -24,6 +24,7 @@ arm-v7a-be,         **Yes**,    **Yes**,    **Yes**,    No,         **Yes**
 arm-v7r-be,         **Yes**,    **Yes**,    **Yes**,    No,         **Yes**
 arm-v8a-be,         **Yes**,    **Yes**,    **Yes**,    No,         **Yes**
 arm-v8r-be,         **Yes**,    **Yes**,    **Yes**,    No,         **Yes**
+avr8,               **Yes**,    **Yes**,    No Support, No Support, No Support
 i386,               **Yes**,    **Yes**,    **Yes**,    No,         **Yes**
 la32,               **Yes**,    **Yes**,    No Support, No,         No Support
 la64,               **Yes**,    **Yes**,    No Support, No,         No Support

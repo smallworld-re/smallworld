@@ -15,6 +15,7 @@ from .common import (
     make_platform,
     make_puts_model,
     make_stack,
+    push_return_address,
     set_register,
     split_variant,
 )
@@ -321,6 +322,18 @@ _SPECS = {
             byteorder="big",
         ),
         puts_address=0x1002,
+    ),
+    # The buffer is in data memory, and r25:r24 holds its offset there.
+    "avr8": HookingSpec(
+        platform=PlatformSpec("AVR8", "LITTLE"),
+        pointer_size=2,
+        pc_register="pc",
+        stack_pointer_register="sp",
+        pc_offset=4,
+        engines=("angr", "pcode"),
+        string_source=StringSource(register="r25r24", address_base=0x800000),
+        puts_address=0x1002,
+        fake_return=0xFFFF,
     ),
     # The buffer is in internal RAM, and r0 holds its offset there.
     "mcs51": HookingSpec(
@@ -643,7 +656,9 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
         stack.push_bytes(b"\0" * padding, "Scratch space")
 
     set_register(cpu, spec.pc_register, code.address + spec.pc_offset)
-    stack.push_integer(spec.fake_return, spec.pointer_size, "fake return address")
+    push_return_address(
+        stack, spec.fake_return, spec.pointer_size, "fake return address"
+    )
     set_register(cpu, spec.stack_pointer_register, stack.get_pointer() + stack_adjust)
     add_tricore_csa(smallworld, machine, cpu, arch)
 

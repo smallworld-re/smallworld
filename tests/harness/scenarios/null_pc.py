@@ -13,6 +13,7 @@ from .common import (
     make_emulator,
     make_platform,
     make_stack,
+    push_return_address,
     set_register,
     split_variant,
 )
@@ -68,6 +69,7 @@ _ARCHS = (
     "armv8abe",
     "armv8r",
     "armv8rbe",
+    "avr8",
     "i386",
     "la32",
     "la64",
@@ -103,7 +105,7 @@ _SPECS = build_specs(
     _ARCHS,
     per_arch={
         arch: {"fake_return": 0xFFFF, "fake_return_size": 2}
-        for arch in ("mcs51", "x86_16")
+        for arch in ("avr8", "mcs51", "x86_16")
     },
 )
 
@@ -182,7 +184,9 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     if spec.stack_padding_bytes:
         # PowerPC keeps ABI scratch data above SP; reserve it first if needed.
         stack.push_bytes(b"\0" * spec.stack_padding_bytes, None)
-    stack.push_integer(spec.fake_return, spec.fake_return_size, "fake return address")
+    push_return_address(
+        stack, spec.fake_return, spec.fake_return_size, "fake return address"
+    )
     set_register(cpu, spec.stack_pointer_register, stack.get_pointer() + stack_adjust)
     add_tricore_csa(smallworld, machine, cpu, arch)
 

@@ -115,10 +115,26 @@ class GhidraMachineDef:
     #: von Neumann machine.  A Harvard machine such as the 8051 lists each of
     #: its spaces, and the emulator translates between the two.  The default
     #: (code) space must sit at flat address 0, so the program counter is a
-    #: flat address too.
+    #: flat address too.  A space listed with the same flat range as an
+    #: earlier one is a view of its bytes, as the AVR's byte-addressed
+    #: ``codebyte`` is of its word-addressed ``code``.
     address_spaces: typing.Optional[typing.Tuple[typing.Tuple[str, int, int], ...]] = (
         None
     )
+
+    #: Flat ranges, as (start, end), of memory the language uses as
+    #: registers, as the AVR's maps r0-r31 into data memory.  An
+    #: instruction's register operands there are not memory accesses: no
+    #: memory hook sees them.  A load or store through a pointer that
+    #: reaches them is.  The machine definition maps them, in
+    #: :meth:`initialize_state`.
+    register_memory: typing.Tuple[typing.Tuple[int, int], ...] = ()
+
+    #: Flat ranges, as (start, end), that hold the CPU's general registers
+    #: and nothing else, as the AVR's r0-r31 do.  Writing memory there would
+    #: overwrite registers the harness set through the CPU - which is
+    #: applied first - so the emulator refuses it.
+    register_file: typing.Tuple[typing.Tuple[int, int], ...] = ()
 
     def initialize_state(self, emulator: typing.Any) -> None:
         """Set machine state the hardware fixes before emulation starts.

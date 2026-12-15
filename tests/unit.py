@@ -1032,6 +1032,7 @@ UNIT_TEST_PLATFORMS = {
     "armv7m": (platforms.Architecture.ARM_V7M, platforms.Byteorder.LITTLE),
     "armv7r": (platforms.Architecture.ARM_V7R, platforms.Byteorder.LITTLE),
     "armv7a": (platforms.Architecture.ARM_V7A, platforms.Byteorder.LITTLE),
+    "avr8": (platforms.Architecture.AVR8, platforms.Byteorder.LITTLE),
     "i386": (platforms.Architecture.X86_32, platforms.Byteorder.LITTLE),
     "loongarch32": (platforms.Architecture.LOONGARCH32, platforms.Byteorder.LITTLE),
     "loongarch64": (platforms.Architecture.LOONGARCH64, platforms.Byteorder.LITTLE),
@@ -1320,6 +1321,35 @@ class X86RealModeTests(unittest.TestCase):
                 self.assertEqual(value(out.pc), 0x10006)
                 self.assertEqual(value(out.sp), 0x1000)
 
+    def test_memory_hooks_above_64k(self):
+        # mov ax,[0004]; mov [0006],ax, through ds 3000: linear addresses
+        # past 16 bits, which a load or store's hooks must still reach.
+        code = b"\xa1\x04\x00\xa3\x06\x00"
+        for engine in ("unicorn", "angr", "pcode"):
+            with self.subTest(engine=engine):
+                machine, cpu, code_memory = self._run(
+                    engine,
+                    code,
+                    0x1000,
+                    memory=((0x30000, b"\x00" * 4 + b"\x34\x12" + b"\x00" * 2),),
+                    registers={"ds": 0x3000},
+                )
+                emulator = self._emulator(engine)
+                emulator.add_exit_point(code_memory.address + len(code))
+                reads = []
+                writes = []
+                emulator.hook_memory_read(
+                    0x30004, 0x30006, lambda e, a, s, d: reads.append((a, s))
+                )
+                emulator.hook_memory_write(
+                    0x30006, 0x30008, lambda e, a, s, d: writes.append((a, s))
+                )
+                out, value = self._final(machine, emulator)
+                self.assertEqual(value(out.ax), 0x1234)
+                self.assertEqual(emulator.read_memory(0x30006, 2), b"\x34\x12")
+                self.assertEqual(reads, [(0x30004, 2)])
+                self.assertEqual(writes, [(0x30006, 2)])
+
     def test_angr_lock_is_a_nop(self):
         # xchg ax,[bx], which sleigh brackets in LOCK() and UNLOCK()
         machine, cpu, code = self._run(
@@ -1409,6 +1439,7 @@ class X86RealModeTests(unittest.TestCase):
         **{
             name: "Not supported by unicorn"
             for name in (
+                "avr8",
                 "loongarch32",
                 "loongarch64",
                 "msp430",
@@ -2349,6 +2380,7 @@ os._exit(1)
             name: "Not supported by Panda"
             for name in (
                 "amd64_avx512",
+                "avr8",
                 "loongarch32",
                 "loongarch64",
                 "m68k",
@@ -6031,6 +6063,27 @@ class AngrPcodeBlockLimitTests(unittest.TestCase):
         emu.add_exit_point(len(code))
         emu.run()
         self.assertEqual(emu.read_memory(MCS51_IDATA_BASE + 0x30, 1), b"\x42")
+
+    def test_avr8(self):
+        # The AVR8's blocks are lifted from at most angr's 400 bytes:
+        # `ldi r16, 0x5a`, nops up to byte 398, then `sts 0x0100, r16`
+        # (4 bytes).  Cut after its first word, the sts stores to r0.
+        from smallworld.platforms.defs.avr8 import AVR8_DATA_BASE
+
+        code = bytes.fromhex("0ae5") + b"\x00\x00" * 198 + bytes.fromhex("00930001")
+        emu = emulators.AngrEmulator(
+            platforms.Platform(platforms.Architecture.AVR8, platforms.Byteorder.LITTLE)
+        )
+        emu.map_memory(0, 0x1000)
+        emu.map_memory(AVR8_DATA_BASE, 0x200)
+        emu.write_code(0, code)
+        emu.write_memory(AVR8_DATA_BASE + 0x100, b"\x00")
+        emu.write_register("r0", 0)
+        emu.write_register("pc", 0)
+        emu.add_exit_point(len(code))
+        emu.run()
+        self.assertEqual(emu.read_memory(AVR8_DATA_BASE + 0x100, 1), b"\x5a")
+        self.assertEqual(emu.read_register("r0"), 0)
 
 
 class AngrPcodeSubRegisterTests(unittest.TestCase):
@@ -19064,6 +19117,400 @@ class MCS51SDCCModelTests(unittest.TestCase):
         emulator.write_memory(MCS51_IDATA_BASE + sp - 9, b"\x07\x00")
         MCS51SDCCSprintf(0x100).model(emulator)
         self.assertEqual(emulator.read_memory(MCS51_XDATA_BASE + 0x200, 4), b"aN7\0")
+
+
+class AVR8Tests(unittest.TestCase):
+    """The AVR8's byte-addressed pc, return addresses and ELF detection."""
+
+    platform = platforms.Platform(
+        platforms.Architecture.AVR8, platforms.Byteorder.LITTLE
+    )
+
+    def test_ghidra_pc_is_a_byte_address(self):
+        # Ghidra's language holds a word address in PC.
+        emu = emulators.GhidraEmulator(self.platform)
+        emu.write_register("pc", 0x1234)
+        self.assertEqual(emu.read_register("pc"), 0x1234)
+        self.assertEqual(emu.read_sleigh_register("PC"), 0x91A)
+
+    def test_ghidra_odd_pc_is_refused(self):
+        emu = emulators.GhidraEmulator(self.platform)
+        with self.assertRaises(exceptions.ConfigurationError):
+            emu.write_register("pc", 0x1235)
+
+    def test_register_file_is_mapped(self):
+        from smallworld.platforms.defs.avr8 import AVR8_DATA_BASE
+
+        for emu in (
+            emulators.GhidraEmulator(self.platform),
+            emulators.AngrEmulator(self.platform),
+        ):
+            mapped = utils.RangeCollection()
+            for region in emu.get_memory_map():
+                mapped.add_range(region)
+            self.assertFalse(
+                mapped.get_missing_ranges((AVR8_DATA_BASE, AVR8_DATA_BASE + 0x20))
+            )
+            self.assertTrue(mapped.contains_value(AVR8_DATA_BASE + 0x5F))
+
+    def test_registers_are_data_memory(self):
+        from smallworld.platforms.defs.avr8 import AVR8_DATA_BASE
+
+        emu = emulators.GhidraEmulator(self.platform)
+        emu.write_register("z", 0x1234)
+        self.assertEqual(emu.read_register("r30"), 0x34)
+        self.assertEqual(emu.read_register("zh"), 0x12)
+        self.assertEqual(emu.read_memory(AVR8_DATA_BASE + 30, 2), b"\x34\x12")
+
+    def test_return_address(self):
+        from smallworld.platforms.defs.avr8 import (
+            AVR8_DATA_BASE,
+            avr8_return_address,
+        )
+
+        # A call to the word address 0x0123: pushed low byte first, so it
+        # lies in memory high byte first.
+        emu = emulators.GhidraEmulator(self.platform)
+        emu.map_memory(AVR8_DATA_BASE + 0x100, 0x100)
+        emu.write_memory(AVR8_DATA_BASE + 0x1FE, b"\x01\x23")
+        emu.write_register("sp", 0x1FD)
+        self.assertEqual(avr8_return_address(emu), 0x246)
+        self.assertEqual(emu.read_register("sp"), 0x1FD)
+        self.assertEqual(avr8_return_address(emu, pop=True), 0x246)
+        self.assertEqual(emu.read_register("sp"), 0x1FF)
+
+    def test_stack_pushes_return_address_as_call_does(self):
+        from smallworld.platforms.defs.avr8 import AVR8_DATA_BASE
+
+        stack = state.memory.stack.Stack.for_platform(
+            self.platform, AVR8_DATA_BASE + 0x100, 0x100
+        )
+        self.assertEqual(stack.get_pointer(), AVR8_DATA_BASE + 0x1FF)
+        stack.push_return_address(0x246)
+        self.assertEqual(stack.get_pointer(), AVR8_DATA_BASE + 0x1FD)
+        self.assertEqual(stack.to_bytes()[-2:], b"\x01\x23")
+        with self.assertRaises(exceptions.ConfigurationError):
+            state.memory.stack.Stack.for_platform(self.platform, 0x100, 0x100)
+        # Nor may it overlap the general registers.
+        with self.assertRaises(exceptions.ConfigurationError):
+            state.memory.stack.Stack.for_platform(
+                self.platform, AVR8_DATA_BASE + 0x10, 0x100
+            )
+
+    def test_memory_over_the_register_file_is_refused(self):
+        # The CPU is applied before memory, so memory over r0-r31 would
+        # replace the registers the harness set.
+        from smallworld.platforms.defs.avr8 import AVR8_DATA_BASE
+
+        def machine(data_start: int) -> state.Machine:
+            machine = state.Machine()
+            cpu = state.cpus.CPU.for_platform(self.platform)
+            cpu.pc.set(0x1000)
+            cpu.r25r24.set(0x1234)
+            machine.add(cpu)
+            machine.add(state.memory.code.Executable.from_bytes(b"\0\0", 0x1000))  # nop
+            machine.add(
+                state.memory.RawMemory.from_bytes(
+                    b"\0" * (AVR8_DATA_BASE + 0x900 - data_start), data_start
+                )
+            )
+            machine.add_exit_point(0x1002)
+            return machine
+
+        for make in (emulators.GhidraEmulator, emulators.AngrEmulator):
+            with self.subTest(make.__name__):
+                with self.assertRaises(exceptions.ConfigurationError):
+                    machine(AVR8_DATA_BASE).emulate(make(self.platform))
+                final = machine(AVR8_DATA_BASE + 0x20).emulate(make(self.platform))
+                self.assertEqual(final.get_cpu().r25r24.get(), 0x1234)
+
+                emu = make(self.platform)
+                with self.assertRaises(exceptions.ConfigurationError):
+                    emu.write_memory(AVR8_DATA_BASE + 0x1F, b"\0\0")
+                # SREG's byte holds no register: the flags are elsewhere.
+                emu.write_memory(AVR8_DATA_BASE + 0x5F, b"\0")
+
+    def test_program_memory_ends_at_64_kib(self):
+        # The supported cores have at most 64 KiB of flash.
+        emu = emulators.GhidraEmulator(self.platform)
+        emu.map_memory(0, 0x10000)
+        emu.write_memory(0xFFFE, b"\x01\x02")
+        self.assertEqual(emu.read_memory(0xFFFE, 2), b"\x01\x02")
+        with self.assertRaises(exceptions.ConfigurationError):
+            emu.write_memory(0x10000, b"\x01\x02")
+
+    def test_angr_labels_reach_registers_in_data_memory(self):
+        # The general registers live in data memory and sreg in the flags, so
+        # a label has to be stored there for instructions to see it; before
+        # and after the emulator builds its state.
+        inc_r24 = b"\x83\x95"
+        for early in (True, False):
+            for name, value, label in (
+                ("r24", 0x10, "arg"),
+                ("r25r24", 0x1210, "pair"),
+                ("sreg", 0x01, "flags"),
+            ):
+                emu = emulators.AngrEmulator(self.platform)
+                emu.map_memory(0, 0x1000)
+                emu.write_code(0, inc_r24)
+                emu.write_register("pc", 0)
+                emu.write_register(name, value)
+                if not early:
+                    emu.initialize()
+                emu.write_register_label(name, label)
+                emu.add_exit_point(len(inc_r24))
+                emu.run()
+                result = emu.read_register_symbolic(name)
+                self.assertIn(label, str(result), name)
+                expected = value if name == "sreg" else value + 1
+                if name == "sreg":
+                    # inc leaves C alone.
+                    result = result & 0x01
+                self.assertEqual(emu.state.solver.eval(result), expected, name)
+
+    def test_angr_label_refused_on_a_register_that_cannot_hold_one(self):
+        # cpsr is built from the flags and the pc's Thumb bit; a label there
+        # would make the pc symbolic.
+        emu = emulators.AngrEmulator(
+            platforms.Platform(
+                platforms.Architecture.ARM_V7A, platforms.Byteorder.LITTLE
+            )
+        )
+        with self.assertRaises(exceptions.UnsupportedRegisterError):
+            emu.write_register_label("cpsr", "psr")
+
+    def test_angr_skip_check_left_by_another_emulator(self):
+        # The language once had the instruction after a skip instruction
+        # check a SKIP flag, marked by context that angr's lifter kept for
+        # every AVR8 emulator in the process: one emulator ran cpse at 0x6,
+        # so another's ldi at 0x8 got the check too.
+        nop = b"\x00\x00"
+        cpse_r16_r17 = b"\x01\x13"
+        ldi_r18_0x42 = b"\x22\xe4"
+        for code in (nop * 3 + cpse_r16_r17 + nop, nop * 4 + ldi_r18_0x42):
+            emu = emulators.AngrEmulator(self.platform)
+            emu.map_memory(0, 0x1000)
+            emu.write_code(0, code)
+            emu.write_register("pc", 0)
+            emu.add_exit_point(len(code))
+            emu.run()
+        self.assertEqual(emu.read_register("pc"), 0xA)
+        self.assertEqual(emu.read_register("r18"), 0x42)
+
+    def _skip_emulators(self, code):
+        from smallworld.platforms.defs.avr8 import AVR8_DATA_BASE
+
+        for cls in (emulators.GhidraEmulator, emulators.AngrEmulator):
+            emu = cls(self.platform)
+            emu.map_memory(0, 0x1000)
+            emu.map_memory(AVR8_DATA_BASE + 0x20, 0x200)
+            emu.write_code(0, code)
+            emu.write_memory(AVR8_DATA_BASE + 0x100, b"\x00")
+            for name in ("r9", "r16", "r17", "r18", "r20"):
+                emu.write_register(name, 0)
+            emu.write_register("pc", 0)
+            yield emu
+
+    def test_skipped_instruction_is_never_reached(self):
+        # The hardware goes from a skip instruction straight past the one it
+        # skips, so neither an exit point nor a hook there sees it: ldi r16,
+        # 7; ldi r17, 7; ldi r18, 0; cpse r16, r17; ldi r18, 0x99 (skipped);
+        # mov r9, r18.
+        code = bytes.fromhex("07e017e020e00113" "29e9" "922e")
+        for emu in self._skip_emulators(code):
+            hooked = []
+            emu.add_exit_point(0x8)
+            emu.add_exit_point(len(code))
+            emu.hook_instruction(0x8, lambda e: hooked.append(0x8))
+            emu.run()
+            name = type(emu).__name__
+            self.assertEqual(emu.read_register("pc"), len(code), name)
+            self.assertEqual(hooked, [], name)
+            self.assertEqual(emu.read_register("r9"), 0, name)
+
+    def test_skip_over_a_two_word_instruction(self):
+        # sbrs r16, 0 skips the whole of sts 0x0100, r16 (4 bytes), to
+        # ldi r20, 0x77: ldi r16, 0x5b; sbrs r16, 0; sts 0x0100, r16;
+        # ldi r20, 0x77.
+        from smallworld.platforms.defs.avr8 import AVR8_DATA_BASE
+
+        code = bytes.fromhex("0be500ff" "00930001" "47e7")
+        for emu in self._skip_emulators(code):
+            pcs = []
+            for address in range(0, len(code), 2):
+                emu.hook_instruction(
+                    address, lambda e, address=address: pcs.append(address)
+                )
+            emu.add_exit_point(len(code))
+            emu.run()
+            name = type(emu).__name__
+            self.assertEqual(pcs, [0x0, 0x2, 0x8], name)
+            self.assertEqual(emu.read_memory(AVR8_DATA_BASE + 0x100, 1), b"\x00")
+            self.assertEqual(emu.read_register("r20"), 0x77, name)
+
+    def test_angr_skip_at_the_block_limit(self):
+        # angr lifts a block from at most 400 bytes, and to decode a skip
+        # instruction pypcode must decode the one after it, to know where
+        # the skip goes.  cpse at byte 398 and sts at 400-403 put that
+        # instruction past the bytes; read as zeros, it would be a 2-byte
+        # nop, and the skip would land inside the sts.
+        from smallworld.platforms.defs.avr8 import AVR8_DATA_BASE
+
+        cpse_r16_r16 = bytes.fromhex("0013")
+        code = (
+            bytes.fromhex("0be5")
+            + b"\x00\x00" * 198
+            + cpse_r16_r16
+            + bytes.fromhex("00930001")
+            + bytes.fromhex("47e7")
+        )
+        emu = emulators.AngrEmulator(self.platform)
+        emu.map_memory(0, 0x1000)
+        emu.map_memory(AVR8_DATA_BASE + 0x20, 0x200)
+        emu.write_code(0, code)
+        emu.write_memory(AVR8_DATA_BASE + 0x100, b"\x00")
+        emu.write_register("r20", 0)
+        emu.write_register("pc", 0)
+        emu.add_exit_point(len(code))
+        emu.run()
+        self.assertEqual(emu.read_register("pc"), len(code))
+        self.assertEqual(emu.read_memory(AVR8_DATA_BASE + 0x100, 1), b"\x00")
+        self.assertEqual(emu.read_register("r20"), 0x77)
+
+    def test_elf_keeps_eeprom_and_fuses_aside(self):
+        # GNU's tools put EEPROM at 0x810000 and fuses at 0x820000, past data
+        # memory; the loader keeps them aside instead of mapping them.
+        from smallworld.platforms.defs.avr8 import AVR8_NON_MEMORY_BASE
+
+        path = os.path.join(os.path.dirname(__file__), "elf", "elf.avr8.elf")
+        with open(path, "rb") as f:
+            with self.assertLogs("smallworld.state.memory.elf.elf", "WARNING") as logs:
+                exe = state.memory.code.Executable.from_elf(f, platform=self.platform)
+        self.assertEqual(
+            exe.unloaded_segments,
+            {".eeprom": (0x810000, b"\x07"), ".fuse": (0x820000, b"\xff\xde\xfd")},
+        )
+        self.assertEqual(len(logs.records), 2)
+        self.assertFalse(exe.bounds.contains_value(AVR8_NON_MEMORY_BASE))
+        for emu in (
+            emulators.GhidraEmulator(self.platform),
+            emulators.AngrEmulator(self.platform),
+        ):
+            machine = state.Machine()
+            machine.add(exe)
+            machine.apply(emu)
+
+    def test_elf_base_is_its_lowest_segment(self):
+        # .text is at address 0 but not at file offset 0, which LIEF's image
+        # base (the lowest p_vaddr - p_offset) wraps around on: the base came
+        # from .data instead, and the code sat at a negative offset.
+        path = os.path.join(os.path.dirname(__file__), "elf", "elf.avr8.elf")
+        with open(path, "rb") as f:
+            exe = state.memory.code.Executable.from_elf(f, platform=self.platform)
+        self.assertEqual(exe.address, 0)
+        self.assertEqual(min(exe), 0)
+        self.assertEqual(exe.get_capacity(), 0x30)
+        # The image is linked for fixed addresses, though its base is 0.
+        with open(path, "rb") as f:
+            exe = state.memory.code.Executable.from_elf(
+                f, platform=self.platform, address=0
+            )
+        self.assertEqual(exe.address, 0)
+        with open(path, "rb") as f:
+            with self.assertRaises(exceptions.ConfigurationError):
+                state.memory.code.Executable.from_elf(
+                    f, platform=self.platform, address=0x1000
+                )
+
+    def _object(self, name):
+        path = os.path.join(os.path.dirname(__file__), "elf", name)
+        with open(path, "rb") as f:
+            return state.memory.code.Executable.from_elf(
+                f, platform=self.platform, address=0x1000
+            )
+
+    def test_object_relocations_match_avr_ld(self):
+        # Every relocation avr-as emits, against the values the command in
+        # relocations.avr8.o.s gives avr-ld; avr-ld wrote these bytes.
+        exe = self._object("relocations.avr8.o")
+        for name, value in (
+            ("d", 0x800123),
+            ("f", 0x1040),
+            ("q", 0x15),
+            ("port", 0x1F),
+        ):
+            exe.update_symbol_value(name, value)
+        linked = bytes.fromhex(
+            "03e201e000e800e00ded0eef0fe70fef00e208e000e000ee07ef0fef00e208e0"
+            "05e18d8945968fb3f99a0e94200808c039f42301200820081523018023018000"
+            "e3f07f00"
+        )
+        self.assertEqual(exe.read_bytes(0x1000, len(linked)), linked)
+
+    def test_object_data_goes_in_data_memory(self):
+        # A load or store reaches only data memory; .rodata is there too, as
+        # avr-gcc keeps it in RAM, but PROGMEM data stays with the code.
+        from smallworld.platforms.defs.avr8 import AVR8_OBJECT_DATA_ADDRESS
+
+        exe = self._object("globals.avr8.o")
+        table = exe.get_symbol_value("table")
+        counter = exe.get_symbol_value("counter")
+        buf = exe.get_symbol_value("buf")
+        self.assertEqual(table, AVR8_OBJECT_DATA_ADDRESS)
+        self.assertGreater(counter, table)
+        self.assertGreater(buf, counter)
+        self.assertLess(exe.get_symbol_value("bias"), 0x10000)
+        self.assertEqual(exe.read_bytes(table, 3), b"\x10\x20\x30")
+        self.assertEqual(exe.read_bytes(counter, 2), b"\x05\x00")
+        self.assertEqual(exe.read_bytes(buf, 4), bytes(4))
+
+    def test_object_reaches_its_globals(self):
+        from smallworld.platforms.defs.avr8 import AVR8_DATA_BASE
+
+        for cls in (emulators.GhidraEmulator, emulators.AngrEmulator):
+            exe = self._object("globals.avr8.o")
+            machine = state.Machine()
+            cpu = state.cpus.CPU.for_platform(self.platform)
+            machine.add(cpu)
+            machine.add(exe)
+            stack = state.memory.stack.Stack.for_platform(
+                self.platform, AVR8_DATA_BASE + 0x800, 0x100
+            )
+            stack.push_return_address(0x2000)
+            machine.add(stack)
+            cpu.sp.set(stack.get_pointer() - AVR8_DATA_BASE)
+            cpu.pc.set(exe.get_symbol_value("bump"))
+            cpu.r25r24.set(7)
+            cpu.r1r0.set(0)
+            emu = cls(self.platform)
+            emu.add_exit_point(0x2000)
+            final = machine.emulate(emu).get_cpu()
+            # counter = 5 + 7; table[2] = 0x30; bias = 1.
+            self.assertEqual(final.r25r24.get(), 12 + 0x30 + 1, cls.__name__)
+            counter = exe.get_symbol_value("counter")
+            self.assertEqual(emu.read_memory(counter, 2), b"\x0c\x00", cls.__name__)
+            buf = exe.get_symbol_value("buf")
+            self.assertEqual(emu.read_memory(buf, 1), b"\x0c", cls.__name__)
+
+    def test_elf_core_families(self):
+        from smallworld.state.memory.elf.elf import _avr_architecture
+
+        def elf(family):
+            return SimpleNamespace(header=SimpleNamespace(processor_flag=family))
+
+        # GNU's tools add 0x80, EF_AVR_LINKRELAX_PREPARED, to e_flags for
+        # objects assembled with --mlink-relax; it is not part of the family.
+        relax = 0x80
+        for family in (1, 2, 25, 3, 35, 4, 5):
+            for flags in (family, family | relax):
+                self.assertEqual(
+                    _avr_architecture(elf(flags), None), platforms.Architecture.AVR8
+                )
+        # ELPM, a 22-bit pc, AVRtiny and XMEGA.
+        for family in (31, 51, 6, 100, 102):
+            for flags in (family, family | relax):
+                with self.assertRaises(exceptions.ConfigurationError):
+                    _avr_architecture(elf(flags), None)
 
 
 class MCS51SharedHelperTests(unittest.TestCase):

@@ -169,6 +169,111 @@ usually loaded at, and flash ignores the writes that would load it.
 **arm-v6k on Styx:** Styx has no ARM11 target, so arm-v6k runs on its
 Cortex-A9 (CycloneV) target, which accepts instructions an ARM1176 would not.
 
+**avr8:** The classic Atmel (Microchip) AVR8 - cores with up to 64 KiB of
+flash, such as the ATmega328P (GNU's avr1 to avr5, avr25 and avr35) - runs on
+Ghidra and angr, both through Ghidra's ``avr8:LE:16:default`` language. The
+128 KiB parts (avr31 and avr51, which reach their upper 64 KiB with ELPM), the
+ATmega256x, AVRtiny and XMEGA families are not supported, and the ELF loader
+refuses their images. Program memory ends at 64 KiB: Ghidra refuses memory
+past it, while angr's flat memory does not, and angr wraps a jump past it to
+0, as a 64 KiB part's program counter does. Unicorn and Styx have no AVR, and
+SmallWorld's PANDA is built without QEMU's AVR target. avr1 parts, such as
+the AT90S1200, have no SRAM or SP, and keep return addresses in a 3-level
+hardware stack, which SmallWorld does not model: their calls push and pop
+through data memory at SP, as the other cores' do. Give avr1 code an
+``AVR8Stack``, or a call overwrites r0; and calls nested more than 3 deep do
+not wrap as they would on the part.
+
+The AVR is a Harvard machine: program memory is addressed in 16-bit words and
+data memory in bytes. SmallWorld lays them side by side in one flat map,
+which ``smallworld.platforms.defs.avr8`` defines: program memory at 0, data
+memory at 0x800000, where GNU's tools put it, so an ELF file's sections load
+where it says. EEPROM, fuses, lock bits and the signature, which GNU's tools
+put from 0x810000 on, are reached through peripherals SmallWorld does not
+model, so the ELF loader does not map them: it warns, and keeps their bytes in
+``ElfExecutable.unloaded_segments`` for a harness that models them. Firmware
+that reads them sees 0s, or flash bytes for fuses and the signature, and one
+that writes EEPROM waits forever for the write to finish; nor is flash
+written by ``spm`` (see below). Code addresses are byte addresses, as in ELF files and
+``avr-objdump``: ``pc``, exit points, bounds and hooks all count bytes, and
+the emulators convert pc to and from the word address the hardware holds.
+Pointers still hold the CPU's own 16-bit data addresses, so SP of 0x08FF
+means flat address 0x8008FF; ``AVR8Stack`` builds a stack in data memory and
+pushes return addresses as a call does: a word address, low byte first, so
+it lies in memory high byte first.
+Function pointers and return addresses are word addresses too;
+``avr8_return_address()`` reads a return address as a byte address.
+
+The general registers live in data memory at 0x00-0x1F, as on the hardware,
+and the emulators map that range, and SREG's byte at 0x5F, themselves. A
+register operand there is not a memory access, so no memory hook sees it, but
+a load or store through a pointer that reaches the register file is.
+``lds`` and ``sts`` name their address in the instruction, and Ghidra's
+language reads that as a register operand, so no memory hook sees an ``lds``
+or ``sts`` that reaches the register file or SREG's byte either.
+Set the registers through the CPU: the emulators refuse a memory write that
+reaches 0x800000-0x80001F, so a harness that maps the data space maps it from
+0x800020, and an ``AVR8Stack`` must start there or above. (The CPU is applied
+before memory, so memory written there would silently replace the registers.)
+SmallWorld keeps the registers in pairs - ``r1r0`` to ``r25r24``, then ``x``,
+``y`` and ``z`` - and ``r0`` to ``r31``, ``xl`` to ``zh`` are aliases of their
+halves. Ghidra's language keeps SP in a register of its own, though, and
+SREG's flags in registers of their own, which it writes to SREG's byte only
+for ``in`` and ``out``: ``in``/``out`` to SPL, SPH and SREG work, as compilers
+emit them, but a load or store at data addresses 0x5D-0x5F does not reach SP
+or the flags.
+
+Ghidra's AVR8 language is written for decompilation and gets some things
+wrong when emulated, so SmallWorld's Nix environment applies
+``nix/patches/ghidra-avr8.patch`` to both Ghidra's and pypcode's copies:
+
+- calls push their return address a byte at a time, low byte first, as the
+  hardware does, so it lies in memory high byte first, as avr-libc's
+  ``setjmp`` and ``longjmp`` expect; the stock language stores it as one
+  little-endian word;
+- ``fmul``, ``fmuls`` and ``fmulsu``, which the stock language leaves
+  unimplemented, run;
+- ``cpse``, ``sbrc``, ``sbrs``, ``sbic`` and ``sbis`` branch past the next
+  instruction, one word or two, as the hardware does.  The stock language
+  sets a flag that the next instruction checks to skip itself, so an
+  emulator reaches the skipped instruction - an exit point or hook there
+  fires - and, as nothing clears the flag, skips it again when a branch
+  reaches it later;
+- ``adc`` and ``adiw`` set V, and so S, correctly;
+- the instructions that set H (``add``, ``adc``, ``sub``, ``subi``, ``sbc``,
+  ``sbci``, ``cp``, ``cpc``, ``cpi`` and ``neg``) do, which the stock
+  language never does;
+- ``lpm`` and ``elpm`` read the one byte at Z, where the stock language reads
+  two from ``lpm``, and an extra byte at Z/2 for the decompiler's sake from
+  both, which memory hooks saw;
+- ``spm`` does nothing, where the stock language stores R1:R0 straight to
+  flash at twice the address in Z; see below.
+
+A Ghidra or pypcode without the patch fails the ``avr8_isa`` scenario. ``sleep``, ``wdr``
+and ``break`` do nothing, as SmallWorld models no interrupts, watchdog or
+debugger. No C library models or calling convention exist for avr-gcc yet.
+
+SmallWorld does not model self-programming, so a bootloader does not run as
+it would on the hardware. On the hardware, ``spm`` does what SPMCSR (data
+address 0x57) selects - fill the page buffer at Z, erase a page, write the
+page buffer to one, set the boot lock bits - and clears SPMCSR's SPMEN bit
+when it is done. Under SmallWorld:
+
+- ``spm`` leaves flash as it is, whatever SPMCSR selects;
+- SPMCSR is a plain byte of data memory, so SPMEN stays set once written, and
+  a bootloader that waits for it to clear, as avr-libc's
+  ``boot_spm_busy_wait()`` does, waits forever; so does one that waits for
+  RWWSB to clear before it reads the application section again;
+- ``lpm`` after selecting the lock or fuse bits, as
+  ``boot_lock_fuse_bits_get()`` does, reads flash, not the bits;
+- the boot section, the BOOTRST and BOOTSZ fuses and the boot lock bits do
+  not exist: code runs from where ``pc`` says, and nothing restricts where
+  ``spm`` or ``lpm`` may run or reach.
+
+A harness can stand in for the hardware: hook the ``spm`` instruction, or the
+write to SPMCSR, keep the page buffer itself, write flash with
+``write_memory()``, and clear SPMEN.
+
 **la32:** 32-bit LoongArch, on Ghidra and angr. Both run Ghidra's
 ``Loongarch:LE:32:ilp32d`` language, the one with the double-precision FPU's
 8-byte registers; angr runs it through its p-code engine, as pypcode ships it.

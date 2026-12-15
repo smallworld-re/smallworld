@@ -679,11 +679,17 @@ class AngrEmulator(
     ) -> None:
         if label is None:
             return
-        elif not self._initialized:
+        if name in self.machdef.synthesized_registers:
+            if name not in self.machdef.labeled_synthesized_registers:
+                raise exceptions.UnsupportedRegisterError(
+                    f"Register {name} can't hold a label on {self.platdef.architecture}"
+                )
+        if not self._initialized:
             if name == "pc":
                 name = self.platdef.pc_register
-            # Test that the angr register exists
-            _, _ = self.machdef.angr_reg(name)
+            if name not in self.machdef.synthesized_registers:
+                # Test that the angr register exists
+                _, _ = self.machdef.angr_reg(name)
             self._register_labels[name] = label
         elif self._dirty and not self._linear:
             raise NotImplementedError(
@@ -692,7 +698,13 @@ class AngrEmulator(
         else:
             if name == "pc":
                 name = self.platdef.pc_register
-            off, size = self.machdef.angr_reg(name)
+            synthesized = name in self.machdef.synthesized_registers
+            if synthesized:
+                v = self.machdef.read_synthesized(self.state, name)
+                size = v.size() // 8
+            else:
+                off, size = self.machdef.angr_reg(name)
+                v = self.state.registers.load(off, size)
 
             # This will bind whatever value is currently in the register
             # to a symbol named after the label
@@ -700,7 +712,6 @@ class AngrEmulator(
             # This can introduce unintended restrictions on exploration,
             # or even a contradictory state.
             s = claripy.BVS(label, size * 8, explicit_name=True)
-            v = self.state.registers.load(off, size)
 
             if not self.state.solver.satisfiable(extra_constraints=[v == s]):
                 # Creating this binding will definitely cause a contradiction.
@@ -711,7 +722,10 @@ class AngrEmulator(
 
             # Passing the last check doesn't guarantee you're safe.
             # There may be over-constraints.  Please be careful.
-            self.state.registers.store(off, s)
+            if synthesized:
+                self.machdef.write_synthesized(self.state, name, s)
+            else:
+                self.state.registers.store(off, s)
             self.state.solver.add(v == s)
 
     def _load_for_harness(self, address: int, size: int) -> claripy.ast.bv.BV:
@@ -819,6 +833,8 @@ class AngrEmulator(
     def write_memory_content(
         self, address: int, content: typing.Union[bytes, claripy.ast.bv.BV]
     ) -> None:
+        size = len(content) if isinstance(content, bytes) else content.size() // 8
+        self._refuse_register_file_write(self.machdef.register_file, address, size)
         if not self._initialized:
             self._memory_contents.append((address, content))
         elif self._dirty and not self._linear:

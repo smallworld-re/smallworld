@@ -184,6 +184,12 @@ _SPECS = {
         pc_register="pc",
         engines=("angr", "pcode"),
     ),
+    # unmapped.avr8.elf.s loads at 0, its linker's default.
+    "avr8": UnmappedSpec(
+        platform=PlatformSpec("AVR8", "LITTLE"),
+        pc_register="pc",
+        engines=("angr", "pcode"),
+    ),
     "m68k": UnmappedSpec(
         platform=PlatformSpec("M68K", "BIG"),
         pc_register="pc",

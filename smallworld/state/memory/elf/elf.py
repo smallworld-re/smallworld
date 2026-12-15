@@ -6,6 +6,7 @@ import lief
 
 from ....exceptions import ConfigurationError
 from ....platforms import Architecture, Byteorder, IsaBit, Platform, PlatformDef
+from ....platforms.defs.avr8 import AVR8_NON_MEMORY_BASE, AVR8_OBJECT_DATA_ADDRESS
 from ....utils import RangeCollection
 from ...state import BytesValue
 from ..code import Executable
@@ -29,6 +30,7 @@ EM_SH = 42  # Renesas/Hitachi SuperH; all generations
 EM_SPARCV9 = 43  # SPARC V9 (64-bit)
 EM_TRICORE = 44  # Infineon TriCore
 EM_X86_64 = 62  # AMD/Intel x86-64
+EM_AVR = 83  # Atmel AVR 8-bit
 EM_V850 = 87  # NEC/Renesas V850, the GCC ELF ABI
 EM_XTENSA = 94  # Xtensa
 EM_AARCH64 = 183  # ARM v9, or AARCH64
@@ -359,6 +361,28 @@ def _v850_architecture(elf, requested):
     return Architecture.V850
 
 
+# AVR e_flags: the core family GNU's tools built for, as in `-mmcu=avr5`.
+EF_AVR_MACH = 0x7F
+
+# The families with a 16-bit program counter and no ELPM, EIND or RAMP
+# registers, which Ghidra's avr8:LE:16:default language models: avr1, avr2,
+# avr25, avr3, avr35, avr4 and avr5.  avr31 and avr51 read flash with ELPM,
+# avr6 has a 22-bit program counter, avrtiny has only r16-r31, and avrxmega
+# lays out its I/O differently.  avr1's hardware return stack is not
+# modeled: its calls use data memory at SP, as the other families' do.
+_AVR8_CLASSIC_FAMILIES = frozenset({1, 2, 25, 3, 35, 4, 5})
+
+
+def _avr_architecture(elf, requested):
+    family = elf.header.processor_flag & EF_AVR_MACH
+    if family not in _AVR8_CLASSIC_FAMILIES:
+        raise ConfigurationError(
+            f"Unsupported AVR core family in e_flags: avr{family}; only the "
+            "classic cores (avr1 to avr5, without ELPM) are supported"
+        )
+    return Architecture.AVR8
+
+
 def _v800_architecture(elf, requested):
     # V850 and RH850 images built for the RH850 ABI, GNU as's default. Its
     # relocations are numbered differently from the GCC ABI's, and it does not
@@ -433,6 +457,7 @@ ARCHITECTURE_DETECTORS: typing.Dict[int, ArchitectureDetector] = {
     EM_68K: _fixed_architecture(Architecture.M68K),
     EM_AARCH64: _aarch64_architecture,
     EM_ARM: _arm_architecture,
+    EM_AVR: _avr_architecture,
     EM_LOONGARCH: _architecture_by_class(
         Architecture.LOONGARCH32, Architecture.LOONGARCH64
     ),
@@ -550,8 +575,16 @@ class ElfExecutable(Executable):
         self._page_size = page_size
         self._user_base = user_base
         self._file_base = 0
+        # Whether the file's base is fixed even though it is 0; see
+        # _image_base().
+        self._fixed_file_base = False
         self._segments: typing.Dict[int, typing.Tuple[int, int]] = dict()
         self._section_offsets: typing.Dict[int, int] = dict()
+        # Loadable segments the CPU can't address, so not mapped, by the
+        # names of their sections, as (address, contents): an AVR image's
+        # EEPROM, fuses, lock bits and signature, which a harness modeling
+        # those peripherals can start from.
+        self.unloaded_segments: typing.Dict[str, typing.Tuple[int, bytes]] = dict()
 
         # Lief struct.
         # We can't keep it around forever, since it's not copyable.
@@ -622,7 +655,7 @@ class ElfExecutable(Executable):
             self._relocator = ElfRelocator.for_platform(self.platform)
 
         # Determine the file base address.
-        self._file_base = elf.imagebase
+        self._file_base = self._image_base(elf)
         self._determine_base()
 
         # Load this file.
@@ -736,6 +769,23 @@ class ElfExecutable(Executable):
             architecture = self.platform.architecture
         return Platform(architecture, byteorder)
 
+    def _image_base(self, elf) -> int:
+        # LIEF's image base is the lowest p_vaddr - p_offset over the PT_LOAD
+        # segments: where file offset 0 would be mapped.  A segment loaded
+        # below its own file offset - the AVR8's .text, at address 0 - makes
+        # that difference wrap around, and the minimum then comes from some
+        # other segment: an AVR8 image got a base in data memory, with its
+        # code at a negative offset.  Such an image is linked for fixed
+        # addresses, so its base is its lowest segment's, even when that is
+        # 0, which otherwise means "no base".
+        loads = [
+            phdr for phdr in elf.segments if phdr.type == lief.ELF.Segment.TYPE.LOAD
+        ]
+        if any(phdr.virtual_address < phdr.file_offset for phdr in loads):
+            self._fixed_file_base = True
+            return min(phdr.virtual_address for phdr in loads)
+        return elf.imagebase
+
     def _determine_base(self):
         # Determine the base address of this image
         #
@@ -755,7 +805,7 @@ class ElfExecutable(Executable):
 
         if self._user_base is None:
             # No user base requested
-            if self._file_base == 0:
+            if self._file_base == 0 and not self._fixed_file_base:
                 # No file base defined.
                 # Need the user to provide one
                 raise ConfigurationError(
@@ -765,7 +815,7 @@ class ElfExecutable(Executable):
                 self.address = self._file_base
         else:
             # User base requested
-            if self._file_base == 0:
+            if self._file_base == 0 and not self._fixed_file_base:
                 # No file base requested; we are okay with this.
                 self.address = self._user_base
             elif self._user_base == self._file_base:
@@ -813,6 +863,36 @@ class ElfExecutable(Executable):
             val += self._page_size - 1
         return (val // self._page_size) * self._page_size
 
+    def _is_avr8(self) -> bool:
+        return (
+            self.platform is not None
+            and self.platform.architecture == Architecture.AVR8
+        )
+
+    def _in_program_memory(self, section) -> bool:
+        # Whether a relocatable object's data section belongs with its code:
+        # an AVR's PROGMEM data and switch tables, which it reads with lpm.
+        return self._is_avr8() and section.name.startswith((".progmem", ".jumptables"))
+
+    def _is_unloaded_segment(self, phdr) -> bool:
+        # Whether a loadable segment is one the CPU can't address.
+        return self._is_avr8() and phdr.virtual_address >= AVR8_NON_MEMORY_BASE
+
+    def _keep_unloaded_segment(self, phdr, image) -> None:
+        # Keep a segment the CPU can't address in unloaded_segments, by the
+        # names of its sections, and say so.
+        names = ", ".join(section.name for section in phdr.sections)
+        name = names or hex(phdr.virtual_address)
+        data = bytes(image[phdr.file_offset : phdr.file_offset + phdr.physical_size])
+        self.unloaded_segments[name] = (phdr.virtual_address, data)
+        log.warning(
+            f"{name} ({len(data)} byte{'' if len(data) == 1 else 's'} at "
+            f"{phdr.virtual_address:#x}) is not "
+            "loaded: the AVR8 reaches EEPROM, fuses, lock bits and its "
+            "signature through peripherals SmallWorld doesn't model; see "
+            "ElfExecutable.unloaded_segments"
+        )
+
     def _virtual_to_physical(self, elf, val: int) -> int:
         for vaddr, (paddr, size) in self._segments.items():
             if val >= vaddr and val < vaddr + size:
@@ -833,6 +913,9 @@ class ElfExecutable(Executable):
             log.debug(f"{phdr}")
             phdr_type = phdr.type.value & 0xFFFFFFFF
             if phdr_type == PT_LOAD:
+                if self._is_unloaded_segment(phdr):
+                    self._keep_unloaded_segment(phdr, image)
+                    continue
                 # Loadable segment
                 # Map its data into memory
                 self._segments[phdr.virtual_address] = (
@@ -911,6 +994,10 @@ class ElfExecutable(Executable):
         seg_size = phdr.virtual_size
         file_start = phdr.file_offset
         file_end = file_start + phdr.physical_size
+        if seg_size == 0:
+            # An empty segment, such as the .data of a program without data
+            # that AVR's linker still writes; there is nothing to map.
+            return
 
         log.debug("Mapping: ")
         log.debug(
@@ -998,8 +1085,8 @@ class ElfExecutable(Executable):
                         f"Section {section.name} runs past the end of the file"
                     )
 
-            if (section.flags & SHF_EXECINSTR) != 0:
-                # Section is executable
+            if (section.flags & SHF_EXECINSTR) != 0 or self._in_program_memory(section):
+                # Section is executable, or data kept with the code
                 skew = len(text) % section.alignment
                 if skew != 0:
                     text.extend(b"\0" * (section.alignment - skew))
@@ -1021,8 +1108,15 @@ class ElfExecutable(Executable):
                 rodata.extend(contents)
 
         text_offset = 0
-        rodata_offset = self._page_align(text_offset + len(text), up=True)
-        data_offset = self._page_align(rodata_offset + len(rodata), up=True)
+        if self._is_avr8():
+            # The AVR keeps code and data in separate memories, and a load or
+            # store reaches only data memory, so the data sections go there,
+            # read-only ones too, as avr-gcc keeps them in RAM.
+            rodata_offset = AVR8_OBJECT_DATA_ADDRESS - self.address
+            data_offset = rodata_offset + ((len(rodata) + 15) & ~15)
+        else:
+            rodata_offset = self._page_align(text_offset + len(text), up=True)
+            data_offset = self._page_align(rodata_offset + len(rodata), up=True)
 
         for index in section_text_offsets:
             self._section_offsets[index] = section_text_offsets[index] + text_offset

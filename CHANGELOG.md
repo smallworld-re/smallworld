@@ -41,7 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   does. A segment whose address and file offset didn't agree modulo the page
   size, the TriCore linker's default, loaded at the wrong address. Segments
   are no longer padded to pages, so bytes of the file outside a segment, and
-  memory past a segment's end, are no longer part of the image.
+  memory past a segment's end, are no longer part of the image. Empty
+  segments, such as the `.data` AVR's linker writes for a program without
+  data, are skipped.
 - TriCore's Capstone disassembler decodes TriCore 1.6.1, the version every
   emulator runs, rather than 1.3. Instructions TriCore 1.6 added, such as
   `fret` and `div.u`, were undecodable in traces, error reports and analyses.
@@ -266,6 +268,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The classic Atmel AVR8 (`Architecture.AVR8`, Ghidra's
+  `avr8:LE:16:default`) on the Ghidra and angr backends. Program and data
+  memory share one flat map, with data memory at 0x800000 as GNU's tools put
+  it, and pc is a byte address; the register file and SREG are memory-mapped,
+  and the general registers are held in pairs (`r25r24`, `x`...) with
+  `r0`-`r31` as aliases. Program memory is 64 KiB, as the supported cores
+  have. `nix/patches/ghidra-avr8.patch` fixes Ghidra's and pypcode's copies of
+  the language: the return address's byte order, `fmul`/`fmuls`/`fmulsu`,
+  skip instructions, which had the instruction they skip skip itself, so
+  that exit points and hooks there fired and a branch back skipped it again,
+  and now branch past it, V after `adc` and `adiw`, H, which no instruction set,
+  `lpm`/`elpm` reading more than the byte at Z, and `spm` storing straight
+  to flash at twice Z. Self-programming is not modelled: `spm` leaves flash
+  as it is, so bootloaders do not run as on the hardware.
+  ELF images (`EM_AVR`, classic core families only) load and relocate,
+  Intel HEX images load through `AVR8IHexLayout`, `AVR8Stack` builds stacks,
+  and `Model` returns from AVR function hooks. The test suite assembles its
+  AVR tests with GNU binutils from nixpkgs, and runs the generic integration
+  scenarios and a new `avr8_isa` one; there are no AVR C tests yet.
+- `GhidraEmulator` supports a word-addressed default space (pc stays a byte
+  address), address spaces that are views of another's bytes, and machine
+  definitions' `register_memory`, memory a language uses as registers.
+- `FlatSpacesPcodeEngine`, angr's p-code engine with a Harvard machine's
+  address spaces on SmallWorld's flat map, factored out of the 8051's engine.
 - TriCore's context and trap registers (`pcxi`, `fcx`, `lcx`, `btv`, `biv`,
   `isp`, `icr` and `syscon`) on every backend, and
   `TriCoreContextSaveArea`, which builds the free list of context save

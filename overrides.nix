@@ -79,10 +79,10 @@ setuptoolsOverrides
     dontCheckRuntimeDeps = true;
   });
 
-  # pypcode: patch its Intel 8051, TriCore and Xtensa languages as
+  # pypcode: patch its Intel 8051, AVR8, TriCore and Xtensa languages as
   # nix/ghidra.nix patches Ghidra's, so angr emulates them as the hardware
-  # does; see nix/patches/ghidra-8051.patch, nix/patches/pypcode-tricore.patch
-  # and nix/patches/pypcode-xtensa.patch.
+  # does; see nix/patches/ghidra-8051.patch, nix/patches/ghidra-avr8.patch,
+  # nix/patches/pypcode-tricore.patch and nix/patches/pypcode-xtensa.patch.
   # pypcode bundles Ghidra's language sources and its own SLEIGH compiler,
   # which must do the recompiling so the .sla matches pypcode's format.  The
   # compiler comes from the wheel, so patch its ELF interpreter first; the
@@ -99,6 +99,14 @@ setuptoolsOverrides
       chmod u+w $lang $lang/8051_main.sinc $lang/8051.sla
       patch -p6 -d $lang < ${./nix/patches/ghidra-8051.patch}
       $pypcode/bin/sleigh $lang/8051.slaspec $lang/8051.sla
+
+      # Every AVR8 variant includes the patched avr8.sinc.
+      lang=$pypcode/processors/Atmel/data/languages
+      chmod u+w $lang $lang/avr8.sinc $lang/avr8*.sla
+      patch -p6 -d $lang < ${./nix/patches/ghidra-avr8.patch}
+      for variant in avr8 avr8e avr8eind avr8xmega; do
+        $pypcode/bin/sleigh $lang/$variant.slaspec $lang/$variant.sla
+      done
 
       lang=$pypcode/processors/tricore/data/languages
       chmod u+w $lang $lang/tricore.sinc $lang/tricore.sla

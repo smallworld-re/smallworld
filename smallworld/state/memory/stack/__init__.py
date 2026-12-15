@@ -13,6 +13,7 @@ from .arm import (
     ARMv7mStack,
     ARMv7rStack,
 )
+from .avr8 import AVR8Stack
 from .i386 import X86Stack
 from .loongarch import LoongArch32Stack, LoongArch64Stack
 from .m68k import M68KStack
@@ -58,6 +59,7 @@ __all__ = __stack__ + [
     "ARMv7emStack",
     "ARMv7mStack",
     "ARMv7rStack",
+    "AVR8Stack",
     "ARMv7aStack",
     "X86Stack",
     "LoongArch32Stack",

@@ -1,3 +1,4 @@
+import functools
 import logging
 import typing
 
@@ -79,6 +80,10 @@ class GhidraEmulator(AbstractGhidraEmulator):
         # The default address space is fixed for the emulator's lifetime;
         # cache it so per-pcode-op handlers don't re-cross the JPype boundary.
         self._default_space = self.machdef.language.getDefaultSpace()
+        # The pc register holds an address in the default space's units -
+        # words on a word-addressed machine such as the AVR - but SmallWorld's
+        # pc is a byte address, as code addresses in the flat map are.
+        self._pc_unit: int = int(self._default_space.getAddressableUnitSize())
         self._init_address_spaces()
         # Set up the context configuration.
         # This includes execution mode information,
@@ -156,6 +161,19 @@ class GhidraEmulator(AbstractGhidraEmulator):
         self._spaces_by_id = {
             space.getSpaceID(): (space, base) for space, base, _, _ in self._spaces
         }
+        # The width of an offset into each space, by space ID.
+        self._offset_widths = {
+            space.getSpaceID(): width for space, _, _, width in self._spaces
+        }
+        # Spaces that are views of an earlier space's bytes, as the AVR's
+        # byte-addressed `codebyte` is of its word-addressed `code`: they
+        # share its flat range, and the emulator keeps their bytes there.
+        self._aliases: typing.Dict[int, typing.Any] = {}
+        for i, (space, base, span, _) in enumerate(self._spaces):
+            for other, other_base, other_span, _ in self._spaces[:i]:
+                if (base, span) == (other_base, other_span):
+                    self._aliases[space.getSpaceID()] = other
+                    break
 
     def _to_space(self, address: int, size: int) -> typing.Tuple[typing.Any, int, int]:
         """Translate a flat address to (space, offset, offset width)."""
@@ -203,6 +221,8 @@ class GhidraEmulator(AbstractGhidraEmulator):
         val = state.getVar(reg, PcodeExecutorStatePiece.Reason.INSPECT)
         val = self.machdef.fix_register_bytes(name, self.bytes_java_to_py(val))
         value = int.from_bytes(val, self._byteorder_name())
+        if name == self.platdef.pc_register:
+            value *= self._pc_unit
 
         for bit, sleigh_name in self.machdef.split_bits.get(name, {}).items():
             flag = 1 if self.read_sleigh_register(sleigh_name) else 0
@@ -226,6 +246,12 @@ class GhidraEmulator(AbstractGhidraEmulator):
             return
         if name == self.platdef.pc_register:
             value = self.machdef.pc_to_engine(self._thread, value)
+            if value % self._pc_unit:
+                raise exceptions.ConfigurationError(
+                    f"pc {hex(value)} is not a multiple of {self._pc_unit}, "
+                    "the size of an instruction word"
+                )
+            value //= self._pc_unit
 
         state = self._thread.getState()
 
@@ -295,6 +321,9 @@ class GhidraEmulator(AbstractGhidraEmulator):
     ):
         if isinstance(content, claripy.ast.bv.BV):
             raise TypeError("Pcode emulator can't handle symbolic expressions")
+        self._refuse_register_file_write(
+            self.machdef.register_file, address, len(content)
+        )
 
         # Get the thread's memory state
         shared = self._emu.getSharedState()
@@ -428,6 +457,49 @@ class GhidraEmulator(AbstractGhidraEmulator):
             assert result is not None
             self._write_varnode(out_var, result)
 
+    def _is_register_memory(
+        self, var: Varnode, space: typing.Tuple[typing.Any, int]
+    ) -> bool:
+        """Whether a varnode in a mapped space is a register kept in memory."""
+        if not self.machdef.register_memory:
+            return False
+        address = space[1] + var.getOffset()
+        return any(
+            start <= address and address + var.getSize() <= end
+            for start, end in self.machdef.register_memory
+        )
+
+    def _store_to_alias(
+        self, space: typing.Tuple[typing.Any, int], address: int, data: typing.Any
+    ) -> bool:
+        """Perform a store to a space that is a view of another's bytes in the
+        space that holds them, and whether it did; see `_aliases`."""
+        target = self._aliases.get(space[0].getSpaceID())
+        if target is None:
+            return False
+        self._thread.getState().setVar(
+            target,
+            self._offset_bytes(
+                address - space[1], self._offset_widths[target.getSpaceID()]
+            ),
+            len(data),
+            False,
+            data,
+        )
+        return True
+
+    def _direct_write(
+        self,
+        write: typing.Optional[typing.Tuple[Varnode, typing.Tuple[typing.Any, int]]],
+        address: int,
+        data: typing.Any,
+    ) -> None:
+        """Run the write hooks for a write through a varnode, and perform it in
+        the space that holds the bytes if its space is a view of another's."""
+        self._write_hooks(address, data)
+        if write is not None:
+            self._store_to_alias(write[1], address, data)
+
     def _process_read_breakpoint(
         self,
         addr_var: Varnode,
@@ -436,10 +508,10 @@ class GhidraEmulator(AbstractGhidraEmulator):
         space: typing.Optional[typing.Tuple[typing.Any, int]] = None,
     ) -> None:
         state = self._thread.getState()
-        offset = self._access_offset(addr_var, direct)
+        addr_space, base = space if space is not None else (self._default_space, 0)
+        offset = self._access_offset(addr_var, direct, addr_space)
 
         # Hooks and the memory map see flat addresses.
-        addr_space, base = space if space is not None else (self._default_space, 0)
         addr = base + offset
 
         self._require_mapped(
@@ -450,10 +522,17 @@ class GhidraEmulator(AbstractGhidraEmulator):
             self._mem_read_hooks,
         )
 
-        # Dereference the address to get the original data
-        addr_addr = addr_space.getAddress(offset)
-        data_var = Varnode(addr_addr, out_var.getSize())
-        data = state.getVar(data_var, PcodeExecutorStatePiece.Reason.INSPECT)
+        # Dereference the address to get the original data, from the space
+        # that holds its bytes.  Read it by byte offset: reading a Varnode
+        # would take its offset to count the space's addressable units.
+        data_space = self._aliases.get(addr_space.getSpaceID(), addr_space)
+        data = state.getVar(
+            data_space,
+            self._offset_bytes(offset, self._offset_widths[data_space.getSpaceID()]),
+            out_var.getSize(),
+            False,
+            PcodeExecutorStatePiece.Reason.INSPECT,
+        )
 
         if self._mem_reads_hook is not None:
             new_data = self._mem_reads_hook(self, addr, len(data), data)
@@ -480,13 +559,14 @@ class GhidraEmulator(AbstractGhidraEmulator):
     def _byteorder_name(self) -> typing.Literal["big", "little"]:
         return "big" if self.platform.byteorder is platforms.Byteorder.BIG else "little"
 
-    def _access_offset(self, addr_var: Varnode, direct: bool) -> int:
-        """The offset into its space that a load or store reaches."""
+    def _access_offset(self, addr_var: Varnode, direct: bool, space: typing.Any) -> int:
+        """The byte offset into its space that a load or store reaches."""
         if direct:
             # This is referencing a fixed address.
             return addr_var.getAddress().getOffset()
-        # This is referencing an address stored in a varnode.
-        return self._read_varnode(addr_var)
+        # This is referencing an address stored in a varnode, which counts
+        # the space's addressable units: words, in a word-addressed space.
+        return self._read_varnode(addr_var) * space.getAddressableUnitSize()
 
     def _read_varnode(self, var: Varnode) -> int:
         """Read a p-code varnode as an unsigned integer."""
@@ -534,10 +614,11 @@ class GhidraEmulator(AbstractGhidraEmulator):
         # holds it.
         state = self._thread.getState()
         data = state.getVar(data_var, PcodeExecutorStatePiece.Reason.INSPECT)
-        offset = self._access_offset(addr_var, direct)
+        addr_space, base = space if space is not None else (self._default_space, 0)
+        offset = self._access_offset(addr_var, direct, addr_space)
 
         # Hooks and the memory map see flat addresses.
-        return (space[1] if space is not None else 0) + offset, data
+        return base + offset, data
 
     def _write_hooks(self, addr: int, data: typing.Any) -> None:
         # Check that a write's memory is mapped and run the write hooks, given
@@ -731,6 +812,7 @@ class GhidraEmulator(AbstractGhidraEmulator):
                             skip = True
                         else:
                             self._write_hooks(address, data)
+                            skip = self._store_to_alias(space, address, data)
                 elif opcode == op.LOAD:
                     # This is a LOAD opcode; could trigger a "read" hook
                     space_var, addr_var = op.getInputs()
@@ -753,6 +835,16 @@ class GhidraEmulator(AbstractGhidraEmulator):
                     # Any other op may read or write memory at a fixed
                     # address, through a varnode in a mapped space.
                     reads, write = direct_accesses(op, self._mapped_space)
+                    # A register the language keeps in memory is a register
+                    # operand, not a memory access.
+                    if self.machdef.register_memory:
+                        reads = [
+                            (var, space)
+                            for var, space in reads
+                            if not self._is_register_memory(var, space)
+                        ]
+                        if write is not None and self._is_register_memory(*write):
+                            write = None
                     if self.machdef.userop(op) is not None:
                         run = self._run_userop
                     else:
@@ -768,7 +860,7 @@ class GhidraEmulator(AbstractGhidraEmulator):
                             lambda var, space: self._process_read_breakpoint(
                                 var, var, direct=True, space=space
                             ),
-                            self._write_hooks,
+                            functools.partial(self._direct_write, write),
                         )
                         stepped = True
                     elif run is not None:

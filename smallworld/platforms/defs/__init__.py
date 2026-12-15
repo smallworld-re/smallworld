@@ -22,6 +22,7 @@ from .arm import (
     ARMv8R,
     ARMv8RBE,
 )
+from .avr8 import AVR8
 from .i386 import I386
 from .loongarch import LoongArch32, LoongArch64
 from .m68k import M68K
@@ -53,6 +54,7 @@ __all__ = [
     "AArch64V85ABE",
     "AMD64",
     "AMD64AVX512",
+    "AVR8",
     "ARMv4",
     "ARMv4T",
     "ARMv5T",
