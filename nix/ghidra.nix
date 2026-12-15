@@ -65,4 +65,16 @@ runCommand "${ghidra.name}-smallworld"
 
     jar=$root/Ghidra/Framework/Utility/lib/Utility.jar
     cp --remove-destination "$(readlink "$jar")" "$jar"
+
+    # Ghidra creates an empty <name>.sla.lock beside each .sla it loads, and
+    # leaves it there.  As root, which CI runs as, the store's read-only modes
+    # do not stop it, so it adds files to this output after the build: its NAR
+    # hash no longer matches and cachix refuses to push it.  Creating the
+    # locks here leaves Ghidra nothing to add.  A store where that has already
+    # happened to the stock installation hands cp -rs its locks as symlinks
+    # into that read-only path, so each lock is replaced by a file of our own.
+    for sla in $root/Ghidra/Processors/*/data/languages/*.sla; do
+      rm -f "$sla.lock"
+      : > "$sla.lock"
+    done
   ''

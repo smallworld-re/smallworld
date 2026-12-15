@@ -82,6 +82,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   none of the context traps; the free-list underflow and depletion, context
   underflow and context type traps now raise `EmulationExecExceptionFailure`,
   as on angr.
+- `AngrEmulator` no longer runs the program's memory read hooks when the
+  harness, a hook or a model reads memory (`read_memory`,
+  `read_memory_symbolic`, labels), or when `Machine.emulate()` reads the
+  final state back, so a read hook no longer changes what they read. The other emulators already
+  behaved this way. Unmapped memory is still refused.
+- On angr's p-code engine, an instruction or memory hook that reads `pc`,
+  and the failure for an unmapped read or write, now get the address of the
+  instruction running. angr moves its pc register only at the end of a
+  block, so partway through one they got the block's first address on
+  machines whose language doesn't write the pc itself, such as M68K and
+  microMIPS. A hook on a delay slot, which the engine folds into its branch,
+  still sees the branch's address, as a memory hook on the slot's access
+  does.
 - `GhidraSymbolicEmulator` no longer treats a p-code `STORE` into the
   register space as a memory write, which reported it as an unmapped write or
   ran memory hooks on it.
