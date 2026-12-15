@@ -1321,6 +1321,35 @@ class X86RealModeTests(unittest.TestCase):
                 self.assertEqual(value(out.pc), 0x10006)
                 self.assertEqual(value(out.sp), 0x1000)
 
+    def test_memory_hooks_above_64k(self):
+        # mov ax,[0004]; mov [0006],ax, through ds 3000: linear addresses
+        # past 16 bits, which a load or store's hooks must still reach.
+        code = b"\xa1\x04\x00\xa3\x06\x00"
+        for engine in ("unicorn", "angr", "pcode"):
+            with self.subTest(engine=engine):
+                machine, cpu, code_memory = self._run(
+                    engine,
+                    code,
+                    0x1000,
+                    memory=((0x30000, b"\x00" * 4 + b"\x34\x12" + b"\x00" * 2),),
+                    registers={"ds": 0x3000},
+                )
+                emulator = self._emulator(engine)
+                emulator.add_exit_point(code_memory.address + len(code))
+                reads = []
+                writes = []
+                emulator.hook_memory_read(
+                    0x30004, 0x30006, lambda e, a, s, d: reads.append((a, s))
+                )
+                emulator.hook_memory_write(
+                    0x30006, 0x30008, lambda e, a, s, d: writes.append((a, s))
+                )
+                out, value = self._final(machine, emulator)
+                self.assertEqual(value(out.ax), 0x1234)
+                self.assertEqual(emulator.read_memory(0x30006, 2), b"\x34\x12")
+                self.assertEqual(reads, [(0x30004, 2)])
+                self.assertEqual(writes, [(0x30006, 2)])
+
     def test_angr_lock_is_a_nop(self):
         # xchg ax,[bx], which sleigh brackets in LOCK() and UNLOCK()
         machine, cpu, code = self._run(

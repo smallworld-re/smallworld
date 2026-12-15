@@ -161,6 +161,10 @@ class GhidraEmulator(AbstractGhidraEmulator):
         self._spaces_by_id = {
             space.getSpaceID(): (space, base) for space, base, _, _ in self._spaces
         }
+        # The width of an offset into each space, by space ID.
+        self._offset_widths = {
+            space.getSpaceID(): width for space, _, _, width in self._spaces
+        }
         # Spaces that are views of an earlier space's bytes, as the AVR's
         # byte-addressed `codebyte` is of its word-addressed `code`: they
         # share its flat range, and the emulator keeps their bytes there.
@@ -475,7 +479,9 @@ class GhidraEmulator(AbstractGhidraEmulator):
             return False
         self._thread.getState().setVar(
             target,
-            self._offset_bytes(address - space[1], target.getPointerSize()),
+            self._offset_bytes(
+                address - space[1], self._offset_widths[target.getSpaceID()]
+            ),
             len(data),
             False,
             data,
@@ -522,7 +528,7 @@ class GhidraEmulator(AbstractGhidraEmulator):
         data_space = self._aliases.get(addr_space.getSpaceID(), addr_space)
         data = state.getVar(
             data_space,
-            self._offset_bytes(offset, data_space.getPointerSize()),
+            self._offset_bytes(offset, self._offset_widths[data_space.getSpaceID()]),
             out_var.getSize(),
             False,
             PcodeExecutorStatePiece.Reason.INSPECT,
