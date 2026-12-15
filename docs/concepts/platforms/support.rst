@@ -1073,6 +1073,26 @@ the colorizer, code coverage and crash triage, and the coverage frontier and
 loop detection analyses that read their hints - do not run on the 8051, which
 Unicorn does not support.
 
+**TriCore:** Ghidra's TriCore language leaves some instructions empty, so
+they would do nothing, and gets two wrong. SmallWorld patches both emulators'
+copies of it (``nix/patches/ghidra-tricore.patch`` lists the fixes, and
+``nix/patches/pypcode-tricore.patch`` makes the same fixes to pypcode's
+copy, which angr uses):
+
+- ``svlcx``, ``rslcx`` and ``bisr`` save and restore the lower context
+  through the context save area. Their context management traps raise
+  ``EmulationExecExceptionFailure`` rather than vectoring through BTV.
+- ``ftoi``, ``ftoiz``, ``ftou``, ``ftouz``, ``ftoq31``, ``ftoq31z``,
+  ``q31tof`` and ``utof`` give the manual's results, saturating values out
+  of range. Those without a ``z`` round to nearest, ties to even, rather than
+  as PSW.RM says, as the language's other floating-point operations do. None
+  of them sets the PSW's floating-point flags.
+- ``pack`` and ``unpack`` follow the manual.
+
+Both patches come with SmallWorld's Nix build. With a stock Ghidra or
+pypcode, such as one installed from PyPI, those instructions run as the stock
+language says; angr logs a warning when its pypcode is unpatched.
+
 **V850:** *v850* is Renesas V850E1, V850E2 and V850E2M, little-endian, on angr
 and Ghidra. Both use Ghidra's ``V850:LE:32:default`` language, which pip's
 pypcode also ships, so angr's V850 support works in a pip install. Unicorn,

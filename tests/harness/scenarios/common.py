@@ -1050,25 +1050,22 @@ def make_noop_model(smallworld, *, name: str, platform, address: int):
     return NoopModel(address)
 
 
-def install_tricore_panda_shadow_returns(emulator, code) -> None:
-    shadow_returns: list[int] = []
+# Where raw TriCore programs get the context save area that startup code would
+# otherwise set up; it is clear of the code, stack and data the scenarios map.
+TRICORE_CSA_ADDRESS = 0x40000
+TRICORE_CSA_SIZE = 0x1000
 
-    def on_call(inner_emulator) -> None:
-        instruction = inner_emulator.current_instruction()
-        shadow_returns.append(inner_emulator.read_register("pc") + instruction.size)
 
-    def on_ret(inner_emulator) -> None:
-        if not shadow_returns:
-            raise RuntimeError("TriCore PANDA shadow return stack underflow")
-        inner_emulator.write_register("pc", shadow_returns.pop())
-
-    for offset, value in code.items():
-        instructions, _ = emulator.disassemble(value.to_bytes(), code.address + offset)
-        for instruction in instructions:
-            if instruction.mnemonic in {"call", "calla", "fcall", "fcalla"}:
-                emulator.hook_instruction(instruction.address, on_call)
-            elif instruction.mnemonic == "ret":
-                emulator.hook_instruction(instruction.address, on_ret)
+def add_tricore_csa(smallworld, machine, cpu, arch: str) -> None:
+    """Give a raw TriCore program a context save area, so `call` and `ret`
+    save and restore the caller's context instead of trapping."""
+    if arch != "tricore":
+        return
+    csa = smallworld.state.memory.TriCoreContextSaveArea(
+        TRICORE_CSA_ADDRESS, TRICORE_CSA_SIZE
+    )
+    machine.add(csa)
+    csa.set_registers(cpu)
 
 
 def run_case_subprocess(scenario: str, variant: str, *args: str) -> None:

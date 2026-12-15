@@ -5,6 +5,7 @@ from typing import Sequence
 
 from .common import (
     PlatformSpec,
+    add_tricore_csa,
     load_raw_code,
     make_emulator,
     make_platform,
@@ -16,7 +17,7 @@ from .spec import ScenarioInfo, assert_contains
 NATIVE_PARITY = True
 
 _ARCH = "tricore"
-_ENGINE = "panda"
+_ENGINES = ("angr", "panda", "pcode")
 _PLATFORM = PlatformSpec("TRICORE", "LITTLE")
 _ENTRY_OFFSET = 0x4
 _MODEL_ADDRESS = 0x1000
@@ -24,11 +25,12 @@ _STACK_BASE = 0x2000
 _STACK_SIZE = 0x4000
 _STATIC_BUFFER_ADDRESS = 0x10000
 _STATIC_BUFFER_VALUE = 0x04A1
-_CALL_MNEMONICS = frozenset({"call", "calla", "fcall", "fcalla"})
+# The 32-bit `call` at the entry point.
+_CALL_SIZE = 4
 
 
 def _model_return_variants():
-    return [("tricore.panda", None, {})]
+    return [(f"{_ARCH}.{engine}", None, {}) for engine in _ENGINES]
 
 
 SCENARIO_PREFIXES = (("model_return", "model_return"),)
@@ -36,22 +38,23 @@ SCENARIO_PREFIXES = (("model_return", "model_return"),)
 SCENARIO_INFO = ScenarioInfo(
     prefix="model_return",
     scenario="model_return",
-    tags=("scenario", "model_return", "tricore", "panda"),
+    tags=("scenario", "model_return", "tricore"),
     variants_source=_model_return_variants,
     run_factory=assert_contains("0x4a1", case_sensitive=False),
     description=(
-        "TriCore/PANDA exposes the modeled-call return register at the "
-        "callsite and resumes after that call"
+        "A TriCore model sees the return address after its call, and "
+        "resumes there with the caller's context restored"
     ),
 )
 
 
 def can_run(scenario: str, variant: str) -> bool:
     arch, engine = split_variant(variant)
-    return scenario == "model_return" and arch == _ARCH and engine == _ENGINE
+    return scenario == "model_return" and arch == _ARCH and engine in _ENGINES
 
 
 def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
+    _, engine = split_variant(variant)
     if args:
         raise SystemExit(f"{scenario} does not take extra arguments: {' '.join(args)}")
 
@@ -76,6 +79,7 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     set_register(cpu, "pc", call_site)
     stack.push_integer(0xFFFFFFFF, 8, "fake return address")
     set_register(cpu, "sp", stack.get_pointer())
+    add_tricore_csa(smallworld, machine, cpu, _ARCH)
 
     platform_value = platform
     abi_value = smallworld.platforms.ABI.NONE
@@ -93,20 +97,14 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
             model_calls += 1
             if model_calls > 1:
                 raise AssertionError(
-                    "TriCore/PANDA re-entered the model instead of resuming after the call"
+                    "TriCore re-entered the model instead of resuming after the call"
                 )
 
             ra = emulator.read_register("ra")
-            if ra != call_site:
+            if ra != call_site + _CALL_SIZE:
                 raise AssertionError(
-                    f"TriCore/PANDA returned unexpected ra {hex(ra)}; expected {hex(call_site)}"
-                )
-            insns, _ = emulator.disassemble(
-                emulator.read_memory_content(ra, 4), ra, count=1
-            )
-            if not insns or insns[0].mnemonic not in _CALL_MNEMONICS:
-                raise AssertionError(
-                    "TriCore/PANDA did not expose a call instruction at the return address"
+                    f"TriCore model saw ra {hex(ra)}; "
+                    f"expected {hex(call_site + _CALL_SIZE)}"
                 )
 
             data = _STATIC_BUFFER_VALUE.to_bytes(4, "little")
@@ -117,10 +115,14 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     model.static_buffer_address = _STATIC_BUFFER_ADDRESS
     machine.add(model)
 
-    emulator = make_emulator(smallworld, platform, _ENGINE)
+    emulator = make_emulator(smallworld, platform, engine)
     emulator.add_exit_point(code.address + code.get_capacity())
 
     final_machine = machine.emulate(emulator)
+    # Returning restored the context the call saved, leaving none.
+    pcxi = final_machine.get_cpu().pcxi.get()
+    if pcxi != 0:
+        raise AssertionError(f"TriCore model return left pcxi {pcxi!r}; expected 0")
     result = final_machine.get_cpu().d2.get()
     if not isinstance(result, int):
         result = emulator.eval_atmost(result, 1)[0]

@@ -855,33 +855,13 @@ class ElfExecutable(Executable):
         # Rebase an offset from file-relative to image-relative
         return val - self._file_base + self.address
 
-    def _page_align(self, val: int, up: bool = True, page_size: int = 0):
+    def _page_align(self, val: int, up: bool = True):
         # Align an address to a page boundary
         # There are a number of cases where ELF files are imprecise;
         # they rely on the kernel/libc to map things at page-aligned addresses.
-        page_size = page_size or self._page_size
         if up:
-            val += page_size - 1
-        return (val // page_size) * page_size
-
-    def _segment_page_size(self, phdr) -> int:
-        # The granularity to map a segment with.  A Linux image aligns each
-        # segment to pages and keeps its address and file offset congruent
-        # modulo the page size, so mapping whole pages around it is what the
-        # kernel does.  A bare-metal image need not - AVR's linker aligns
-        # segments to 2 bytes and packs them - and whole pages would map
-        # other bytes of the file over the segment, so map it at its own
-        # alignment instead.  Its address and offset can be congruent by
-        # chance, so ask for both.  A segment that breaks the rule that its
-        # address and offset are congruent modulo its own alignment is
-        # mapped byte for byte, which keeps its data at its address.
-        alignment = max(1, int(phdr.alignment))
-        delta = phdr.virtual_address - phdr.file_offset
-        if alignment >= self._page_size and delta % self._page_size == 0:
-            return self._page_size
-        if delta % alignment == 0:
-            return alignment
-        return 1
+            val += self._page_size - 1
+        return (val // self._page_size) * self._page_size
 
     def _is_avr8(self) -> bool:
         return (
@@ -1005,18 +985,15 @@ class ElfExecutable(Executable):
                 log.warn(f"Invalid program header: {phdr_type:08x}")
 
     def _map_segment(self, phdr, image):
-        # Compute segment boundaries
-        page_size = self._segment_page_size(phdr)
-        seg_start = self._page_align(phdr.file_offset, up=False, page_size=page_size)
-        seg_end = self._page_align(
-            phdr.file_offset + phdr.physical_size, page_size=page_size
-        )
-        seg_addr = self._page_align(
-            self._rebase_file(phdr.virtual_address), up=False, page_size=page_size
-        )
-        seg_size = self._page_align(
-            phdr.virtual_size + (phdr.file_offset - seg_start), page_size=page_size
-        )
+        # Copy the segment's file bytes to its address, and zero-fill the
+        # rest of its memory size, as bare-metal loaders do.  The kernel
+        # mmaps whole pages instead, which needs the address and file
+        # offset to agree modulo the page size; bare-metal toolchains
+        # often don't align them, and their segments may share a page.
+        seg_addr = self._rebase_file(phdr.virtual_address)
+        seg_size = phdr.virtual_size
+        file_start = phdr.file_offset
+        file_end = file_start + phdr.physical_size
         if seg_size == 0:
             # An empty segment, such as the .data of a program without data
             # that AVR's linker still writes; there is nothing to map.
@@ -1024,34 +1001,30 @@ class ElfExecutable(Executable):
 
         log.debug("Mapping: ")
         log.debug(
-            f"    f: [ {seg_start:012x} -> {seg_end:012x} ] ( {seg_end - seg_start:x} bytes )"
+            f"    f: [ {file_start:012x} -> {file_end:012x} ] ( {file_end - file_start:x} bytes )"
         )
         log.debug(
             f"    m: [ {seg_addr:012x} -> {seg_addr + seg_size:012x} ] ( {seg_size:x} bytes )"
         )
 
         # Extract segment data
-        seg_data = image[seg_start:seg_end]
-        if len(seg_data) < seg_size:
-            # Segment is shorter than is available from the file;
-            # this will get zero-padded.
-            pad_size = seg_size - len(seg_data)
-            log.debug(f"Padding segment by {pad_size} bytes")
-            seg_data += b"\0" * pad_size
-        if len(seg_data) != seg_size:
+        seg_data = image[file_start:file_end]
+        if len(seg_data) != phdr.physical_size:
             raise ConfigurationError(
-                f"Expected segment of size {seg_size}, but got {len(seg_data)}"
+                f"Segment at file offset {file_start:x} extends past the end of the file"
             )
+        if len(seg_data) > seg_size:
+            raise ConfigurationError(
+                f"Segment at file offset {file_start:x} has more file bytes than memory"
+            )
+        # The rest of the segment, such as .bss, is zeroes.
+        seg_data += b"\0" * (seg_size - len(seg_data))
         if (phdr.flags.value & PF_X) != 0:
             # This is a code segment; add it to program bounds
             self.bounds.add_range((seg_addr, seg_addr + seg_size))
 
         # Add the segment to the memory map
-        seg_value = BytesValue(seg_data, None)
-        assert (
-            seg_value._size == seg_size
-        ), f"Expected {seg_size:x} bytes, got {seg_value._size:x}"
-        self[seg_addr - self.address] = seg_value
+        self[seg_addr - self.address] = BytesValue(seg_data, None)
 
     def _load_from_shdrs(self, elf, image):
         text = bytearray()

@@ -93,6 +93,8 @@ let
         '';
         patches = [
           ./patches/panda-qemu-tricore.patch
+          # TriCore 1.6.1 code saved a corrupt PCXI.PCPN: see the patch.
+          ./patches/panda-qemu-tricore-161-field-setter.patch
           ./patches/panda-qemu-remove-debug-printf.patch
           # SuperH, in two layers: `superh` adds the PANDA glue for QEMU's
           # existing SH-4 target, and `sh2a` then teaches that target the SH-2A
