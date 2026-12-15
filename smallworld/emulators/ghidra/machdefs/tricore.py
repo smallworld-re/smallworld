@@ -7,12 +7,16 @@ from ....platforms.defs.tricore import (
     TRICORE_CONTEXT_FIRST_LOADED,
     TRICORE_CONTEXT_REGISTERS,
     TRICORE_CONTEXT_TRAPS,
+    TRICORE_CSA_LINK_MASK,
     TRICORE_LOWER_CONTEXT,
     TRICORE_NOP_USEROPS,
+    TRICORE_PCXI_UL,
     TRICORE_PROGRAM_COUNTER_REGISTER,
+    TRICORE_PSW_KEPT_BY_RET,
     TRICORE_REGISTER_ALIASES,
     TRICORE_STATUS_REGISTER,
     TRICORE_UPPER_CONTEXT,
+    tricore_csa_address,
 )
 from .machdef import GhidraMachineDef, Userop
 
@@ -93,6 +97,77 @@ def _trap(message: str) -> Userop:
     return trap
 
 
+def _raise_context_trap(emu: typing.Any, tin: int) -> None:
+    raise exceptions.EmulationExecExceptionFailure(
+        TRICORE_CONTEXT_TRAPS[tin], emu.read_register_content("pc")
+    )
+
+
+def _save_caller_state(
+    emu: typing.Any, mnemonic: str, args: typing.Sequence[int]
+) -> None:
+    """``saveCallerState``, the context save of `call`, `calla` and `calli`.
+
+    Ghidra's own implementation sets only PCXI's link, and doesn't trap. As
+    the manual says, this stores the upper context to the CSA block that FCX
+    names, links it from PCXI as an upper context with ICR's CCPN and IE,
+    and takes it off the free list, trapping if the list is empty (FCU) or
+    the block was the one LCX names (FCD)."""
+    fcx = emu.read_register_content("fcx")
+    if not fcx & TRICORE_CSA_LINK_MASK:
+        _raise_context_trap(emu, 4)
+    address = tricore_csa_address(fcx)
+    new_fcx = int.from_bytes(emu.read_memory_content(address, 4), "little")
+    words = (emu.read_register_content(name) for name in TRICORE_UPPER_CONTEXT)
+    emu.write_memory_content(
+        address, b"".join(word.to_bytes(4, "little") for word in words)
+    )
+    # TriCore 1.6.1's PCXI: PCPN in bits 29:22, PIE in 21 and UL in 20.
+    icr = emu.read_register_content("icr")
+    emu.write_register_content(
+        "pcxi",
+        ((icr & 0xFF) << 22)
+        | (((icr >> 15) & 1) << 21)
+        | TRICORE_PCXI_UL
+        | (fcx & TRICORE_CSA_LINK_MASK),
+    )
+    # FCX's bits above the link read as zero.
+    emu.write_register_content("fcx", new_fcx & TRICORE_CSA_LINK_MASK)
+    lcx = emu.read_register_content("lcx")
+    if (fcx & TRICORE_CSA_LINK_MASK) == (lcx & TRICORE_CSA_LINK_MASK):
+        _raise_context_trap(emu, 1)
+
+
+def _restore_caller_state(
+    emu: typing.Any, mnemonic: str, args: typing.Sequence[int]
+) -> None:
+    """``restoreCallerState``, the context restore of `ret` and `rfe`.
+
+    Ghidra's own implementation doesn't trap, and restores all of PSW. As
+    the manual says, this traps if PCXI names no context (CSU) or a lower
+    one (CTYP), restores the upper context, keeping PSW bits 25:24, and puts
+    the block back on the free list."""
+    pcxi = emu.read_register_content("pcxi")
+    if not pcxi & TRICORE_CSA_LINK_MASK:
+        _raise_context_trap(emu, 5)
+    if not pcxi & TRICORE_PCXI_UL:
+        raise exceptions.EmulationExecExceptionFailure(
+            "TriCore context type error: PCXI names a lower context",
+            emu.read_register_content("pc"),
+        )
+    address = tricore_csa_address(pcxi)
+    data = emu.read_memory_content(address, 4 * len(TRICORE_UPPER_CONTEXT))
+    fcx = emu.read_register_content("fcx")
+    emu.write_memory_content(address, fcx.to_bytes(4, "little"))
+    emu.write_register_content("fcx", pcxi & TRICORE_CSA_LINK_MASK)
+    psw = emu.read_register_content("psw")
+    for i, name in enumerate(TRICORE_UPPER_CONTEXT):
+        value = int.from_bytes(data[4 * i : 4 * i + 4], "little")
+        if name == "psw":
+            value = (value & ~TRICORE_PSW_KEPT_BY_RET) | (psw & TRICORE_PSW_KEPT_BY_RET)
+        emu.write_register_content(name, value)
+
+
 def _context_trap(emu: typing.Any, mnemonic: str, args: typing.Sequence[int]) -> None:
     """``context_trap(tin, condition)``, from SmallWorld's language patch: a
     context management trap, if the condition holds."""
@@ -119,6 +194,8 @@ class TriCoreMachineDef(GhidraMachineDef):
     nop_userops = TRICORE_NOP_USEROPS
 
     userops: typing.Mapping[str, Userop] = {
+        "saveCallerState": _save_caller_state,
+        "restoreCallerState": _restore_caller_state,
         "crc32": _crc32,
         "bmerge": _bmerge,
         "bsplit": _bsplit,

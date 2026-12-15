@@ -65,8 +65,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   IE bit where TriCore 1.6.1 has them, rather than where TriCore 1.3 does, in
   `call`, `ret`, `rfe`, `rfm`, `svlcx`, `svucx`, `rslcx`, `bisr`, trap entry,
   `enable`, `disable` and `restore`; and `bisr` sets ICR.CCPN to its operand,
-  rather than ORing it in. SmallWorld's Nix build patches Unicorn
+  rather than ORing it in, `ret` keeps PSW bits 25:24, as TriCore 1.6.1
+  does, and reading PSW no longer clears bit 24, PSW.RM's low bit. SmallWorld's Nix build patches Unicorn
   (`nix/patches/unicorn-tricore-161-context-fields.patch`).
+- `GhidraEmulator` on TriCore saves and restores the upper context on `call`
+  and `ret` as the manual says, with SmallWorld's own `saveCallerState` and
+  `restoreCallerState` in place of Ghidra's. Ghidra's set only PCXI's link,
+  leaving its PCPN, PIE and UL fields stale, restored all of PSW, and took
+  none of the context traps; the free-list underflow and depletion, context
+  underflow and context type traps now raise `EmulationExecExceptionFailure`,
+  as on angr.
 - `GhidraSymbolicEmulator` no longer treats a p-code `STORE` into the
   register space as a memory write, which reported it as an unmapped write or
   ran memory hooks on it.

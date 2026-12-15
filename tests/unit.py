@@ -6870,47 +6870,90 @@ class TriCoreLanguagePatchTests(unittest.TestCase):
         self.assertIn("unpatched", logs.output[0])
 
 
-class TriCoreUnicornContextFieldTests(unittest.TestCase):
-    """Unicorn puts PCXI's and ICR's context fields where TriCore 1.6.1 has
-    them, with nix/patches/unicorn-tricore-161-context-fields.patch; its
-    QEMU kept TriCore 1.3's positions."""
+class TriCoreCallContextTests(unittest.TestCase):
+    """`call` and `ret` save and restore the upper context as the manual
+    says, with PCXI's fields where TriCore 1.6.1 has them: on Ghidra through
+    SmallWorld's own `saveCallerState` and `restoreCallerState`, which
+    replace Ghidra's, and on Unicorn with
+    nix/patches/unicorn-tricore-161-context-fields.patch."""
 
     run_code = TriCoreUseropTests.run_code
+    each_emulator = TriCoreUseropTests.each_emulator
     platform = TriCoreUseropTests.platform
+    EMULATORS = TriCoreUseropTests.EMULATORS
+    SLEIGH = TriCoreLanguagePatchTests.SLEIGH
     RAM = TriCoreUseropTests.RAM
     CSA = TriCoreLanguagePatchTests.CSA
     csa = TriCoreLanguagePatchTests.csa
 
-    def test_call_saves_icr_in_pcxi(self):
+    def test_call(self):
         # call +4; nop; nop
-        emu = self.run_code(
-            emulators.UnicornEmulator,
-            "5c02" "0000" "0000",
-            ram=self.csa([self.CSA + 1]),
-            pcxi=0,
-            fcx=self.CSA,
-            lcx=self.CSA + 3,
-            icr=0x8005,
-        )
-        # CCPN in bits 29:22, PIE in 21 and UL in 20
-        self.assertEqual(emu.read_register("pcxi"), 0x01700180)
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(
+                emulator_class,
+                "5c02" "0000" "0000",
+                ram=self.csa([self.CSA + 1]),
+                pcxi=0x123,
+                fcx=self.CSA,
+                lcx=self.CSA + 3,
+                icr=0x8005,
+                d8=0x88,
+            )
+            # CCPN in bits 29:22, PIE in 21 and UL in 20
+            self.assertEqual(emu.read_register("pcxi"), 0x01700180)
+            self.assertEqual(emu.read_register("fcx"), self.CSA + 1)
+            # The block holds the old PCXI, and D8 in its fifth word.
+            self.assertEqual(emu.read_memory(self.RAM, 4), self.csa([0x123]))
+            self.assertEqual(emu.read_memory(self.RAM + 16, 4), self.csa([0x88]))
 
-    def test_ret_takes_ul_from_bit_20(self):
-        # ret, from the upper context that PCXI names, marked as one in bit
-        # 20, with call depth counting off so that it doesn't underflow
-        saved = [0, 0xB00, 0x7000, 0x4002] + [0] * 12
-        emu = self.run_code(
-            emulators.UnicornEmulator,
-            "0090",
-            ram=self.csa(saved),
-            pcxi=(1 << 20) | self.CSA,
-            fcx=self.CSA + 1,
-            a11=0x4002,
-            psw=0xB00,
-        )
-        self.assertEqual(emu.read_register("pcxi"), 0)
-        self.assertEqual(emu.read_register("fcx"), self.CSA)
-        self.assertEqual(emu.read_register("a10"), 0x7000)
+    def test_ret(self):
+        # ret, from the upper context that PCXI names, with call depth
+        # counting off so that it doesn't underflow. PSW bits 25:24 stay.
+        saved = [0x456, 0xB00, 0x7000, 0x4002] + [0] * 12
+        for emulator_class in self.each_emulator():
+            emu = self.run_code(
+                emulator_class,
+                "0090",
+                ram=self.csa(saved),
+                pcxi=(1 << 20) | self.CSA,
+                fcx=self.CSA + 1,
+                a11=0x4002,
+                psw=0x03000B00,
+            )
+            self.assertEqual(emu.read_register("pcxi"), 0x456)
+            self.assertEqual(emu.read_register("fcx"), self.CSA)
+            self.assertEqual(emu.read_register("a10"), 0x7000)
+            self.assertEqual(emu.read_register("psw"), 0x03000B00)
+            self.assertEqual(emu.read_memory(self.RAM, 4), self.csa([self.CSA + 1]))
+
+    def test_context_traps_raise(self):
+        # Unicorn takes the traps through BTV, which this doesn't set up.
+        ram = self.csa([self.CSA + 1])
+        for code, registers, message in (
+            ("5c02" "0000" "0000", {"fcx": 0}, "FCX is zero"),
+            (
+                "5c02" "0000" "0000",
+                {"fcx": self.CSA, "lcx": self.CSA},
+                "FCX reached LCX",
+            ),
+            ("0090", {"pcxi": 0, "psw": 0xB00}, "PCXI is zero"),
+            ("0090", {"pcxi": self.CSA, "psw": 0xB00}, "lower context"),
+        ):
+            for emulator_class in self.each_emulator(self.SLEIGH):
+                with self.assertRaisesRegex(
+                    exceptions.EmulationExecExceptionFailure, message
+                ):
+                    self.run_code(emulator_class, code, ram=ram, **registers)
+
+
+class TriCoreUnicornContextFieldTests(unittest.TestCase):
+    """Unicorn's enable and disable use ICR.IE where TriCore 1.6.1 has it,
+    with nix/patches/unicorn-tricore-161-context-fields.patch; its QEMU kept
+    TriCore 1.3's position."""
+
+    run_code = TriCoreUseropTests.run_code
+    platform = TriCoreUseropTests.platform
+    RAM = TriCoreUseropTests.RAM
 
     def test_enable_and_disable_use_bit_15(self):
         for code, icr, expected in (

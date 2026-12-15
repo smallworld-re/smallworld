@@ -133,7 +133,8 @@ def tricore_return_address(emulator: typing.Any, pop: bool = False) -> int:
     by `fcall`, which saves only A11, to the stack.
 
     Unlike `ret`, this does not check PCXI's UL bit, which says the block
-    holds an upper context: Ghidra's `call` leaves it clear. The `call` that
+    holds an upper context: a Unicorn without SmallWorld's patch keeps it
+    where TriCore 1.3 has it, in bit 22 rather than 20. The `call` that
     reached the function always saves an upper context, so only a harness
     that starts at the function, or a model that changes PCXI, can make the
     block a lower one; that block is then restored as if it were upper.
