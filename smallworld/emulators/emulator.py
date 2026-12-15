@@ -755,6 +755,8 @@ class MemoryReadHookable(metaclass=abc.ABCMeta):
 
         If the hook chooses to override the data being read,
         it must return data of the same size as the original read.
+        Some emulators also leave that data in memory; see
+        :ref:`read-hook substitution <read-hook-substitution>`.
 
         Arguments:
             start: The start address of the memory range to hook.
@@ -837,6 +839,10 @@ class MemoryReadHookable(metaclass=abc.ABCMeta):
         function: typing.Callable[[Emulator, int, int, bytes], typing.Optional[bytes]],
     ) -> None:
         """Hook all memory reads, handling concrete values
+
+        Data the hook returns replaces what the program reads, as with
+        :meth:`hook_memory_read`; some emulators also leave it in memory, see
+        :ref:`read-hook substitution <read-hook-substitution>`.
 
         Arguments:
             function: The function to execute when the memory region is read.
