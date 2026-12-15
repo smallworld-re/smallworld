@@ -38,9 +38,18 @@ origname = filename.replace(".core", "")
 with open(origname, "rb") as f:
     orig = smallworld.state.memory.code.Executable.from_elf(f, platform=platform)
 
-# The core file reserves space before the true load address for its metadata.
-code_offset = (cpu.pc.get() - code.address) & 0xFFFFFFFFFFFFF000
-code[code_offset] = orig[0x0]
+# Copy the original binary's executable segments, which the core leaves out.
+# The core file reserves space before the true load address for its metadata,
+# so the program sits some whole pages above `orig`. pc is in the program's
+# code, within a page of its start, which says how many.
+code_segments = [
+    (orig.address + offset, segment)
+    for offset, segment in sorted(orig.items())
+    if orig.bounds.contains_value(orig.address + offset)
+]
+load_offset = (cpu.pc.get() - code_segments[0][0]) & ~0xFFF
+for start, segment in code_segments:
+    code.write_bytes(start + load_offset, segment.get_content())
 
 # Replace the instruction bytes at pc with a nop
 nop = b"\x00\x00\x00\x00"
