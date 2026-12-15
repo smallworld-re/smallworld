@@ -9,9 +9,9 @@ import pypcode
 from .... import exceptions
 from ....platforms import Architecture, Byteorder
 from ....platforms.defs.tricore import (
+    TRICORE_CONTEXT_FIRST_LOADED,
     TRICORE_CONTEXT_REGISTERS,
     TRICORE_CONTEXT_TRAPS,
-    TRICORE_CONTEXT_FIRST_LOADED,
     TRICORE_CSA_LINK_MASK,
     TRICORE_INTEGER_ARGUMENT_REGISTERS,
     TRICORE_LOWER_CONTEXT,
