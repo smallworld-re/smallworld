@@ -6874,8 +6874,9 @@ class TriCoreCallContextTests(unittest.TestCase):
     """`call` and `ret` save and restore the upper context as the manual
     says, with PCXI's fields where TriCore 1.6.1 has them: on Ghidra through
     SmallWorld's own `saveCallerState` and `restoreCallerState`, which
-    replace Ghidra's, and on Unicorn with
-    nix/patches/unicorn-tricore-161-context-fields.patch."""
+    replace Ghidra's, on Unicorn with
+    nix/patches/unicorn-tricore-161-context-fields.patch, and on PANDA with
+    nix/patches/panda-qemu-tricore-161-field-setter.patch."""
 
     run_code = TriCoreUseropTests.run_code
     each_emulator = TriCoreUseropTests.each_emulator
@@ -6905,6 +6906,38 @@ class TriCoreCallContextTests(unittest.TestCase):
             # The block holds the old PCXI, and D8 in its fifth word.
             self.assertEqual(emu.read_memory(self.RAM, 4), self.csa([0x123]))
             self.assertEqual(emu.read_memory(self.RAM + 16, 4), self.csa([0x88]))
+
+    PANDA_CALL_SCRIPT = """
+import unit
+from smallworld import emulators
+
+tests = unit.TriCoreCallContextTests()
+emu = tests.run_code(
+    emulators.PandaEmulator,
+    "5c02" "0000" "0000",
+    ram=tests.csa([tests.CSA + 1]),
+    pcxi=0x123,
+    fcx=tests.CSA,
+    lcx=tests.CSA + 3,
+    icr=0x8005,
+)
+print(hex(emu.read_register("pcxi")), flush=True)
+"""
+
+    def test_call_on_panda(self):
+        # PANDA's QEMU also wrote TriCore 1.3's fields over PCPN, without
+        # nix/patches/panda-qemu-tricore-161-field-setter.patch. A separate
+        # process, since one process can't run two PANDAs.
+        cwd = os.path.abspath(os.path.dirname(__file__))
+        result = subprocess.run(
+            wrap_python_command(["python3", "-c", self.PANDA_CALL_SCRIPT]),
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=300,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertEqual(result.stdout.split()[-1], b"0x1700180")
 
     def test_ret(self):
         # ret, from the upper context that PCXI names, with call depth

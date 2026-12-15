@@ -66,8 +66,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `call`, `ret`, `rfe`, `rfm`, `svlcx`, `svucx`, `rslcx`, `bisr`, trap entry,
   `enable`, `disable` and `restore`; and `bisr` sets ICR.CCPN to its operand,
   rather than ORing it in, `ret` keeps PSW bits 25:24, as TriCore 1.6.1
-  does, and reading PSW no longer clears bit 24, PSW.RM's low bit. SmallWorld's Nix build patches Unicorn
+  does, and reading PSW no longer clears bit 24, PSW.RM's low bit.
+  SmallWorld's Nix build patches Unicorn
   (`nix/patches/unicorn-tricore-161-context-fields.patch`).
+- `PandaEmulator` on TriCore saves PCXI.PCPN intact. PANDA's QEMU wrote
+  PCXI's PIE and UL fields and PCPN, and ICR's IE bit, at TriCore 1.3's
+  positions as well as at TriCore 1.6.1's, so `call`, `bisr`, `svlcx` and
+  trap entry saved a corrupt priority that `rfe` and `rslcx` then restored
+  into ICR.CCPN. SmallWorld's Nix build patches PANDA's QEMU
+  (`nix/patches/panda-qemu-tricore-161-field-setter.patch`).
 - `GhidraEmulator` on TriCore saves and restores the upper context on `call`
   and `ret` as the manual says, with SmallWorld's own `saveCallerState` and
   `restoreCallerState` in place of Ghidra's. Ghidra's set only PCXI's link,
