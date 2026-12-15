@@ -12,10 +12,12 @@ applied:
 - FMUL, FMULS and FMULSU are unimplemented (they call the `todo` userop), and
   decode their operands from the wrong bits: the hardware takes them from
   r16-r23, as MULSU does.
-- CPSE, SBRC, SBRS, SBIC and SBIS set SKIP, which the instruction after
-  them checks, and nothing clears it: once set, that instruction is skipped
-  every time a branch reaches it too.  The hardware skips it only straight
-  after the skip instruction, so the check now clears SKIP.
+- CPSE, SBRC, SBRS, SBIC and SBIS set SKIP, and the instruction after them
+  checks it and skips itself, so an emulator reaches the skipped instruction
+  - its exit points and hooks fire there - although the hardware never does.
+  Nothing clears SKIP either: once set, that instruction is skipped every
+  time a branch reaches it too.  They now branch past the next instruction
+  to inst_next2, as the hardware does, and SKIP is gone.
 - ADC computes V from the carry it produces rather than the carry in, and
   ADIW from its sum rather than its operand, so V and S, which BRLT, BRGE,
   BRVS and BRVC test, are wrong after them.
@@ -33,7 +35,27 @@ applied:
 
 --- a/Ghidra/Processors/Atmel/data/languages/avr8.sinc
 +++ b/Ghidra/Processors/Atmel/data/languages/avr8.sinc
-@@ -340,30 +340,43 @@
+@@ -81,7 +81,7 @@
+ define register offset=0x42 size=$(PCBYTESIZE) [ PC ];
+ 
+ define register offset=0x80 size=1 [
+-	Cflg Zflg Nflg Vflg Sflg Hflg Tflg Iflg SKIP
++	Cflg Zflg Nflg Vflg Sflg Hflg Tflg Iflg
+ ];
+ 
+ #####################################
+@@ -130,9 +130,8 @@
+ define register offset=0x90 size=4   contextreg;
+ 
+ define context contextreg
+-	useSkipCond = (0,0) noflow # =1 skip instruction if SKIP register is true
+ 		# transient context
+-	phase       = (1,1) # =0 check for useSkipCond, =1 parse instruction
++	phase       = (1,1) # =0 prefix, =1 parse instruction
+ ;
+ 
+ ## Following 8051 example rather than define bitrange 
+@@ -340,30 +339,43 @@
  #
  # The processor is post-decremented, and because of the way the compiler
  # manipulates the stack pointer it's important to get this correct.
@@ -86,7 +108,7 @@ applied:
  }
  
  @endif
-@@ -391,8 +404,19 @@
+@@ -391,8 +403,19 @@
  	setSflag();
  }
  
@@ -106,7 +128,7 @@ applied:
  	$(Vflag) = sborrow(pre,sub);
  	$(Cflag) = (pre < sub);
  	setResultFlags(x);
-@@ -405,6 +429,7 @@
+@@ -405,6 +428,7 @@
  	local subCarry = sub + $(Cflag);
  	local x = pre - subCarry;
  	local oldZflag = $(Zflag);
@@ -114,22 +136,23 @@ applied:
  	$(Vflag) = sborrow(pre,sub) ^^ sborrow(partial, $(Cflag));
  	$(Cflag) = (pre < sub) || (partial < $(Cflag));
  	setResultFlags(x);
-@@ -439,8 +464,13 @@
- # This next line is a NOP except for the phase, which is never really checked.
- # A better fix may be to use -l, and ensure phase=1 is checked on the base constructors.
- :^instruction                    is phase=0 & useSkipCond=0 & instruction [ phase=1; ] { build instruction; }
-+# The flag a skip instruction sets applies only to the instruction straight
-+# after it, so the check clears it: reached again by a branch, the
-+# instruction runs.
- :^instruction                    is phase=0 & useSkipCond=1 & instruction [ phase=1; ] {
--	if (SKIP) goto inst_next;
-+	local skip:1 = SKIP;
-+	SKIP = 0;
-+	if (skip) goto inst_next;
- 	build instruction;
+@@ -435,14 +459,9 @@
+ 	SREG = val;
  }
  
-@@ -560,15 +590,19 @@
+-# Handle possible skip instruction
+ # This next line is a NOP except for the phase, which is never really checked.
+ # A better fix may be to use -l, and ensure phase=1 is checked on the base constructors.
+-:^instruction                    is phase=0 & useSkipCond=0 & instruction [ phase=1; ] { build instruction; }
+-:^instruction                    is phase=0 & useSkipCond=1 & instruction [ phase=1; ] {
+-	if (SKIP) goto inst_next;
+-	build instruction;
+-}
++:^instruction                    is phase=0 & instruction [ phase=1; ] { build instruction; }
+ 
+ # K8 is immediate for Rd,K8 forms
+ K8: val  is op0to3 & op8to11 [ val = (op8to11 << 4) | op0to3; ] { tmp:1 = val; export tmp; }
+@@ -560,15 +579,19 @@
  @endif
  # Rd,Rr
  :adc RdFull,RrFull               is phase=1 & ophi6=0x7 & RdFull & RrFull {
@@ -152,7 +175,7 @@ applied:
  	$(Cflag) = carry(RdFull,RrFull);
  	$(Vflag) = scarry(RdFull,RrFull);
  	setResultFlags(res);
-@@ -579,7 +613,7 @@
+@@ -579,7 +602,7 @@
  	local pre = Rdw2;
  	Rdw2 = Rdw2 + zext(K6);
  	$(Cflag) = carry(pre,zext(K6));
@@ -161,7 +184,7 @@ applied:
  	setResultFlags(Rdw2);
  }
  # and Rd,Rr
-@@ -689,6 +723,7 @@
+@@ -689,6 +712,7 @@
  }
  :cp RdFull,RrFull                is phase=1 & ophi6=0x05 & RdFull & RrFull {
  	local x = RdFull - RrFull;
@@ -169,7 +192,18 @@ applied:
  	$(Cflag) = (RdFull < RrFull);
  	$(Vflag) = sborrow(RdFull,RrFull);
  	setResultFlags(x);
-@@ -769,20 +804,17 @@
+@@ -723,8 +747,8 @@
+ 
+ @endif
+ 
+-:cpse RdFull,RrFull              is phase=1 & ophi6=0x4 & RdFull & RrFull [ useSkipCond=1; globalset(inst_next,useSkipCond); ] {
+-	SKIP = (RdFull == RrFull);
++:cpse RdFull,RrFull              is phase=1 & ophi6=0x4 & RdFull & RrFull {
++	if (RdFull == RrFull) goto inst_next2;
+ }
+ 
+ :dec RdFull                      is phase=1 & ophi7=0x4a & oplow4=0xa & RdFull {
+@@ -769,20 +793,17 @@
  @if PCBYTESIZE == "3"
  :elpm                            is phase=1 & ophi16=0x95d8 {
  	ptr:3 = zext(Z) | (zext(RAMPZ) << 16);
@@ -190,7 +224,7 @@ applied:
  	RdFull = *[codebyte]:1 ptr;
  	ptr = ptr + 1;
  	Z = ptr:2;
-@@ -798,9 +830,28 @@
+@@ -798,9 +819,28 @@
  }
  
  # Manual uses fmul.  I prefer fracmul to distinguish from floating point
@@ -222,7 +256,7 @@ applied:
  
  :icall                           is phase=1 & ophi16=0x9509 {
  	ptr:$(PCBYTESIZE) = inst_next >> 1;
-@@ -927,23 +978,21 @@
+@@ -927,23 +967,21 @@
  @endif
  
  # lpm R0
@@ -250,7 +284,7 @@ applied:
    Z = Z + 1;
  }
  
-@@ -982,6 +1031,9 @@
+@@ -982,6 +1020,9 @@
  }
  :neg RdFull                      is phase=1 & ophi7=0x4a & oplow4=1 & RdFull {
  	RdFull = -RdFull;
@@ -260,7 +294,39 @@ applied:
  	$(Vflag) = (RdFull == 0x80);
  	$(Cflag) = (RdFull != 0);
  	setResultFlags(RdFull);
-@@ -1121,20 +1173,17 @@
+@@ -1084,11 +1125,11 @@
+ 	Aio5 = Aio5 | (1 << oplow3);
+ }
+ 
+-:sbic Aio5,oplow3                is phase=1 & ophi8=0x99 & Aio5 & oplow3 [ useSkipCond=1; globalset(inst_next,useSkipCond); ] {
+-	SKIP = ((Aio5 & (1 << oplow3)) == 0);
++:sbic Aio5,oplow3                is phase=1 & ophi8=0x99 & Aio5 & oplow3 {
++	if ((Aio5 & (1 << oplow3)) == 0) goto inst_next2;
+ }
+-:sbis Aio5,oplow3                is phase=1 & ophi8=0x9b & Aio5 & oplow3 [ useSkipCond=1; globalset(inst_next,useSkipCond); ] {
+-	SKIP = ((Aio5 & (1 << oplow3)) != 0);
++:sbis Aio5,oplow3                is phase=1 & ophi8=0x9b & Aio5 & oplow3 {
++	if ((Aio5 & (1 << oplow3)) != 0) goto inst_next2;
+ }
+ 
+ :sbiw Rdw2,K6                    is phase=1 & ophi8=0x97 & Rdw2 & K6 {
+@@ -1100,11 +1141,11 @@
+ }
+ # sbr is an alias for ori
+ 
+-:sbrc RdFull,oplow3              is phase=1 & ophi7=0x7e & opbit3=0 & RdFull & oplow3 [ useSkipCond=1; globalset(inst_next,useSkipCond); ] {
+-	SKIP = ((RdFull & (1 << oplow3)) == 0);
++:sbrc RdFull,oplow3              is phase=1 & ophi7=0x7e & opbit3=0 & RdFull & oplow3 {
++	if ((RdFull & (1 << oplow3)) == 0) goto inst_next2;
+ }
+-:sbrs RdFull,oplow3              is phase=1 & ophi7=0x7f & opbit3=0 & RdFull & oplow3 [ useSkipCond=1; globalset(inst_next,useSkipCond); ] {
+-	SKIP = ((RdFull & (1 << oplow3)) != 0);
++:sbrs RdFull,oplow3              is phase=1 & ophi7=0x7f & opbit3=0 & RdFull & oplow3 {
++	if ((RdFull & (1 << oplow3)) != 0) goto inst_next2;
+ }
+ 
+ # More flag setting sec, seh, sei, sen, ses, set, sev, sez
+@@ -1121,20 +1162,17 @@
  
  define pcodeop store_program_mem; # make this stand out.
  

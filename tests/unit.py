@@ -18238,10 +18238,10 @@ class AVR8Tests(unittest.TestCase):
             emu.write_register_label("cpsr", "psr")
 
     def test_angr_skip_check_left_by_another_emulator(self):
-        # angr's lifter remembers, for every AVR8 emulator in the process,
-        # that the instruction after a skip instruction checks SKIP.  One
-        # emulator runs cpse at 0x6, so another's ldi at 0x8 gets the check
-        # too, with no skip instruction before it.
+        # The language once had the instruction after a skip instruction
+        # check a SKIP flag, marked by context that angr's lifter kept for
+        # every AVR8 emulator in the process: one emulator ran cpse at 0x6,
+        # so another's ldi at 0x8 got the check too.
         nop = b"\x00\x00"
         cpse_r16_r17 = b"\x01\x13"
         ldi_r18_0x42 = b"\x22\xe4"
@@ -18254,6 +18254,86 @@ class AVR8Tests(unittest.TestCase):
             emu.run()
         self.assertEqual(emu.read_register("pc"), 0xA)
         self.assertEqual(emu.read_register("r18"), 0x42)
+
+    def _skip_emulators(self, code):
+        from smallworld.platforms.defs.avr8 import AVR8_DATA_BASE
+
+        for cls in (emulators.GhidraEmulator, emulators.AngrEmulator):
+            emu = cls(self.platform)
+            emu.map_memory(0, 0x1000)
+            emu.map_memory(AVR8_DATA_BASE + 0x20, 0x200)
+            emu.write_code(0, code)
+            emu.write_memory(AVR8_DATA_BASE + 0x100, b"\x00")
+            for name in ("r9", "r16", "r17", "r18", "r20"):
+                emu.write_register(name, 0)
+            emu.write_register("pc", 0)
+            yield emu
+
+    def test_skipped_instruction_is_never_reached(self):
+        # The hardware goes from a skip instruction straight past the one it
+        # skips, so neither an exit point nor a hook there sees it: ldi r16,
+        # 7; ldi r17, 7; ldi r18, 0; cpse r16, r17; ldi r18, 0x99 (skipped);
+        # mov r9, r18.
+        code = bytes.fromhex("07e017e020e00113" "29e9" "922e")
+        for emu in self._skip_emulators(code):
+            hooked = []
+            emu.add_exit_point(0x8)
+            emu.add_exit_point(len(code))
+            emu.hook_instruction(0x8, lambda e: hooked.append(0x8))
+            emu.run()
+            name = type(emu).__name__
+            self.assertEqual(emu.read_register("pc"), len(code), name)
+            self.assertEqual(hooked, [], name)
+            self.assertEqual(emu.read_register("r9"), 0, name)
+
+    def test_skip_over_a_two_word_instruction(self):
+        # sbrs r16, 0 skips the whole of sts 0x0100, r16 (4 bytes), to
+        # ldi r20, 0x77: ldi r16, 0x5b; sbrs r16, 0; sts 0x0100, r16;
+        # ldi r20, 0x77.
+        from smallworld.platforms.defs.avr8 import AVR8_DATA_BASE
+
+        code = bytes.fromhex("0be500ff" "00930001" "47e7")
+        for emu in self._skip_emulators(code):
+            pcs = []
+            for address in range(0, len(code), 2):
+                emu.hook_instruction(
+                    address, lambda e, address=address: pcs.append(address)
+                )
+            emu.add_exit_point(len(code))
+            emu.run()
+            name = type(emu).__name__
+            self.assertEqual(pcs, [0x0, 0x2, 0x8], name)
+            self.assertEqual(emu.read_memory(AVR8_DATA_BASE + 0x100, 1), b"\x00")
+            self.assertEqual(emu.read_register("r20"), 0x77, name)
+
+    def test_angr_skip_at_the_block_limit(self):
+        # angr lifts a block from at most 400 bytes, and to decode a skip
+        # instruction pypcode must decode the one after it, to know where
+        # the skip goes.  cpse at byte 398 and sts at 400-403 put that
+        # instruction past the bytes; read as zeros, it would be a 2-byte
+        # nop, and the skip would land inside the sts.
+        from smallworld.platforms.defs.avr8 import AVR8_DATA_BASE
+
+        cpse_r16_r16 = bytes.fromhex("0013")
+        code = (
+            bytes.fromhex("0be5")
+            + b"\x00\x00" * 198
+            + cpse_r16_r16
+            + bytes.fromhex("00930001")
+            + bytes.fromhex("47e7")
+        )
+        emu = emulators.AngrEmulator(self.platform)
+        emu.map_memory(0, 0x1000)
+        emu.map_memory(AVR8_DATA_BASE + 0x20, 0x200)
+        emu.write_code(0, code)
+        emu.write_memory(AVR8_DATA_BASE + 0x100, b"\x00")
+        emu.write_register("r20", 0)
+        emu.write_register("pc", 0)
+        emu.add_exit_point(len(code))
+        emu.run()
+        self.assertEqual(emu.read_register("pc"), len(code))
+        self.assertEqual(emu.read_memory(AVR8_DATA_BASE + 0x100, 1), b"\x00")
+        self.assertEqual(emu.read_register("r20"), 0x77)
 
     def test_elf_keeps_eeprom_and_fuses_aside(self):
         # GNU's tools put EEPROM at 0x810000 and fuses at 0x820000, past data

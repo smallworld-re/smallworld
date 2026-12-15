@@ -233,8 +233,12 @@ wrong when emulated, so SmallWorld's Nix environment applies
   little-endian word;
 - ``fmul``, ``fmuls`` and ``fmulsu``, which the stock language leaves
   unimplemented, run;
-- ``cpse``, ``sbrc``, ``sbrs``, ``sbic`` and ``sbis`` skip the next
-  instruction only when it follows them, not again when a branch reaches it;
+- ``cpse``, ``sbrc``, ``sbrs``, ``sbic`` and ``sbis`` branch past the next
+  instruction, one word or two, as the hardware does.  The stock language
+  sets a flag that the next instruction checks to skip itself, so an
+  emulator reaches the skipped instruction - an exit point or hook there
+  fires - and, as nothing clears the flag, skips it again when a branch
+  reaches it later;
 - ``adc`` and ``adiw`` set V, and so S, correctly;
 - the instructions that set H (``add``, ``adc``, ``sub``, ``subi``, ``sbc``,
   ``sbci``, ``cp``, ``cpc``, ``cpi`` and ``neg``) do, which the stock

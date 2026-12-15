@@ -197,8 +197,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `r0`-`r31` as aliases. Program memory is 64 KiB, as the supported cores
   have. `nix/patches/ghidra-avr8.patch` fixes Ghidra's and pypcode's copies of
   the language: the return address's byte order, `fmul`/`fmuls`/`fmulsu`,
-  skip instructions that skipped again when a branch reached the instruction
-  they skipped, V after `adc` and `adiw`, H, which no instruction set,
+  skip instructions, which had the instruction they skip skip itself, so
+  that exit points and hooks there fired and a branch back skipped it again,
+  and now branch past it, V after `adc` and `adiw`, H, which no instruction set,
   `lpm`/`elpm` reading more than the byte at Z, and `spm` storing straight
   to flash at twice Z. Self-programming is not modelled: `spm` leaves flash
   as it is, so bootloaders do not run as on the hardware.

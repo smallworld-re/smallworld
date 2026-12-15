@@ -15,18 +15,18 @@ is, and ``lpm`` reads the one byte at Z.  ``sbi``, ``cbi``, ``sbis`` and
 also checks the skip instructions, ``icall``'s word-addressed target, and what
 ``nix/patches/ghidra-avr8.patch`` fixes: the byte order of the return
 address a call pushes, ``fmul``, ``fmuls`` and ``fmulsu`` with their C and
-Z, a skip that holds only for the instruction straight after the skip
-instruction, V after ``adc`` and ``adiw``, H, ``lpm``'s one-byte read, and
-``spm``, which leaves flash as it is.  Run against an unpatched Ghidra, it
-fails, which makes it the check that the patched language loaded (see
-``nix/ghidra.nix``).
+Z, skips that go straight past the instruction they skip, one word or two,
+which a branch back then runs, V after ``adc`` and ``adiw``, H, ``lpm``'s
+one-byte read, and ``spm``, which leaves flash as it is.  Run against an
+unpatched Ghidra, it fails, which makes it the check that the patched
+language loaded (see ``nix/ghidra.nix``).
 """
 
 from __future__ import annotations
 
 import logging
 import sys
-from typing import Sequence
+from typing import Optional, Sequence
 
 from .common import load_raw_code, make_emulator, split_variant
 from .spec import ScenarioInfo, from_variants, just_run
@@ -138,7 +138,34 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     )
     flash = code.to_bytes()
 
+    # Every instruction run, so that what follows each skip instruction shows
+    # where it went: the hardware never reaches the instruction it skips,
+    # one word or two.  A hook on every word, each knowing its address, as
+    # a hook on all instructions reads the pc of its block on angr.
+    trace = []
+    for address in range(code.address, code.address + code.get_capacity(), 2):
+        emulator.hook_instruction(
+            address, lambda emu, address=address: trace.append(address)
+        )
+
     final_cpu = machine.emulate(emulator).get_cpu()
+
+    def skip_mnemonic(pc: int) -> Optional[str]:
+        offset = pc - code.address
+        word = int.from_bytes(flash[offset : offset + 2], "little")
+        if word & 0xFC00 == 0x1000:
+            return "cpse"
+        if word & 0xFC08 == 0xFC00:
+            return "sbrs" if word & 0x0200 else "sbrc"
+        if word & 0xFD00 == 0x9900:
+            return "sbis" if word & 0x0200 else "sbic"
+        return None
+
+    skips = [
+        (skip_mnemonic(pc), after - pc)
+        for pc, after in zip(trace, trace[1:])
+        if skip_mnemonic(pc)
+    ]
 
     def data(offset: int) -> int:
         return emulator.read_memory(AVR8_DATA_BASE + offset, 1)[0]
@@ -176,6 +203,10 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
             final_cpu.r25r24.get(),
         ),
         "r9 (cpse skips)": (final_cpu.r9.get(), 7),
+        "skips go straight past the skipped instruction": (
+            skips,
+            [("cpse", 4), ("sbrs", 6), ("cpse", 4), ("sbis", 4), ("sbic", 2)],
+        ),
         "data[0x130] (sbrs skips sts)": (data(0x130), 0),
         "r18 (a branch back runs what cpse skipped)": (final_cpu.r18.get(), 2),
         "r11:r10 (fmul)": (final_cpu.r11r10.get(), 0x2000),

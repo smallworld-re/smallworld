@@ -2,6 +2,7 @@ import typing
 
 import angr
 import claripy
+from angr.engines.pcode.lifter import IRSB_MAX_SIZE
 from angr.errors import AngrError
 from angr.utils.constants import DEFAULT_STATEMENT
 
@@ -21,7 +22,7 @@ from ....platforms.defs.avr8 import (
     avr8_register_halves,
     avr8_return_address,
 )
-from .machdef import GhidraMachineDef
+from .machdef import _LIFT_PCODE, GhidraMachineDef
 from .pcode_spaces import FlatSpacesPcodeEngine
 
 # The flat map runs past 64 KiB, to data memory at 0x800000, so angr's
@@ -61,6 +62,37 @@ class AVR8EnginePcode(FlatSpacesPcodeEngine):
     space_units = {"code": _CODE_UNIT}
     register_memory = AVR8_REGISTER_MEMORY
     flat_bits = _FLAT_BITS
+
+    def lift_pcode(self, *args, **kwargs):
+        # A skip instruction branches to inst_next2, so pypcode decodes the
+        # instruction after it too, and fails the whole block - angr makes it
+        # an empty Ijk_NoDecode block - when that instruction runs past the
+        # bytes the block is lifted from.  The skip instruction is then
+        # within their last 4 bytes, so end the block 2 bytes sooner, and
+        # again, until it ends before the skip instruction; the next block
+        # starts at it, with room to decode both.
+        irsb = super().lift_pcode(*args, **kwargs)
+        bound = _LIFT_PCODE.bind(self, *args, **kwargs)
+        insn_bytes = bound.arguments.get("insn_bytes")
+        size = bound.arguments.get("size")
+        if insn_bytes is not None:
+            limit = len(insn_bytes)
+        elif size is None:
+            limit = IRSB_MAX_SIZE
+        else:
+            limit = min(size, IRSB_MAX_SIZE)
+        for _ in range(2):
+            if irsb.size or irsb.jumpkind != "Ijk_NoDecode" or limit <= 2:
+                break
+            limit -= 2
+            if insn_bytes is not None:
+                bound.arguments["insn_bytes"] = insn_bytes[:limit]
+            else:
+                bound.arguments["size"] = limit
+            retry = super().lift_pcode(*bound.args[1:], **bound.kwargs)
+            if retry.size:
+                return retry
+        return irsb
 
     def _indirect_target(self):
         op = self._current_op
@@ -190,16 +222,6 @@ class AVR8MachineDef(GhidraMachineDef):
         # angr sizes memory addresses by the architecture's bit width, which
         # the AVR's 16-bit pointers would make too narrow for the flat map.
         self._angr_arch.bits = _FLAT_BITS
-        # The instruction after a skip instruction checks SKIP, which the
-        # hardware does not have, so start it clear.  angr's lifter keeps
-        # which instructions check it for every AVR8 emulator in the process,
-        # so another emulator's code can leave a check where this one's code
-        # has no skip instruction before it; left unconstrained, SKIP would
-        # fork the state there.
-        self._angr_arch.default_register_values = [
-            *self._angr_arch.default_register_values,
-            ("skip", 0, False, None),
-        ]
 
 
 __all__ = ["AVR8MachineDef"]
