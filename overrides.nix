@@ -46,9 +46,11 @@ let
 in
 setuptoolsOverrides
 // {
-  # angr: tell the linker where to find pyvex's shared library.
+  # angr: tell the linker where to find pyvex's shared library. Use the
+  # pyvex locked in `uv.lock` (the one angr imports at runtime) rather than
+  # nixpkgs' pyvex, whose version and dependency pins drift from ours.
   angr = prev.angr.overrideAttrs (old: {
-    autoPatchelfLibs = [ "${python.pkgs.pyvex}/lib/python3.12/site-packages/pyvex/lib" ];
+    autoPatchelfLibs = [ "${final.pyvex}/lib/python3.12/site-packages/pyvex/lib" ];
   });
 
   # claripy depends on z3-solver, but nixpkgs' z3 package does not install
