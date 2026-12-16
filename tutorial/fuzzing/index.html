@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+
+<html lang="en" data-content_root="../../">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Fuzzing &#8212; SmallWorld 4.0.0 documentation</title>
+    <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=5ecbeea2" />
+    <link rel="stylesheet" type="text/css" href="../../_static/basic.css?v=b08954a9" />
+    <link rel="stylesheet" type="text/css" href="../../_static/alabaster.css?v=27fed22d" />
+    <script src="../../_static/documentation_options.js?v=3304f9e4"></script>
+    <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <link rel="author" title="About these documents" href="../../about.html" />
+    <link rel="index" title="Index" href="../../genindex.html" />
+    <link rel="search" title="Search" href="../../search.html" />
+    <link rel="next" title="Reference" href="../../reference/index.html" />
+    <link rel="prev" title="Colorizer Analysis Tutorial" href="../analyses/colorizer.html" />
+   
+  <link rel="stylesheet" href="../../_static/custom.css" type="text/css" />
+  
+
+  
+  
+
+  </head><body>
+  
+
+    <div class="document">
+      <div class="documentwrapper">
+        <div class="bodywrapper">
+          
+
+          <div class="body" role="main">
+            
+  <section id="fuzzing">
+<span id="id1"></span><h1>Fuzzing<a class="headerlink" href="#fuzzing" title="Link to this heading">¶</a></h1>
+<section id="introduction">
+<h2>Introduction<a class="headerlink" href="#introduction" title="Link to this heading">¶</a></h2>
+<p>In this tutorial you will be guided through building a simple fuzzing harness
+and fuzzing it with <a class="reference external" href="https://aflplus.plus/">AFL++</a>. It assumes you are already familiar with building
+a SmallWorld harness and with <a class="reference external" href="https://aflplus.plus/">AFL++</a>. For this tutorial we will be using a
+very simple 32-bit ARM (armv5t) binary that reads four bytes (which we’re going
+to pretend is a size) and exits if they are 11 or less, then reads the next
+four bytes and compares them one-by-one to the values 98, 97, 100, and 33
+exiting if they are not equal. If it makes it through all of the compares it
+crashes by writing to an unmapped address.</p>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>    .text
+vuln:
+    ldr     r1, [r0]
+    cmp     r1, #11
+    bls     .L3
+    ldrb    r1, [r0, #4]
+    cmp     r1, #98
+    beq     .L2
+.L1:
+    mov     r0, #0
+    b       .L4
+.L2:
+    ldrb    r1, [r0, #5]
+    cmp     r1, #97
+    bne     .L1
+    ldrb    r1, [r0, #6]
+    cmp     r1, #100
+    bne     .L1
+    ldrb    r1, [r0, #7]
+    cmp     r1, #33
+    bne     .L1
+    ldrb    r1, [r0, #8]
+    ldr     r2, =0x12345678
+    str     r1, [r2]
+.L3:
+    mov     r0, #-1
+.L4:
+    nop 
+    .ltorg
+</pre></div>
+</div>
+<p>The source for this example is in the SmallWorld repo in <code class="docutils literal notranslate"><span class="pre">docs/tutorial/fuzzing</span></code> as
+<code class="docutils literal notranslate"><span class="pre">fuzz.armv5t.s</span></code> and <code class="docutils literal notranslate"><span class="pre">fuzz.armv5t.bin</span></code> (a copy of
+<code class="docutils literal notranslate"><span class="pre">tests/fuzz/fuzz.armv5t.bin</span></code>).</p>
+</section>
+<section id="building-our-harness">
+<h2>Building Our Harness<a class="headerlink" href="#building-our-harness" title="Link to this heading">¶</a></h2>
+<p>The complete standalone Unicorn harness can be found in the SmallWorld repo in
+<code class="docutils literal notranslate"><span class="pre">docs/tutorial/fuzzing/unicorn_fuzz.py</span></code>. We’ll walk through it in four pieces. First we
+initialise the platform, machine, CPU, and load the raw code at <code class="docutils literal notranslate"><span class="pre">0x1000</span></code>:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="c1"># armv5t = 32-bit ARM, little-endian, V5T baseline.</span>
+<span class="n">platform</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">platforms</span><span class="o">.</span><span class="n">Platform</span><span class="p">(</span>
+    <span class="n">smallworld</span><span class="o">.</span><span class="n">platforms</span><span class="o">.</span><span class="n">Architecture</span><span class="o">.</span><span class="n">ARM_V5T</span><span class="p">,</span>
+    <span class="n">smallworld</span><span class="o">.</span><span class="n">platforms</span><span class="o">.</span><span class="n">Byteorder</span><span class="o">.</span><span class="n">LITTLE</span><span class="p">,</span>
+<span class="p">)</span>
+
+<span class="n">machine</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">Machine</span><span class="p">()</span>
+<span class="n">cpu</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">cpus</span><span class="o">.</span><span class="n">CPU</span><span class="o">.</span><span class="n">for_platform</span><span class="p">(</span><span class="n">platform</span><span class="p">)</span>
+
+<span class="c1"># Load the raw fuzz target at 0x1000.</span>
+<span class="n">code</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">memory</span><span class="o">.</span><span class="n">code</span><span class="o">.</span><span class="n">Executable</span><span class="o">.</span><span class="n">from_filepath</span><span class="p">(</span>
+    <span class="s2">"fuzz.armv5t.bin"</span><span class="p">,</span> <span class="n">address</span><span class="o">=</span><span class="mh">0x1000</span>
+<span class="p">)</span>
+</pre></div>
+</div>
+<p>Next we need somewhere for our input to live. We use a bump-allocated heap and
+seed it with an example 12-byte input (the four-byte little-endian size
+followed by <code class="docutils literal notranslate"><span class="pre">&quot;goodgoodgood&quot;</span></code>):</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="c1"># Heap holds the 4-byte size field followed by the input buffer that vuln() reads.</span>
+<span class="n">HEAP_BASE</span> <span class="o">=</span> <span class="mh">0x2000</span>
+<span class="n">HEAP_SIZE</span> <span class="o">=</span> <span class="mh">0x4000</span>
+<span class="n">heap</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">memory</span><span class="o">.</span><span class="n">heap</span><span class="o">.</span><span class="n">BumpAllocator</span><span class="p">(</span><span class="n">HEAP_BASE</span><span class="p">,</span> <span class="n">HEAP_SIZE</span><span class="p">)</span>
+
+<span class="n">seed</span> <span class="o">=</span> <span class="sa">b</span><span class="s2">"goodgoodgood"</span>
+<span class="n">size_addr</span> <span class="o">=</span> <span class="n">heap</span><span class="o">.</span><span class="n">allocate_integer</span><span class="p">(</span>
+    <span class="nb">len</span><span class="p">(</span><span class="n">seed</span><span class="p">),</span> <span class="mi">4</span><span class="p">,</span> <span class="s2">"user input size"</span><span class="p">,</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">platforms</span><span class="o">.</span><span class="n">Byteorder</span><span class="o">.</span><span class="n">LITTLE</span>
+<span class="p">)</span>
+<span class="n">heap</span><span class="o">.</span><span class="n">allocate_bytes</span><span class="p">(</span><span class="n">seed</span><span class="p">,</span> <span class="s2">"user input"</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>Then we set the program counter to the entry of <code class="docutils literal notranslate"><span class="pre">vuln()</span></code> at <code class="docutils literal notranslate"><span class="pre">0x1000</span></code> and
+point <code class="docutils literal notranslate"><span class="pre">r0</span></code> at the start of the heap-allocated buffer, then add everything to
+the machine:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="c1"># vuln() lives at 0x1000; r0 holds the buffer pointer.</span>
+<span class="n">cpu</span><span class="o">.</span><span class="n">pc</span><span class="o">.</span><span class="n">set_content</span><span class="p">(</span><span class="mh">0x1000</span><span class="p">)</span>
+<span class="n">cpu</span><span class="o">.</span><span class="n">r0</span><span class="o">.</span><span class="n">set_content</span><span class="p">(</span><span class="n">size_addr</span><span class="p">)</span>
+
+<span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">heap</span><span class="p">)</span>
+<span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">cpu</span><span class="p">)</span>
+<span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">code</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>Now for the part where most of the work happens. <a class="reference external" href="https://aflplus.plus/">AFL++</a> is going to generate
+an input and hand it to our harness. However, that input is just a series of
+bytes — we have to apply it to the machine ourselves. We do that with a
+callback that loosely follows the shape <a class="reference external" href="https://aflplus.plus/">AFL++</a> uses for <a class="reference external" href="https://github.com/AFLplusplus/AFLplusplus/blob/stable/unicorn_mode/README.md">Unicorn mode</a>,
+unified across SmallWorld’s two fuzzing backends:
+<code class="docutils literal notranslate"><span class="pre">(emulator,</span> <span class="pre">input_bytes,</span> <span class="pre">persistent_round,</span> <span class="pre">data)</span></code>. <code class="docutils literal notranslate"><span class="pre">emulator</span></code> is the
+SmallWorld emulator instance — call methods like
+<code class="docutils literal notranslate"><span class="pre">emulator.write_memory_content(addr,</span> <span class="pre">bytes)</span></code> to apply the input.
+<code class="docutils literal notranslate"><span class="pre">input_bytes</span></code> is the input <a class="reference external" href="https://aflplus.plus/">AFL++</a> generated as a Python <code class="docutils literal notranslate"><span class="pre">bytes</span></code>. Return
+<code class="docutils literal notranslate"><span class="pre">False</span></code> to skip an input that won’t work for your case, or <code class="docutils literal notranslate"><span class="pre">None</span></code> to let
+<a class="reference external" href="https://aflplus.plus/">AFL++</a> continue. Finally we build the emulator, install an exit point at the
+<code class="docutils literal notranslate"><span class="pre">nop</span></code> at the end of <code class="docutils literal notranslate"><span class="pre">vuln()</span></code>, and hand control to <code class="docutils literal notranslate"><span class="pre">machine.fuzz_with_file</span></code>:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">input_callback</span><span class="p">(</span><span class="n">emulator</span><span class="p">,</span> <span class="n">input_bytes</span><span class="p">,</span> <span class="n">persistent_round</span><span class="p">,</span> <span class="n">data</span><span class="p">):</span>
+    <span class="c1"># AFL++ contract: return False to skip this input, None to continue.</span>
+    <span class="c1"># ``emulator`` is the SmallWorld emulator instance — the same callback</span>
+    <span class="c1"># works against the Styx backend (see ``styx_fuzz.py``).</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">input_bytes</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mh">0x1000</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">False</span>
+    <span class="n">emulator</span><span class="o">.</span><span class="n">write_memory_content</span><span class="p">(</span><span class="n">size_addr</span><span class="p">,</span> <span class="nb">bytes</span><span class="p">(</span><span class="n">input_bytes</span><span class="p">))</span>
+    <span class="k">return</span> <span class="kc">None</span>
+
+
+<span class="n">emulator</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">emulators</span><span class="o">.</span><span class="n">UnicornEmulator</span><span class="p">(</span><span class="n">platform</span><span class="p">)</span>
+<span class="c1"># 0x1000 + 84 = nop at the end of vuln(); normal exit.</span>
+<span class="n">emulator</span><span class="o">.</span><span class="n">add_exit_point</span><span class="p">(</span><span class="mh">0x1000</span> <span class="o">+</span> <span class="mi">84</span><span class="p">)</span>
+
+<span class="c1"># AFL++ replaces argv[1] with each generated input file via @@.</span>
+<span class="n">input_file</span> <span class="o">=</span> <span class="n">sys</span><span class="o">.</span><span class="n">argv</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">sys</span><span class="o">.</span><span class="n">argv</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span> <span class="k">else</span> <span class="s2">"inputs/good_input"</span>
+<span class="n">machine</span><span class="o">.</span><span class="n">fuzz_with_file</span><span class="p">(</span><span class="n">emulator</span><span class="p">,</span> <span class="n">input_callback</span><span class="p">,</span> <span class="n">input_file</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>That is the whole harness. SmallWorld supports AFL-driven fuzzing on the
+<code class="docutils literal notranslate"><span class="pre">UnicornEmulator</span></code> and the <code class="docutils literal notranslate"><span class="pre">StyxEmulator</span></code> (with a few changes covered below).</p>
+</section>
+<section id="running-with-afl">
+<h2>Running With AFL++<a class="headerlink" href="#running-with-afl" title="Link to this heading">¶</a></h2>
+<dl class="simple">
+<dt>Run the standalone script under <a class="reference external" href="https://aflplus.plus/">AFL++</a> directly. The example below assumes:</dt><dd><ol class="arabic simple">
+<li><p>You have already have AFL++ setup (you can use are nix devshell if you want)</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">cd</span></code>-ed into <code class="docutils literal notranslate"><span class="pre">docs/tutorial/fuzzing</span></code> so the script can find <code class="docutils literal notranslate"><span class="pre">fuzz.armv5t.bin</span></code></p></li>
+</ol>
+</dd>
+<dt>and the <code class="docutils literal notranslate"><span class="pre">inputs/</span></code> seed directory:</dt><dd><ol class="arabic simple" start="3">
+<li><p>Created a folder <code class="docutils literal notranslate"><span class="pre">outputs/</span></code></p></li>
+</ol>
+</dd>
+</dl>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>afl-fuzz<span class="w"> </span>-t<span class="w"> </span><span class="m">10000</span><span class="w"> </span>-U<span class="w"> </span>-m<span class="w"> </span>none<span class="w"> </span>-i<span class="w"> </span>inputs<span class="w"> </span>-o<span class="w"> </span>outputs<span class="w"> </span>--<span class="w"> </span>python3<span class="w"> </span>unicorn_fuzz.py<span class="w"> </span>@@
+</pre></div>
+</div>
+<p>You should see a TUI that looks like this:</p>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>
+           american fuzzy lop ++4.35c {default} (python3) [explore]
+┌─ process timing ────────────────────────────────────┬─ overall results ────┐
+│        run time : 1 days, 20 hrs, 1 min, 46 sec     │  cycles done : 1205  │
+│   last new find : 1 days, 17 hrs, 14 min, 29 sec    │ corpus count : 5     │
+│last saved crash : 0 days, 12 hrs, 54 min, 20 sec    │saved crashes : 1     │
+│ last saved hang : none seen yet                     │  saved hangs : 0     │
+├─ cycle progress ─────────────────────┬─ map coverage┴──────────────────────┤
+│  now processing : 4.1787 (80.0%)     │    map density : 0.01% / 0.02%      │
+│  runs timed out : 0 (0.00%)          │ count coverage : 1.00 bits/tuple    │
+├─ stage progress ─────────────────────┼─ findings in depth ─────────────────┤
+│  now trying : havoc                  │ favored items : 5 (100.00%)         │
+│ stage execs : 33/120 (27.50%)        │  new edges on : 5 (100.00%)         │
+│ total execs : 339k                   │ total crashes : 4 (1 saved)         │
+│  exec speed : 2.15/sec (zzzz...)     │  total tmouts : 0 (0 saved)         │
+├─ fuzzing strategy yields ────────────┴─────────────┬─ item geometry ───────┤
+│   bit flips : 0/0, 0/0, 0/0                        │    levels : 5         │
+│  byte flips : 0/0, 0/0, 0/0                        │   pending : 0         │
+│ arithmetics : 0/0, 0/0, 0/0                        │  pend fav : 0         │
+│  known ints : 0/0, 0/0, 0/0                        │ own finds : 4         │
+│  dictionary : 0/0, 0/0, 0/0, 0/0                   │  imported : 0         │
+│havoc/splice : 5/339k, 0/0                          │ stability : 100.00%   │
+│py/custom/rq : unused, unused, unused, unused       ├───────────────────────┘
+│    trim/eff : 75.00%/18, n/a                       │          [cpu000: 50%]
+└─ strategy: exploit ────────── state: finished... ──┘
+</pre></div>
+</div>
+<p>See the <a class="reference external" href="https://aflplus.plus/">AFL++</a> documentation for a more complete listing of the arguments
+and options.</p>
+</section>
+<section id="breakdown-of-an-input">
+<h2>Breakdown of an Input<a class="headerlink" href="#breakdown-of-an-input" title="Link to this heading">¶</a></h2>
+<p>Now, lets look at an input the crashed our program. Using <code class="docutils literal notranslate"><span class="pre">xxd</span></code> we have the
+following:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span>00000000: ff7f 0000 6261 6421                      ....bad!
+</pre></div>
+</div>
+<p>As you can see, the first four bytes <code class="docutils literal notranslate"><span class="pre">ff7f</span> <span class="pre">0000</span></code> are an integer greater
+than 11. Then we have the bytes <code class="docutils literal notranslate"><span class="pre">0x62</span></code> (98), <code class="docutils literal notranslate"><span class="pre">0x61</span></code> (97), <code class="docutils literal notranslate"><span class="pre">0x64</span></code> (100),
+and <code class="docutils literal notranslate"><span class="pre">0x21</span></code> (33) which spells <code class="docutils literal notranslate"><span class="pre">bad!</span></code> in ASCII. Note that this input
+matches what was required as discussed in the introduction of this tutorial.</p>
+</section>
+<section id="fuzzing-with-the-styx-backend">
+<h2>Fuzzing with the Styx Backend<a class="headerlink" href="#fuzzing-with-the-styx-backend" title="Link to this heading">¶</a></h2>
+<p>SmallWorld can also drive fuzzing through the <a class="reference external" href="https://github.com/styx-emulator/styx-emulator">Styx</a> firmware-emulator
+backend. The full Styx variant lives at
+<code class="docutils literal notranslate"><span class="pre">docs/tutorial/fuzzing/styx_fuzz.py</span></code>. Because <code class="docutils literal notranslate"><span class="pre">machine.fuzz_with_file</span></code>
+dispatches based on the emulator type and the input callback receives the
+SmallWorld <code class="docutils literal notranslate"><span class="pre">emulator</span></code> instance (not a backend-specific handle), the input
+callback is byte-for-byte identical to the Unicorn one. The first change
+is just swapping the emulator class:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">emulator</span><span class="o">.</span><span class="n">hook_memory_write</span><span class="p">(</span><span class="mh">0x10000</span><span class="p">,</span> <span class="mh">0xFFFFFFFF</span><span class="p">,</span> <span class="n">detect_oob_write</span><span class="p">)</span>
+
+
+</pre></div>
+</div>
+<section id="modelling-the-bug-explicitly">
+<h3>Modelling the bug explicitly<a class="headerlink" href="#modelling-the-bug-explicitly" title="Link to this heading">¶</a></h3>
+<p>The Unicorn harness gets crash detection “for free”: writing to <code class="docutils literal notranslate"><span class="pre">0x12345678</span></code>
+hits unmapped memory and Unicorn faults. Styx’s CycloneV target, on the
+other hand, emulates an actual SoC — it pre-maps the full 4 GiB address
+space so every physical address has memory backing it. The binary’s intended
+out-of-bounds write therefore succeeds silently, execution falls through
+to the exit point, and AFL never sees a crash. Therefore bug detection
+has to be modelled explicitly. The Styx harness does that with a
+<code class="docutils literal notranslate"><span class="pre">hook_memory_write</span></code> over the obviously out-of-bounds range:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span>    <span class="c1"># AFL++ contract: return False to skip this input, None to continue.</span>
+    <span class="c1"># ``emulator`` is the SmallWorld emulator instance — the same callback</span>
+    <span class="c1"># works against the Unicorn backend (see ``unicorn_fuzz.py``).</span>
+    <span class="n">bug_triggered</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="kc">False</span>  <span class="c1"># Fresh slate for this iteration.</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">input_bytes</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mh">0x1000</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">False</span>
+    <span class="n">emulator</span><span class="o">.</span><span class="n">write_memory_content</span><span class="p">(</span><span class="n">size_addr</span><span class="p">,</span> <span class="nb">bytes</span><span class="p">(</span><span class="n">input_bytes</span><span class="p">))</span>
+    <span class="k">return</span> <span class="kc">None</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">validate_crash</span><span class="p">(</span><span class="n">_report</span><span class="p">):</span>
+    <span class="c1"># The styxafl bridge invokes this once per iteration (because we pass</span>
+</pre></div>
+</div>
+<p>The hook fires from inside Styx whenever the guest writes to any address at
+or above <code class="docutils literal notranslate"><span class="pre">0x10000</span></code> (well outside our intentional heap at <code class="docutils literal notranslate"><span class="pre">0x2000–0x6000</span></code>
+and code at <code class="docutils literal notranslate"><span class="pre">0x1000–0x105c</span></code>). It just sets a Python flag — the write
+itself still proceeds harmlessly into CycloneV’s DDR3.</p>
+<p>To turn that flag into something AFL records as a crash, the harness clears
+it at the top of each iteration, then supplies a <code class="docutils literal notranslate"><span class="pre">crash_callback</span></code> that
+reports the flag’s state back to the styxafl bridge:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span>    <span class="k">return</span> <span class="n">bug_triggered</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+
+
+<span class="c1"># AFL++ replaces argv[1] with each generated input file via @@.</span>
+<span class="n">input_file</span> <span class="o">=</span> <span class="n">sys</span><span class="o">.</span><span class="n">argv</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">sys</span><span class="o">.</span><span class="n">argv</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span> <span class="k">else</span> <span class="s2">"inputs/good_input"</span>
+<span class="n">machine</span><span class="o">.</span><span class="n">fuzz_with_file</span><span class="p">(</span>
+    <span class="n">emulator</span><span class="p">,</span>
+    <span class="n">input_callback</span><span class="p">,</span>
+    <span class="n">input_file</span><span class="p">,</span>
+    <span class="n">crash_callback</span><span class="o">=</span><span class="n">validate_crash</span><span class="p">,</span>
+    <span class="n">always_validate</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<span class="p">)</span>
+</pre></div>
+</div>
+<p>Passing <code class="docutils literal notranslate"><span class="pre">always_validate=True</span></code> makes the bridge invoke <code class="docutils literal notranslate"><span class="pre">validate_crash</span></code>
+on every iteration (not just when the emulator itself reports a fatal
+exit). When the callback returns <code class="docutils literal notranslate"><span class="pre">True</span></code>, the bridge raises <code class="docutils literal notranslate"><span class="pre">SIGABRT</span></code>
+from the child process so AFL records the input as a crash.</p>
+</section>
+<section id="id2">
+<h3>Running with AFL++<a class="headerlink" href="#id2" title="Link to this heading">¶</a></h3>
+<p>Once the harness is in place, the Styx variant runs under <a class="reference external" href="https://aflplus.plus/">AFL++</a> exactly
+the same way as the Unicorn variant — only the script name changes:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>afl-fuzz<span class="w"> </span>-t<span class="w"> </span><span class="m">10000</span><span class="w"> </span>-U<span class="w"> </span>-m<span class="w"> </span>none<span class="w"> </span>-i<span class="w"> </span>inputs<span class="w"> </span>-o<span class="w"> </span>outputs<span class="w"> </span>--<span class="w"> </span>python3<span class="w"> </span>styx_fuzz.py<span class="w"> </span>@@
+</pre></div>
+</div>
+</section>
+</section>
+<section id="next-steps">
+<h2>Next Steps<a class="headerlink" href="#next-steps" title="Link to this heading">¶</a></h2>
+<p>If you are interested in a more in depth tutorial on using SmallWorld for
+vulnerability research (including fuzzing), then checkout our in depth
+tutorial on using SmallWorld to analyize an RTOS found in the repo under
+<cite>use_cases/rtos_demo</cite>.</p>
+</section>
+</section>
+
+
+          </div>
+          
+        </div>
+      </div>
+      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+        <div class="sphinxsidebarwrapper">
+<h1 class="logo"><a href="../../index.html">SmallWorld</a></h1>
+
+
+
+
+
+
+
+
+
+<search id="searchbox" style="display: none" role="search">
+    <div class="searchformwrapper">
+    <form class="search" action="../../search.html" method="get">
+      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search"/>
+      <input type="submit" value="Go" />
+    </form>
+    </div>
+</search>
+<script>document.getElementById('searchbox').style.display = "block"</script><h3>Navigation</h3>
+<p class="caption" role="heading"><span class="caption-text">Contents:</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="../../getting_started/index.html">Getting Started</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../concepts/index.html">Concepts</a></li>
+<li class="toctree-l1 current"><a class="reference internal" href="../index.html">Tutorials</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="../mapping-memory.html">Mapping Memory</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../program-loading/index.html">Loading Code</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../local-types-and-the-heap.html">Local Types and the Heap</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../modeling-and-hooking/index.html">Modeling and Hooking</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../analyses/index.html">Analyses</a></li>
+<li class="toctree-l2 current"><a class="current reference internal" href="#">Fuzzing</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../reference/index.html">Reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../contributing.html">Contributing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../about.html">About</a></li>
+</ul>
+
+<div class="relations">
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="../../index.html">Documentation overview</a><ul>
+  <li><a href="../index.html">Tutorials</a><ul>
+      <li>Previous: <a href="../analyses/colorizer.html" title="previous chapter">Colorizer Analysis Tutorial</a></li>
+      <li>Next: <a href="../../reference/index.html" title="next chapter">Reference</a></li>
+  </ul></li>
+  </ul></li>
+</ul>
+</div>
+
+
+
+
+
+
+
+
+        </div>
+      </div>
+      <div class="clearer"></div>
+    </div>
+    <div class="footer">
+      &#169;1980, MIT Lincoln Laboratory.
+      
+    </div>
+
+    
+
+    
+  </body>
+</html>

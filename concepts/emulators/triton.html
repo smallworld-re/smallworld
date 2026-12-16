@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+
+<html lang="en" data-content_root="../../">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Triton Backend &#8212; SmallWorld 4.0.0 documentation</title>
+    <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=5ecbeea2" />
+    <link rel="stylesheet" type="text/css" href="../../_static/basic.css?v=b08954a9" />
+    <link rel="stylesheet" type="text/css" href="../../_static/alabaster.css?v=27fed22d" />
+    <script src="../../_static/documentation_options.js?v=3304f9e4"></script>
+    <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <link rel="author" title="About these documents" href="../../about.html" />
+    <link rel="index" title="Index" href="../../genindex.html" />
+    <link rel="search" title="Search" href="../../search.html" />
+    <link rel="next" title="Analyses" href="../analyses/index.html" />
+    <link rel="prev" title="Ghidra Backend" href="ghidra.html" />
+   
+  <link rel="stylesheet" href="../../_static/custom.css" type="text/css" />
+  
+
+  
+  
+
+  </head><body>
+  
+
+    <div class="document">
+      <div class="documentwrapper">
+        <div class="bodywrapper">
+          
+
+          <div class="body" role="main">
+            
+  <section id="triton-backend">
+<span id="triton"></span><h1>Triton Backend<a class="headerlink" href="#triton-backend" title="Link to this heading">¶</a></h1>
+<p>Triton is a dynamic binary analysis framework that offers concrete emulation,
+symbolic execution and taint analysis over a single <code class="docutils literal notranslate"><span class="pre">TritonContext</span></code>.
+SmallWorld exposes it as two emulators: <code class="docutils literal notranslate"><span class="pre">TritonEmulator</span></code> for concrete
+execution and <code class="docutils literal notranslate"><span class="pre">TritonSymbolicEmulator</span></code> for linear symbolic execution.</p>
+<p>Triton models x86, x86-64, ARM32, AArch64 and RISC-V 64, all little-endian.
+Requesting any other platform raises a <code class="docutils literal notranslate"><span class="pre">ConfigurationError</span></code>; use
+<code class="docutils literal notranslate"><span class="pre">UnicornEmulator</span></code> or <code class="docutils literal notranslate"><span class="pre">GhidraEmulator</span></code> for those.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Using either Triton emulator requires the <code class="docutils literal notranslate"><span class="pre">[emu-triton]</span></code> extra, which
+pulls in JonathanSalwan’s Triton (PyPI <code class="docutils literal notranslate"><span class="pre">triton-library</span></code>, import name
+<code class="docutils literal notranslate"><span class="pre">triton</span></code>). This is unrelated to OpenAI’s <code class="docutils literal notranslate"><span class="pre">triton</span></code> GPU compiler.</p>
+</div>
+<div class="admonition caution">
+<p class="admonition-title">Caution</p>
+<p>Triton’s CPU models cover integer and control-flow instructions only. It has
+no floating-point semantics: x87, SSE and AArch64 FP instructions are
+reported as undefined instructions, and Triton’s ARM32 target does not model
+the VFP/NEON registers at all.</p>
+</div>
+<section id="execution-control">
+<h2>Execution Control<a class="headerlink" href="#execution-control" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">TritonEmulator</span></code> supports the standard execution control functions. Triton
+exposes single-instruction stepping rather than run-to-completion, so <code class="docutils literal notranslate"><span class="pre">run()</span></code>
+drives its own fetch/decode/execute loop; <code class="docutils literal notranslate"><span class="pre">step_block()</span></code> runs until the next
+control-flow instruction.</p>
+<p>Because that loop is SmallWorld’s rather than Triton’s, <code class="docutils literal notranslate"><span class="pre">run()</span></code> needs at least
+one exit point or execution bound before it will start, and raises a
+<code class="docutils literal notranslate"><span class="pre">ConfigurationError</span></code> otherwise.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Triton has no semantics for a few valid instructions, which it reports the
+same way it reports an invalid encoding. <code class="docutils literal notranslate"><span class="pre">TritonEmulator</span></code> recognises them
+by mnemonic and gives them their architectural meaning instead of failing:
+<code class="docutils literal notranslate"><span class="pre">hlt</span></code> (and the AArch64/RISC-V wait-for-event instructions) stop execution
+cleanly, and a trap instruction runs its hooks and resumes at the following
+instruction.</p>
+</div>
+</section>
+<section id="exit-points-and-bounds">
+<h2>Exit Points and Bounds<a class="headerlink" href="#exit-points-and-bounds" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">TritonEmulator</span></code> supports exit points and bounds normally.</p>
+</section>
+<section id="accessing-registers">
+<h2>Accessing Registers<a class="headerlink" href="#accessing-registers" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">TritonEmulator</span></code> supports the registers Triton models for each architecture;
+anything else raises <code class="docutils literal notranslate"><span class="pre">UnsupportedRegisterError</span></code>. Notably absent are the x86
+descriptor-table and segment-base registers, and every ARM32 register outside
+Triton’s small core set (r0-r12, sp, r14, pc and the flags).</p>
+<p>Setting labels on registers has no effect on <code class="docutils literal notranslate"><span class="pre">TritonEmulator</span></code>. On
+<code class="docutils literal notranslate"><span class="pre">TritonSymbolicEmulator</span></code> a label makes the register symbolic under that name.</p>
+</section>
+<section id="mapping-memory">
+<h2>Mapping Memory<a class="headerlink" href="#mapping-memory" title="Link to this heading">¶</a></h2>
+<p>Triton’s own memory is flat and lazy: every address is readable, writable and
+executable, and unwritten cells read back as zero. <code class="docutils literal notranslate"><span class="pre">TritonEmulator</span></code> therefore
+keeps SmallWorld’s memory map itself and enforces it, reporting an unmapped
+“read”, “write” or “fetch” as the other backends do. The check is per access
+rather than per page.</p>
+</section>
+<section id="accessing-memory">
+<h2>Accessing Memory<a class="headerlink" href="#accessing-memory" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">TritonEmulator</span></code> supports normal memory accesses. Direct reads and writes
+through the emulator API bypass the memory hooks; hooks fire only for the
+accesses the emulated instructions themselves perform.</p>
+</section>
+<section id="event-handlers">
+<h2>Event Handlers<a class="headerlink" href="#event-handlers" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">TritonEmulator</span></code> supports the following event types:</p>
+<ul class="simple">
+<li><p>Instruction Hooks</p></li>
+<li><p>Function Models</p></li>
+<li><p>Memory Accesses</p></li>
+<li><p>System Calls</p></li>
+<li><p>Interrupts</p></li>
+</ul>
+<p>Syscall hooks read the syscall number from the platform’s Linux ABI register
+(<code class="docutils literal notranslate"><span class="pre">rax</span></code>/<code class="docutils literal notranslate"><span class="pre">eax</span></code> on x86, <code class="docutils literal notranslate"><span class="pre">x8</span></code> on AArch64, <code class="docutils literal notranslate"><span class="pre">r7</span></code> on ARM32, <code class="docutils literal notranslate"><span class="pre">a7</span></code> on RISC-V).
+Where one instruction serves as both a syscall and an interrupt (<code class="docutils literal notranslate"><span class="pre">svc</span></code>,
+<code class="docutils literal notranslate"><span class="pre">ecall</span></code>, <code class="docutils literal notranslate"><span class="pre">int</span> <span class="pre">0x80</span></code>), the syscall hooks get first refusal and the interrupt
+hooks see whatever they do not claim.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Triton implements every ARM32 store as a conditional read-modify-write, so
+it reports a memory <em>read</em> of a plain <code class="docutils literal notranslate"><span class="pre">str</span></code>/<code class="docutils literal notranslate"><span class="pre">stm</span></code>’s own destination.
+<code class="docutils literal notranslate"><span class="pre">TritonEmulator</span></code> suppresses those, since a store-only instruction on a
+load/store architecture never reads memory; the matching write hook still
+fires.</p>
+</div>
+</section>
+<section id="symbolic-execution">
+<h2>Symbolic Execution<a class="headerlink" href="#symbolic-execution" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">TritonSymbolicEmulator</span></code> is a <em>linear</em> symbolic emulator, like
+<code class="docutils literal notranslate"><span class="pre">GhidraSymbolicEmulator</span></code>. Triton is concolic: it maintains concrete and
+symbolic state side by side and follows the one path its concrete state selects.
+<code class="docutils literal notranslate"><span class="pre">enable_branching()</span></code> therefore raises, and <code class="docutils literal notranslate"><span class="pre">get_active_states()</span></code> yields a
+single state.</p>
+<p>Symbolic values cross into SmallWorld’s claripy world through an SMT-LIB2
+string, which keeps Triton’s copy of Z3 and claripy’s copy from ever meeting.
+Constraints are held as claripy and solved with a <code class="docutils literal notranslate"><span class="pre">claripy.Solver</span></code>, seeded
+with both user-supplied constraints and the path predicate Triton accumulates.</p>
+<p>Symbolic memory hooks (<code class="docutils literal notranslate"><span class="pre">hook_memory_read_symbolic</span></code> and
+<code class="docutils literal notranslate"><span class="pre">hook_memory_write_symbolic</span></code>) are not implemented; Triton’s memory callbacks
+carry concrete values only.</p>
+</section>
+<section id="taint-analysis">
+<h2>Taint Analysis<a class="headerlink" href="#taint-analysis" title="Link to this heading">¶</a></h2>
+<p>Triton’s taint engine is exposed through backend-specific methods rather than
+the <code class="docutils literal notranslate"><span class="pre">Emulator</span></code> contract, since no other backend offers it:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">taint_register(name)</span></code> / <code class="docutils literal notranslate"><span class="pre">untaint_register(name)</span></code> / <code class="docutils literal notranslate"><span class="pre">is_register_tainted(name)</span></code></p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">taint_memory(address,</span> <span class="pre">size)</span></code> / <code class="docutils literal notranslate"><span class="pre">untaint_memory(address,</span> <span class="pre">size)</span></code> / <code class="docutils literal notranslate"><span class="pre">is_memory_tainted(address,</span> <span class="pre">size)</span></code></p></li>
+</ul>
+<p>Taint is marked before execution and read back afterwards; Triton unions the
+taint of an instruction’s sources into its destination, and writing a constant
+clears it.</p>
+<div class="admonition caution">
+<p class="admonition-title">Caution</p>
+<p>Taint propagation is only as good as the per-instruction rules in Triton’s
+own semantics. Triton’s RISC-V <code class="docutils literal notranslate"><span class="pre">addi</span></code>, <code class="docutils literal notranslate"><span class="pre">add</span></code>, <code class="docutils literal notranslate"><span class="pre">sub</span></code> and <code class="docutils literal notranslate"><span class="pre">slli</span></code> do not
+propagate their source taint, though <code class="docutils literal notranslate"><span class="pre">or</span></code>, <code class="docutils literal notranslate"><span class="pre">xor</span></code>, <code class="docutils literal notranslate"><span class="pre">addiw</span></code> and the
+load/store instructions do.</p>
+</div>
+</section>
+<section id="interacting-with-triton">
+<h2>Interacting with Triton<a class="headerlink" href="#interacting-with-triton" title="Link to this heading">¶</a></h2>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p><strong>Understanding this section is not necessary to write a normal harness.</strong></p>
+<p>The features described here are completely abstracted
+behind the <code class="docutils literal notranslate"><span class="pre">TritonEmulator</span></code> interface, and are only useful
+if you want to leverage Triton for analysis.</p>
+<p>This section describes how to access the relevant objects,
+and any caveats regarding their access.
+Using them for analysis is an exercise left to other tutorials.</p>
+</div>
+<p>It’s possible to access the <code class="docutils literal notranslate"><span class="pre">TritonContext</span></code> directly via the property
+<code class="docutils literal notranslate"><span class="pre">TritonEmulator.ctx</span></code>. It is fully initialized once the <code class="docutils literal notranslate"><span class="pre">TritonEmulator</span></code>
+object is constructed.</p>
+</section>
+</section>
+
+
+          </div>
+          
+        </div>
+      </div>
+      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+        <div class="sphinxsidebarwrapper">
+<h1 class="logo"><a href="../../index.html">SmallWorld</a></h1>
+
+
+
+
+
+
+
+
+
+<search id="searchbox" style="display: none" role="search">
+    <div class="searchformwrapper">
+    <form class="search" action="../../search.html" method="get">
+      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search"/>
+      <input type="submit" value="Go" />
+    </form>
+    </div>
+</search>
+<script>document.getElementById('searchbox').style.display = "block"</script><h3>Navigation</h3>
+<p class="caption" role="heading"><span class="caption-text">Contents:</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="../../getting_started/index.html">Getting Started</a></li>
+<li class="toctree-l1 current"><a class="reference internal" href="../index.html">Concepts</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="../platforms/index.html">Platforms</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../state/index.html">Machine State</a></li>
+<li class="toctree-l2 current"><a class="reference internal" href="index.html">Emulators</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../analyses/index.html">Analyses</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../tutorial/index.html">Tutorials</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../reference/index.html">Reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../contributing.html">Contributing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../about.html">About</a></li>
+</ul>
+
+<div class="relations">
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="../../index.html">Documentation overview</a><ul>
+  <li><a href="../index.html">Concepts</a><ul>
+  <li><a href="index.html">Emulators</a><ul>
+      <li>Previous: <a href="ghidra.html" title="previous chapter">Ghidra Backend</a></li>
+      <li>Next: <a href="../analyses/index.html" title="next chapter">Analyses</a></li>
+  </ul></li>
+  </ul></li>
+  </ul></li>
+</ul>
+</div>
+
+
+
+
+
+
+
+
+        </div>
+      </div>
+      <div class="clearer"></div>
+    </div>
+    <div class="footer">
+      &#169;1980, MIT Lincoln Laboratory.
+      
+    </div>
+
+    
+
+    
+  </body>
+</html>

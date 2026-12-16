@@ -5,11 +5,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Loading a core dump &#8212; SmallWorld 3.0.1 documentation</title>
+    <title>Loading a core dump &#8212; SmallWorld 4.0.0 documentation</title>
     <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=5ecbeea2" />
     <link rel="stylesheet" type="text/css" href="../../_static/basic.css?v=b08954a9" />
     <link rel="stylesheet" type="text/css" href="../../_static/alabaster.css?v=27fed22d" />
-    <script src="../../_static/documentation_options.js?v=08bfcbec"></script>
+    <script src="../../_static/documentation_options.js?v=3304f9e4"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <link rel="author" title="About these documents" href="../../about.html" />
@@ -62,7 +62,7 @@ SmallWorld does not yet support loading them.</p>
 
 <span class="kt">int</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span><span class="w"> </span><span class="p">{</span>
 
-<span class="w">    </span><span class="k">if</span><span class="p">(</span><span class="n">fscanf</span><span class="p">(</span><span class="n">stdin</span><span class="p">,</span><span class="w"> </span><span class="s">&quot;%63s&quot;</span><span class="p">,</span><span class="w"> </span><span class="n">input_word</span><span class="p">)</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">if</span><span class="p">(</span><span class="n">fscanf</span><span class="p">(</span><span class="n">stdin</span><span class="p">,</span><span class="w"> </span><span class="s">"%63s"</span><span class="p">,</span><span class="w"> </span><span class="n">input_word</span><span class="p">)</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="mi">1</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
 <span class="w">        </span><span class="k">return</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
 <span class="w">    </span><span class="p">}</span>
 <span class="w">    </span><span class="k">for</span><span class="p">(</span><span class="kt">int</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
@@ -149,49 +149,49 @@ Program Headers:
                  FileSiz            MemSiz              Flags  Align
   NOTE           0x0000000000000548 0x0000000000000000 0x0000000000000000
                  0x0000000000000344 0x0000000000000000         0x0
-  LOAD           0x0000000000001000 0x00007fffedf19000 0x0000000000000000
+  LOAD           0x0000000000001000 0x00007ffff5e40000 0x0000000000000000
                  0x0000000000103000 0x0000000000103000  RW     0x1000
-  LOAD           0x0000000000104000 0x00007fffee01c000 0x0000000000000000
+  LOAD           0x0000000000104000 0x00007ffff5f43000 0x0000000000000000
                  0x0000000000028000 0x0000000000028000  R      0x1000
-  LOAD           0x000000000012c000 0x00007fffee044000 0x0000000000000000
-                 0x0000000000181000 0x0000000000181000  R E    0x1000
-  LOAD           0x00000000002ad000 0x00007fffee1c5000 0x0000000000000000
-                 0x000000000004f000 0x000000000004f000  R      0x1000
-  LOAD           0x00000000002fc000 0x00007fffee214000 0x0000000000000000
+  LOAD           0x000000000012c000 0x00007ffff5f6b000 0x0000000000000000
+                 0x000000000018a000 0x000000000018a000  R E    0x1000
+  LOAD           0x00000000002b6000 0x00007ffff60f5000 0x0000000000000000
+                 0x0000000000054000 0x0000000000054000  R      0x1000
+  LOAD           0x000000000030a000 0x00007ffff6149000 0x0000000000000000
                  0x0000000000004000 0x0000000000004000  R      0x1000
-  LOAD           0x0000000000300000 0x00007fffee218000 0x0000000000000000
+  LOAD           0x000000000030e000 0x00007ffff614d000 0x0000000000000000
                  0x0000000000002000 0x0000000000002000  RW     0x1000
-  LOAD           0x0000000000302000 0x00007fffee21a000 0x0000000000000000
+  LOAD           0x0000000000310000 0x00007ffff614f000 0x0000000000000000
                  0x000000000000d000 0x000000000000d000  RW     0x1000
-  LOAD           0x000000000030f000 0x00007fffee227000 0x0000000000000000
+  LOAD           0x000000000031d000 0x00007ffff615c000 0x0000000000000000
                  0x0000000000004000 0x0000000000004000  RW     0x1000
-  LOAD           0x0000000000313000 0x00007fffee22b000 0x0000000000000000
+  LOAD           0x0000000000321000 0x00007ffff6160000 0x0000000000000000
                  0x0000000000000000 0x0000000000001000  R E    0x1000
-  LOAD           0x0000000000313000 0x00007fffee22c000 0x0000000000000000
+  LOAD           0x0000000000321000 0x00007ffff6161000 0x0000000000000000
                  0x0000000000001000 0x0000000000001000  R      0x1000
-  LOAD           0x0000000000314000 0x00007fffee22d000 0x0000000000000000
-                 0x000000000002b000 0x000000000002b000  R E    0x1000
-  LOAD           0x000000000033f000 0x00007fffee258000 0x0000000000000000
-                 0x000000000000b000 0x000000000000b000  R      0x1000
-  LOAD           0x000000000034a000 0x00007fffee263000 0x0000000000000000
+  LOAD           0x0000000000322000 0x00007ffff6162000 0x0000000000000000
+                 0x000000000002e000 0x000000000002e000  R E    0x1000
+  LOAD           0x0000000000350000 0x00007ffff6190000 0x0000000000000000
+                 0x000000000000c000 0x000000000000c000  R      0x1000
+  LOAD           0x000000000035c000 0x00007ffff619c000 0x0000000000000000
                  0x0000000000002000 0x0000000000002000  R      0x1000
-  LOAD           0x000000000034c000 0x00007fffee265000 0x0000000000000000
+  LOAD           0x000000000035e000 0x00007ffff619e000 0x0000000000000000
                  0x0000000000001000 0x0000000000001000  RW     0x1000
-  LOAD           0x000000000034d000 0x00007fffee266000 0x0000000000000000
+  LOAD           0x000000000035f000 0x00007ffff619f000 0x0000000000000000
                  0x0000000000001000 0x0000000000001000  RW     0x1000
-  LOAD           0x000000000034e000 0x00007fffee267000 0x0000000000000000
+  LOAD           0x0000000000360000 0x00007ffff61a0000 0x0000000000000000
                  0x0000000000000000 0x0000000000001000         0x1000
-  LOAD           0x000000000034e000 0x00007fffee268000 0x0000000000000000
+  LOAD           0x0000000000360000 0x00007ffff61a1000 0x0000000000000000
                  0x0000000000800000 0x0000000000800000  RW     0x1000
-  LOAD           0x0000000000b4e000 0x00007fffeea68000 0x0000000000000000
+  LOAD           0x0000000000b60000 0x00007ffff69a1000 0x0000000000000000
                  0x0000000000001000 0x0000000000001000  R      0x1000
-  LOAD           0x0000000000b4f000 0x00007fffeea69000 0x0000000000000000
+  LOAD           0x0000000000b61000 0x00007ffff69a2000 0x0000000000000000
                  0x0000000000000000 0x0000000000001000  R E    0x1000
-  LOAD           0x0000000000b4f000 0x00007fffeea6a000 0x0000000000000000
+  LOAD           0x0000000000b61000 0x00007ffff69a3000 0x0000000000000000
                  0x0000000000001000 0x0000000000001000  R      0x1000
-  LOAD           0x0000000000b50000 0x00007fffeea6b000 0x0000000000000000
+  LOAD           0x0000000000b62000 0x00007ffff69a4000 0x0000000000000000
                  0x0000000000001000 0x0000000000001000  RW     0x1000
-  LOAD           0x0000000000b51000 0xffffffffff600000 0x0000000000000000
+  LOAD           0x0000000000b63000 0xffffffffff600000 0x0000000000000000
                  0x0000000000000000 0x0000000000001000    E    0x1000
 </pre></div>
 </div>
@@ -202,7 +202,7 @@ original program’s memory image.</p>
 <p>SmallWorld includes an extended version of its ELF loader
 that will also extract the register map.
 You can access this via <code class="docutils literal notranslate"><span class="pre">Executable.from_elf_core()</span></code>:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">filename</span><span class="p">,</span> <span class="s2">&quot;rb&quot;</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">filename</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
     <span class="c1"># Load the core dump</span>
     <span class="n">code</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">memory</span><span class="o">.</span><span class="n">code</span><span class="o">.</span><span class="n">Executable</span><span class="o">.</span><span class="n">from_elf_core</span><span class="p">(</span><span class="n">f</span><span class="p">,</span> <span class="n">platform</span><span class="o">=</span><span class="n">platform</span><span class="p">)</span>
     <span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">code</span><span class="p">)</span>
@@ -244,17 +244,17 @@ that contains the register values at the time of the original crash:</p>
 <span class="n">rdx</span>            <span class="mh">0x0</span>                 <span class="mi">0</span>
 <span class="n">rsi</span>            <span class="mh">0x0</span>                 <span class="mi">0</span>
 <span class="n">rdi</span>            <span class="mh">0x0</span>                 <span class="mi">0</span>
-<span class="n">rbp</span>            <span class="mh">0x7fffeea64db0</span>      <span class="mh">0x7fffeea64db0</span>
-<span class="n">rsp</span>            <span class="mh">0x7fffeea64da0</span>      <span class="mh">0x7fffeea64da0</span>
+<span class="n">rbp</span>            <span class="mh">0x7ffff6997d80</span>      <span class="mh">0x7ffff6997d80</span>
+<span class="n">rsp</span>            <span class="mh">0x7ffff6997d70</span>      <span class="mh">0x7ffff6997d70</span>
 <span class="n">r8</span>             <span class="mh">0x0</span>                 <span class="mi">0</span>
 <span class="n">r9</span>             <span class="mh">0x0</span>                 <span class="mi">0</span>
 <span class="n">r10</span>            <span class="mh">0x0</span>                 <span class="mi">0</span>
 <span class="n">r11</span>            <span class="mh">0x0</span>                 <span class="mi">0</span>
-<span class="n">r12</span>            <span class="mh">0x7fffeea64ed8</span>      <span class="mi">140737197264600</span>
+<span class="n">r12</span>            <span class="mh">0x7ffff6997eb8</span>      <span class="mi">140737330642616</span>
 <span class="n">r13</span>            <span class="mh">0x1</span>                 <span class="mi">1</span>
-<span class="n">r14</span>            <span class="mh">0x7fffee265000</span>      <span class="mi">140737188876288</span>
-<span class="n">r15</span>            <span class="mh">0x7fffee2662f0</span>      <span class="mi">140737188881136</span>
-<span class="n">rip</span>            <span class="mh">0x7fffeea695bf</span>      <span class="mh">0x7fffeea695bf</span> <span class="o">&lt;</span><span class="n">main</span><span class="o">+</span><span class="mi">79</span><span class="o">&gt;</span>
+<span class="n">r14</span>            <span class="mh">0x7ffff619e000</span>      <span class="mi">140737322278912</span>
+<span class="n">r15</span>            <span class="mh">0x7ffff619f3c0</span>      <span class="mi">140737322283968</span>
+<span class="n">rip</span>            <span class="mh">0x7ffff69a25bf</span>      <span class="mh">0x7ffff69a25bf</span> <span class="o">&lt;</span><span class="n">main</span><span class="o">+</span><span class="mi">79</span><span class="o">&gt;</span>
 <span class="n">eflags</span>         <span class="mh">0x246</span>               <span class="p">[</span> <span class="n">PF</span> <span class="n">ZF</span> <span class="n">IF</span> <span class="p">]</span>
 <span class="n">cs</span>             <span class="mh">0x33</span>                <span class="mi">51</span>
 <span class="n">ss</span>             <span class="mh">0x2b</span>                <span class="mi">43</span>
@@ -262,7 +262,7 @@ that contains the register values at the time of the original crash:</p>
 <span class="n">es</span>             <span class="mh">0x0</span>                 <span class="mi">0</span>
 <span class="n">fs</span>             <span class="mh">0x0</span>                 <span class="mi">0</span>
 <span class="n">gs</span>             <span class="mh">0x0</span>                 <span class="mi">0</span>
-<span class="n">fs_base</span>        <span class="mh">0x7fffee019740</span>      <span class="mi">140737186469696</span>
+<span class="n">fs_base</span>        <span class="mh">0x7ffff5f40740</span>      <span class="mi">140737319798592</span>
 <span class="n">gs_base</span>        <span class="mh">0x0</span>                 <span class="mi">0</span>
 </pre></div>
 </div>
@@ -271,128 +271,154 @@ Now, if we remember the output of <code class="docutils literal notranslate"><sp
 the file size of that segment was zero.
 By default, core dumps don’t include the executable segments
 of code</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>$ objdump -d elf_core.amd64.elf.core | grep &#39;5b8:&#39;
-    7fffee04a5b8:	31 ff                	xor    %edi,%edi
-    7fffee0505b8:	4c 8b 6d b0          	mov    -0x50(%rbp),%r13
-    7fffee0545b8:	80 f9 ff             	cmp    $0xff,%cl
-    7fffee0565b8:	48 63 ff             	movslq %edi,%rdi
-    7fffee0605b8:	4d 39 e7             	cmp    %r12,%r15
-    7fffee0615b8:	40 0f 95 c6          	setne  %sil
-    7fffee0625b8:	75 7d                	jne    0x7fffee062637
-    7fffee0645b8:	48 c1 f8 02          	sar    $0x2,%rax
-    7fffee0675b8:	41 b9 01 00 00 00    	mov    $0x1,%r9d
-    7fffee06b5b8:	49 8d 5a 01          	lea    0x1(%r10),%rbx
-    7fffee0705b8:	41 8b 04 84          	mov    (%r12,%rax,4),%eax
-    7fffee0755b8:	4a 8d 44 02 ff       	lea    -0x1(%rdx,%r8,1),%rax
-    7fffee07a5b8:	c3                   	ret
-    7fffee07b5b8:	0f 29 55 80          	movaps %xmm2,-0x80(%rbp)
-    7fffee07c5b8:	c3                   	ret
-    7fffee0855b8:	44 8b 8d 48 fb ff ff 	mov    -0x4b8(%rbp),%r9d
-    7fffee08c5b8:	48 8b bd 88 f9 ff ff 	mov    -0x678(%rbp),%rdi
-    7fffee0945b8:	0f 87 32 02 00 00    	ja     0x7fffee0947f0
-    7fffee0965b8:	0f 84 77 08 00 00    	je     0x7fffee096e35
-    7fffee0975b8:	45 31 c0             	xor    %r8d,%r8d
-    7fffee09f5b8:	48 89 d0             	mov    %rdx,%rax
-    7fffee0a25b8:	c7 07 01 00 00 00    	movl   $0x1,(%rdi)
-    7fffee0a35b8:	48 8b 05 21 48 17 00 	mov    0x174821(%rip),%rax        # 0x7fffee217de0
-    7fffee0a85b8:	48 39 ca             	cmp    %rcx,%rdx
-    7fffee0aa5b8:	c9                   	leave
-    7fffee0ac5b8:	41 56                	push   %r14
-    7fffee0ae5b8:	31 d2                	xor    %edx,%edx
-    7fffee0b25b8:	81 e6 00 80 00 00    	and    $0x8000,%esi
-    7fffee0b45b8:	75 ae                	jne    0x7fffee0b4568
-    7fffee0bd5b8:	83 7f 08 00          	cmpl   $0x0,0x8(%rdi)
-    7fffee0c05b8:	a8 02                	test   $0x2,%al
-    7fffee0c35b8:	0f 1f 84 00 00 00 00 	nopl   0x0(%rax,%rax,1)
-    7fffee0c95b8:	0f 1f 84 00 00 00 00 	nopl   0x0(%rax,%rax,1)
-    7fffee0cc5b8:	48 21 cf             	and    %rcx,%rdi
-    7fffee0cf5b8:	c3                   	ret
-    7fffee0d35b8:	89 c8                	mov    %ecx,%eax
-    7fffee0d45b8:	45 31 c0             	xor    %r8d,%r8d
-    7fffee0d75b8:	48 83 ef c0          	sub    $0xffffffffffffffc0,%rdi
-    7fffee0d95b8:	48 01 cf             	add    %rcx,%rdi
-    7fffee0dc5b8:	66 0f 6f 0e          	movdqa (%rsi),%xmm1
-    7fffee0dd5b8:	f7 c2 00 e0 00 00    	test   $0xe000,%edx
-    7fffee0e25b8:	f7 c2 00 fe 00 00    	test   $0xfe00,%edx
-    7fffee0e35b8:	c3                   	ret
-    7fffee0e45b8:	75 16                	jne    0x7fffee0e45d0
-    7fffee0e55b8:	74 26                	je     0x7fffee0e55e0
-    7fffee0eb5b8:	49 83 c1 18          	add    $0x18,%r9
-    7fffee0ee5b8:	48 89 c7             	mov    %rax,%rdi
-    7fffee0f85b8:	0f 84 03 e3 ff ff    	je     0x7fffee0f68c1
-    7fffee1015b8:	48 89 95 78 ff ff ff 	mov    %rdx,-0x88(%rbp)
-    7fffee1035b8:	41 0f b6 41 01       	movzbl 0x1(%r9),%eax
-    7fffee1075b8:	4c 89 db             	mov    %r11,%rbx
-    7fffee1085b8:	4c 89 f7             	mov    %r14,%rdi
-    7fffee10c5b8:	5d                   	pop    %rbp
-    7fffee10f5b8:	48 63 f6             	movslq %esi,%rsi
-    7fffee1125b8:	48 83 c2 02          	add    $0x2,%rdx
-    7fffee1135b8:	48 8d 7b 02          	lea    0x2(%rbx),%rdi
-    7fffee1155b8:	48 8d 35 28 e4 0c 00 	lea    0xce428(%rip),%rsi        # 0x7fffee1e39e7
-    7fffee11c5b8:	89 c3                	mov    %eax,%ebx
-    7fffee1265b8:	48 83 c4 20          	add    $0x20,%rsp
-    7fffee12c5b8:	49 89 06             	mov    %rax,(%r14)
-    7fffee12f5b8:	85 c0                	test   %eax,%eax
-    7fffee1335b8:	48 83 ec 50          	sub    $0x50,%rsp
-    7fffee1355b8:	79 16                	jns    0x7fffee1355d0
-    7fffee1365b8:	31 c0                	xor    %eax,%eax
-    7fffee13b5b8:	49 83 fc 02          	cmp    $0x2,%r12
-    7fffee13c5b8:	0f 84 32 e2 ff ff    	je     0x7fffee13a7f0
-    7fffee13d5b8:	0f 1f 84 00 00 00 00 	nopl   0x0(%rax,%rax,1)
-    7fffee1415b8:	31 ff                	xor    %edi,%edi
-    7fffee1435b8:	48 63 ff             	movslq %edi,%rdi
-    7fffee1445b8:	0f 1f 84 00 00 00 00 	nopl   0x0(%rax,%rax,1)
-    7fffee1455b8:	89 f8                	mov    %edi,%eax
-    7fffee1475b8:	74 1f                	je     0x7fffee1475d9
-    7fffee1485b8:	41 89 c1             	mov    %eax,%r9d
-    7fffee1495b8:	e8 33 ae ef ff       	call   0x7fffee0443f0
-    7fffee14a5b8:	72 15                	jb     0x7fffee14a5cf
-    7fffee14c5b8:	ba 05 00 00 00       	mov    $0x5,%edx
-    7fffee14e5b8:	48 8d 15 e1 8b f8 ff 	lea    -0x7741f(%rip),%rdx        # 0x7fffee0d71a0
-    7fffee15b5b8:	41 83 f8 04          	cmp    $0x4,%r8d
-    7fffee15c5b8:	0f 82 82 00 00 00    	jb     0x7fffee15c640
-    7fffee15e5b8:	0f 84 df 00 00 00    	je     0x7fffee15e69d
-    7fffee15f5b8:	48 8d bd 10 fe ff ff 	lea    -0x1f0(%rbp),%rdi
-    7fffee1615b8:	31 f6                	xor    %esi,%esi
-    7fffee1745b8:	64 48 8b 04 25 28 00 	mov    %fs:0x28,%rax
-    7fffee1755b8:	4c 89 95 e8 f6 ff ff 	mov    %r10,-0x918(%rbp)
-    7fffee1775b8:	0f 1f 84 00 00 00 00 	nopl   0x0(%rax,%rax,1)
-    7fffee17f5b8:	c3                   	ret
-    7fffee1845b8:	b8 01 00 00 00       	mov    $0x1,%eax
-    7fffee1875b8:	45 85 e4             	test   %r12d,%r12d
-    7fffee18c5b8:	48 8b bb a0 00 00 00 	mov    0xa0(%rbx),%rdi
-    7fffee18d5b8:	4a 8b 3c e0          	mov    (%rax,%r12,8),%rdi
-    7fffee1905b8:	b8 01 00 00 00       	mov    $0x1,%eax
-    7fffee1955b8:	bf 05 00 00 00       	mov    $0x5,%edi
-    7fffee1965b8:	ba 20 00 00 00       	mov    $0x20,%edx
-    7fffee1975b8:	48 85 c0             	test   %rax,%rax
-    7fffee19f5b8:	c4 41 7d fc c2       	vpaddb %ymm10,%ymm0,%ymm8
-    7fffee1a05b8:	41 89 c1             	mov    %eax,%r9d
-    7fffee1a25b8:	c5 fe 7f 4f 01       	vmovdqu %ymm1,0x1(%rdi)
-    7fffee1a45b8:	8d b4 0f 81 00 00 00 	lea    0x81(%rdi,%rcx,1),%esi
-    7fffee1a65b8:	c4 c1 7d fc d0       	vpaddb %ymm8,%ymm0,%ymm2
-    7fffee1ab5b8:	48 01 f8             	add    %rdi,%rax
-    7fffee1ad5b8:	01 00 00 00 
-    7fffee1ae5b8:	74 cd                	je     0x7fffee1ae587
-    7fffee1b25b8:	48 8d 04 87          	lea    (%rdi,%rax,4),%rax
-    7fffee1b55b8:	00 00 00 00 
-    7fffee1ba5b8:	83 f9 06             	cmp    $0x6,%ecx
-    7fffee1c15b8:	4d 89 cf             	mov    %r9,%r15
-    7fffee1c35b8:	31 db                	xor    %ebx,%ebx
-    7fffee22d5b8:	ba 9c 01 00 00       	mov    $0x19c,%edx
-    7fffee22e5b8:	41 55                	push   %r13
-    7fffee2335b8:	31 ff                	xor    %edi,%edi
-    7fffee2355b8:	49 8b 84 24 e8 02 00 	mov    0x2e8(%r12),%rax
-    7fffee2365b8:	44 8b ad 2c fc ff ff 	mov    -0x3d4(%rbp),%r13d
-    7fffee23a5b8:	00 00 00 00 
-    7fffee23e5b8:	4c 8d 71 0b          	lea    0xb(%rcx),%r14
-    7fffee2415b8:	4c 8b ad 78 ff ff ff 	mov    -0x88(%rbp),%r13
-    7fffee2485b8:	8b 1d 82 c5 01 00    	mov    0x1c582(%rip),%ebx        # 0x7fffee264b40
-    7fffee24f5b8:	00 
-    7fffee2525b8:	45 31 d2             	xor    %r10d,%r10d
-    7fffee2545b8:	48 c7 c1 10 00 00 00 	mov    $0x10,%rcx
-    7fffee2555b8:	66 0f da 40 10       	pminub 0x10(%rax),%xmm0
-    7fffee2565b8:	00 00 00 00
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>$ objdump -d elf_core.amd64.elf.core | grep '5b8:'
+    7ffff5f6c5b8:	31 c9                	xor    %ecx,%ecx
+    7ffff5f6f5b8:	49 c7 46 28 00 00 00 	movq   $0x0,0x28(%r14)
+    7ffff5f715b8:	e8 43 9f ff ff       	call   0x7ffff5f6b500
+    7ffff5f795b8:	ff f7 ff 
+    7ffff5f7d5b8:	48 63 ff             	movslq %edi,%rdi
+    7ffff5f7f5b8:	49 89 d8             	mov    %rbx,%r8
+    7ffff5f805b8:	44 8b 24 3e          	mov    (%rsi,%rdi,1),%r12d
+    7ffff5f835b8:	48 83 ec 10          	sub    $0x10,%rsp
+    7ffff5f875b8:	4c 8b 75 f0          	mov    -0x10(%rbp),%r14
+    7ffff5f8b5b8:	31 c0                	xor    %eax,%eax
+    7ffff5f945b8:	48 8d 35 84 b5 17 00 	lea    0x17b584(%rip),%rsi        # 0x7ffff610fb43
+    7ffff5f955b8:	00 00 00 
+    7ffff5f975b8:	31 f6                	xor    %esi,%esi
+    7ffff5f9b5b8:	31 c0                	xor    %eax,%eax
+    7ffff5f9e5b8:	4c 8b 57 08          	mov    0x8(%rdi),%r10
+    7ffff5fa25b8:	49 83 ec 01          	sub    $0x1,%r12
+    7ffff5fa45b8:	49 8b 5d 10          	mov    0x10(%r13),%rbx
+    7ffff5fa65b8:	89 c6                	mov    %eax,%esi
+    7ffff5fa85b8:	89 01                	mov    %eax,(%rcx)
+    7ffff5fa95b8:	ba 01 00 00 00       	mov    $0x1,%edx
+    7ffff5faa5b8:	48 8b 5d d8          	mov    -0x28(%rbp),%rbx
+    7ffff5fb25b8:	48 89 f2             	mov    %rsi,%rdx
+    7ffff5fb85b8:	89 d7                	mov    %edx,%edi
+    7ffff5fb95b8:	48 89 95 90 fb ff ff 	mov    %rdx,-0x470(%rbp)
+    7ffff5fba5b8:	48 c1 e2 04          	shl    $0x4,%rdx
+    7ffff5fbf5b8:	e8 53 8b 00 00       	call   0x7ffff5fc8110
+    7ffff5fc15b8:	48 83 f8 ff          	cmp    $0xffffffffffffffff,%rax
+    7ffff5fc35b8:	75 f7                	jne    0x7ffff5fc35b1
+    7ffff5fc65b8:	48 89 95 48 fb ff ff 	mov    %rdx,-0x4b8(%rbp)
+    7ffff5fc85b8:	4c 89 65 e0          	mov    %r12,-0x20(%rbp)
+    7ffff5fca5b8:	88 43 76             	mov    %al,0x76(%rbx)
+    7ffff5fcb5b8:	31 ff                	xor    %edi,%edi
+    7ffff5fcc5b8:	0f 1f 84 00 00 00 00 	nopl   0x0(%rax,%rax,1)
+    7ffff5fcd5b8:	e8 53 fe ff ff       	call   0x7ffff5fcd410
+    7ffff5fce5b8:	48 8b 87 a0 00 00 00 	mov    0xa0(%rdi),%rax
+    7ffff5fd05b8:	48 83 ec 40          	sub    $0x40,%rsp
+    7ffff5fd45b8:	31 f6                	xor    %esi,%esi
+    7ffff5fd65b8:	c7 83 c0 00 00 00 00 	movl   $0x0,0xc0(%rbx)
+    7ffff5fd75b8:	00 
+    7ffff5fd85b8:	48 8b 87 d8 00 00 00 	mov    0xd8(%rdi),%rax
+    7ffff5fda5b8:	48 89 df             	mov    %rbx,%rdi
+    7ffff5fdb5b8:	83 f8 ff             	cmp    $0xffffffff,%eax
+    7ffff5fdc5b8:	48 83 ec 50          	sub    $0x50,%rsp
+    7ffff5fdd5b8:	49 89 55 10          	mov    %rdx,0x10(%r13)
+    7ffff5fde5b8:	48 89 f7             	mov    %rsi,%rdi
+    7ffff5fe05b8:	00 00 00 
+    7ffff5fe15b8:	44 89 ce             	mov    %r9d,%esi
+    7ffff5fe95b8:	a8 01                	test   $0x1,%al
+    7ffff5feb5b8:	7d 21                	jge    0x7ffff5feb5db
+    7ffff5fed5b8:	48 83 ec 20          	sub    $0x20,%rsp
+    7ffff5fee5b8:	48 89 4d f8          	mov    %rcx,-0x8(%rbp)
+    7ffff5ff05b8:	be 01 00 00 00       	mov    $0x1,%esi
+    7ffff5ff65b8:	e8 23 4e f7 ff       	call   0x7ffff5f6b3e0
+    7ffff5ff75b8:	e8 43 3f f7 ff       	call   0x7ffff5f6b500
+    7ffff5ffb5b8:	41 55                	push   %r13
+    7ffff5ffc5b8:	49 89 fe             	mov    %rdi,%r14
+    7ffff5ffe5b8:	75 ec                	jne    0x7ffff5ffe5a6
+    7ffff60015b8:	8b 4e 17             	mov    0x17(%rsi),%ecx
+    7ffff60035b8:	66 44 0f df cf       	pandn  %xmm7,%xmm9
+    7ffff60055b8:	66 0f 6f 0e          	movdqa (%rsi),%xmm1
+    7ffff60095b8:	66 89 57 04          	mov    %dx,0x4(%rdi)
+    7ffff600a5b8:	f7 c2 e0 ff 00 00    	test   $0xffe0,%edx
+    7ffff600b5b8:	4d 39 d0             	cmp    %r10,%r8
+    7ffff600d5b8:	31 ff                	xor    %edi,%edi
+    7ffff600f5b8:	48 83 c4 08          	add    $0x8,%rsp
+    7ffff60125b8:	4c 89 f7             	mov    %r14,%rdi
+    7ffff60145b8:	49 89 d0             	mov    %rdx,%r8
+    7ffff60185b8:	e9 63 fe ff ff       	jmp    0x7ffff6018420
+    7ffff60195b8:	0f 84 75 fd ff ff    	je     0x7ffff6019333
+    7ffff601d5b8:	48 39 f8             	cmp    %rdi,%rax
+    7ffff602d5b8:	0f 85 72 fb ff ff    	jne    0x7ffff602d130
+    7ffff60305b8:	4c 89 ee             	mov    %r13,%rsi
+    7ffff60335b8:	0f 1f 84 00 00 00 00 	nopl   0x0(%rax,%rax,1)
+    7ffff60345b8:	4d 8d 66 08          	lea    0x8(%r14),%r12
+    7ffff603c5b8:	e8 23 ee f2 ff       	call   0x7ffff5f6b3e0
+    7ffff60445b8:	48 8b 7d c8          	mov    -0x38(%rbp),%rdi
+    7ffff60465b8:	48 89 df             	mov    %rbx,%rdi
+    7ffff60495b8:	89 c3                	mov    %eax,%ebx
+    7ffff604f5b8:	5b                   	pop    %rbx
+    7ffff60525b8:	48 89 d0             	mov    %rdx,%rax
+    7ffff60535b8:	48 8b 05 11 98 0f 00 	mov    0xf9811(%rip),%rax        # 0x7ffff614cdd0
+    7ffff60555b8:	48 8d 70 02          	lea    0x2(%rax),%rsi
+    7ffff60595b8:	e8 23 1e f1 ff       	call   0x7ffff5f6b3e0
+    7ffff605b5b8:	85 c0                	test   %eax,%eax
+    7ffff605c5b8:	eb 15                	jmp    0x7ffff605c5cf
+    7ffff60615b8:	31 d2                	xor    %edx,%edx
+    7ffff60625b8:	0f 29 65 c0          	movaps %xmm4,-0x40(%rbp)
+    7ffff60635b8:	eb 14                	jmp    0x7ffff60635ce
+    7ffff60655b8:	eb 17                	jmp    0x7ffff60655d1
+    7ffff606d5b8:	49 89 41 08          	mov    %rax,0x8(%r9)
+    7ffff606f5b8:	45 31 c9             	xor    %r9d,%r9d
+    7ffff60705b8:	0f 1f 84 00 00 00 00 	nopl   0x0(%rax,%rax,1)
+    7ffff60755b8:	49 c7 44 24 28 00 00 	movq   $0x0,0x28(%r12)
+    7ffff60775b8:	49 8b 45 10          	mov    0x10(%r13),%rax
+    7ffff60795b8:	be 01 00 00 00       	mov    $0x1,%esi
+    7ffff607e5b8:	83 fa 01             	cmp    $0x1,%edx
+    7ffff60835b8:	48 83 c0 01          	add    $0x1,%rax
+    7ffff60855b8:	e9 93 9c f5 ff       	jmp    0x7ffff5fdf250
+    7ffff60885b8:	4c 8b 75 f0          	mov    -0x10(%rbp),%r14
+    7ffff608b5b8:	ba 0a 00 00 00       	mov    $0xa,%edx
+    7ffff608c5b8:	0f 1f 84 00 00 00 00 	nopl   0x0(%rax,%rax,1)
+    7ffff608d5b8:	48 81 ec 10 01 00 00 	sub    $0x110,%rsp
+    7ffff608e5b8:	c9                   	leave
+    7ffff60905b8:	89 c0                	mov    %eax,%eax
+    7ffff60995b8:	0f 1f 84 00 00 00 00 	nopl   0x0(%rax,%rax,1)
+    7ffff609e5b8:	eb c8                	jmp    0x7ffff609e582
+    7ffff609f5b8:	48 81 fb 80 00 00 00 	cmp    $0x80,%rbx
+    7ffff60a75b8:	48 c7 00 00 00 00 00 	movq   $0x0,(%rax)
+    7ffff60a95b8:	8b 40 08             	mov    0x8(%rax),%eax
+    7ffff60ae5b8:	49 8b 37             	mov    (%r15),%rsi
+    7ffff60b05b8:	48 89 e5             	mov    %rsp,%rbp
+    7ffff60b15b8:	ff e0                	jmp    *%rax
+    7ffff60b35b8:	75 16                	jne    0x7ffff60b35d0
+    7ffff60b45b8:	bf ff ff ff ff       	mov    $0xffffffff,%edi
+    7ffff60b65b8:	41 54                	push   %r12
+    7ffff60b75b8:	89 f1                	mov    %esi,%ecx
+    7ffff60b95b8:	4c 89 f9             	mov    %r15,%rcx
+    7ffff60ba5b8:	41 54                	push   %r12
+    7ffff60be5b8:	41 54                	push   %r12
+    7ffff60c05b8:	48 83 c4 08          	add    $0x8,%rsp
+    7ffff60c45b8:	e9 c6 fe ff ff       	jmp    0x7ffff60c4483
+    7ffff60c55b8:	75 ec                	jne    0x7ffff60c55a6
+    7ffff60c65b8:	00 00 
+    7ffff60c95b8:	48 85 c0             	test   %rax,%rax
+    7ffff60cc5b8:	0f 1f 84 00 00 00 00 	nopl   0x0(%rax,%rax,1)
+    7ffff60cf5b8:	c5 ed 74 5e 20       	vpcmpeqb 0x20(%rsi),%ymm2,%ymm3
+    7ffff60d55b8:	09 f8                	or     %edi,%eax
+    7ffff60d65b8:	48 01 f8             	add    %rdi,%rax
+    7ffff60d75b8:	c4 c1 7d fc d0       	vpaddb %ymm8,%ymm0,%ymm2
+    7ffff60da5b8:	48 01 f8             	add    %rdi,%rax
+    7ffff60db5b8:	48 39 c2             	cmp    %rax,%rdx
+    7ffff60dd5b8:	77 9b                	ja     0x7ffff60dd555
+    7ffff60e05b8:	0f 85 82 fe ff ff    	jne    0x7ffff60e0440
+    7ffff60e65b8:	0f 18 8e 40 01 00 00 	prefetcht0 0x140(%rsi)
+    7ffff60e95b8:	0f 2b 47 10          	movntps %xmm0,0x10(%rdi)
+    7ffff60ea5b8:	83 f9 0d             	cmp    $0xd,%ecx
+    7ffff60ef5b8:	66 0f 6f d8          	movdqa %xmm0,%xmm3
+    7ffff60f25b8:	49 c1 e3 3f          	shl    $0x3f,%r11
+    7ffff61645b8:	48 8b 4d 90          	mov    -0x70(%rbp),%rcx
+    7ffff616b5b8:	48 8d 1d 72 6b 02 00 	lea    0x26b72(%rip),%rbx        # 0x7ffff6192131
+    7ffff61705b8:	ff 
+    7ffff61715b8:	45 85 f6             	test   %r14d,%r14d
+    7ffff61735b8:	e9 b9 fd ff ff       	jmp    0x7ffff6173376
+    7ffff61775b8:	64 41 c7 40 04 fe ff 	movl   $0xfffffffe,%fs:0x4(%r8)
+    7ffff61795b8:	75 a4                	jne    0x7ffff617955e
+    7ffff617b5b8:	0f 1f 84 00 00 00 00 	nopl   0x0(%rax,%rax,1)
+    7ffff617c5b8:	4c 39 f6             	cmp    %r14,%rsi
 </pre></div>
 </div>
 <p>Our trap is thanks to a <code class="docutils literal notranslate"><span class="pre">ud2</span></code> instruction, which is two bytes long.
@@ -416,7 +442,7 @@ so we want to replace it with a two-byte NOP.</p>
 <p>In SmallWorld, <code class="docutils literal notranslate"><span class="pre">Executables</span></code> are just memory, so we can use the
 bytes accessors from the <code class="docutils literal notranslate"><span class="pre">Memory</span></code> class to perform our modification quickly:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="c1"># 2-byte x86 NOP.</span>
-<span class="n">nop</span> <span class="o">=</span> <span class="sa">b</span><span class="s1">&#39;</span><span class="se">\x66\x90</span><span class="s1">&#39;</span>
+<span class="n">nop</span> <span class="o">=</span> <span class="sa">b</span><span class="s1">'</span><span class="se">\x66\x90</span><span class="s1">'</span>
 <span class="n">code</span><span class="o">.</span><span class="n">write_bytes</span><span class="p">(</span><span class="n">cpu</span><span class="o">.</span><span class="n">rip</span><span class="o">.</span><span class="n">get</span><span class="p">(),</span> <span class="n">nop</span><span class="p">)</span>
 </pre></div>
 </div>
@@ -454,38 +480,47 @@ Be careful of this when manually rewriting code.</p>
 <span class="c1"># Load and add core file into the state</span>
 <span class="n">filepath</span> <span class="o">=</span> <span class="n">pathlib</span><span class="o">.</span><span class="n">Path</span><span class="p">(</span><span class="vm">__file__</span><span class="p">)</span><span class="o">.</span><span class="n">resolve</span><span class="p">()</span>
 <span class="n">filename</span> <span class="o">=</span> <span class="p">(</span>
-    <span class="n">filepath</span><span class="o">.</span><span class="n">name</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">&quot;.py&quot;</span><span class="p">,</span> <span class="s2">&quot;.elf.core&quot;</span><span class="p">)</span>
-    <span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">&quot;.angr&quot;</span><span class="p">,</span> <span class="s2">&quot;&quot;</span><span class="p">)</span>
-    <span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">&quot;.panda&quot;</span><span class="p">,</span> <span class="s2">&quot;&quot;</span><span class="p">)</span>
-    <span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">&quot;.pcode&quot;</span><span class="p">,</span> <span class="s2">&quot;&quot;</span><span class="p">)</span>
+    <span class="n">filepath</span><span class="o">.</span><span class="n">name</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">".py"</span><span class="p">,</span> <span class="s2">".elf.core"</span><span class="p">)</span>
+    <span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">".angr"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span>
+    <span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">".panda"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span>
+    <span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">".pcode"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span>
 <span class="p">)</span>
 <span class="n">filename</span> <span class="o">=</span> <span class="p">(</span><span class="n">filepath</span><span class="o">.</span><span class="n">parent</span><span class="o">.</span><span class="n">parent</span> <span class="o">/</span> <span class="n">filename</span><span class="p">)</span><span class="o">.</span><span class="n">as_posix</span><span class="p">()</span>
-<span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">filename</span><span class="p">,</span> <span class="s2">&quot;rb&quot;</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
+<span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">filename</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
     <span class="n">code</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">memory</span><span class="o">.</span><span class="n">code</span><span class="o">.</span><span class="n">Executable</span><span class="o">.</span><span class="n">from_elf_core</span><span class="p">(</span><span class="n">f</span><span class="p">,</span> <span class="n">platform</span><span class="o">=</span><span class="n">platform</span><span class="p">)</span>
     <span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">code</span><span class="p">)</span>
     <span class="n">code</span><span class="o">.</span><span class="n">populate_cpu</span><span class="p">(</span><span class="n">cpu</span><span class="p">)</span>
 
 <span class="c1"># Load the original binary so we can copy .text</span>
-<span class="c1"># I can&#39;t get my system to dump the executable segments.</span>
-<span class="n">origname</span> <span class="o">=</span> <span class="n">filename</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">&quot;.core&quot;</span><span class="p">,</span> <span class="s2">&quot;&quot;</span><span class="p">)</span>
-<span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">origname</span><span class="p">,</span> <span class="s2">&quot;rb&quot;</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
+<span class="c1"># I can't get my system to dump the executable segments.</span>
+<span class="n">origname</span> <span class="o">=</span> <span class="n">filename</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">".core"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span>
+<span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">origname</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
     <span class="n">orig</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">memory</span><span class="o">.</span><span class="n">code</span><span class="o">.</span><span class="n">Executable</span><span class="o">.</span><span class="n">from_elf</span><span class="p">(</span>
         <span class="n">f</span><span class="p">,</span> <span class="n">platform</span><span class="o">=</span><span class="n">platform</span><span class="p">,</span> <span class="n">address</span><span class="o">=</span><span class="n">code</span><span class="o">.</span><span class="n">address</span>
     <span class="p">)</span>
 
-<span class="c1"># The core file reserves space before the true load address for its metadata.</span>
-<span class="n">code_offset</span> <span class="o">=</span> <span class="p">(</span><span class="n">cpu</span><span class="o">.</span><span class="n">pc</span><span class="o">.</span><span class="n">get</span><span class="p">()</span> <span class="o">-</span> <span class="n">code</span><span class="o">.</span><span class="n">address</span><span class="p">)</span> <span class="o">&amp;</span> <span class="mh">0xFFFFFFFFFFFFF000</span>
-<span class="n">code</span><span class="p">[</span><span class="n">code_offset</span><span class="p">]</span> <span class="o">=</span> <span class="n">orig</span><span class="p">[</span><span class="mh">0x0</span><span class="p">]</span>
+<span class="c1"># Copy the original binary's executable segments, which the core leaves out.</span>
+<span class="c1"># The core file reserves space before the true load address for its metadata,</span>
+<span class="c1"># so the program sits some whole pages above `orig`. pc is in the program's</span>
+<span class="c1"># code, within a page of its start, which says how many.</span>
+<span class="n">code_segments</span> <span class="o">=</span> <span class="p">[</span>
+    <span class="p">(</span><span class="n">orig</span><span class="o">.</span><span class="n">address</span> <span class="o">+</span> <span class="n">offset</span><span class="p">,</span> <span class="n">segment</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">offset</span><span class="p">,</span> <span class="n">segment</span> <span class="ow">in</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">orig</span><span class="o">.</span><span class="n">items</span><span class="p">())</span>
+    <span class="k">if</span> <span class="n">orig</span><span class="o">.</span><span class="n">bounds</span><span class="o">.</span><span class="n">contains_value</span><span class="p">(</span><span class="n">orig</span><span class="o">.</span><span class="n">address</span> <span class="o">+</span> <span class="n">offset</span><span class="p">)</span>
+<span class="p">]</span>
+<span class="n">load_offset</span> <span class="o">=</span> <span class="p">(</span><span class="n">cpu</span><span class="o">.</span><span class="n">pc</span><span class="o">.</span><span class="n">get</span><span class="p">()</span> <span class="o">-</span> <span class="n">code_segments</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">0</span><span class="p">])</span> <span class="o">&amp;</span> <span class="o">~</span><span class="mh">0xFFF</span>
+<span class="k">for</span> <span class="n">start</span><span class="p">,</span> <span class="n">segment</span> <span class="ow">in</span> <span class="n">code_segments</span><span class="p">:</span>
+    <span class="n">code</span><span class="o">.</span><span class="n">write_bytes</span><span class="p">(</span><span class="n">start</span> <span class="o">+</span> <span class="n">load_offset</span><span class="p">,</span> <span class="n">segment</span><span class="o">.</span><span class="n">get_content</span><span class="p">())</span>
 
 <span class="c1"># Replace the instruction bytes at rip with a nop</span>
-<span class="n">nop</span> <span class="o">=</span> <span class="sa">b</span><span class="s2">&quot;</span><span class="se">\x66\x90</span><span class="s2">&quot;</span>
+<span class="n">nop</span> <span class="o">=</span> <span class="sa">b</span><span class="s2">"</span><span class="se">\x66\x90</span><span class="s2">"</span>
 <span class="n">code</span><span class="o">.</span><span class="n">write_bytes</span><span class="p">(</span><span class="n">cpu</span><span class="o">.</span><span class="n">rip</span><span class="o">.</span><span class="n">get</span><span class="p">(),</span> <span class="n">nop</span><span class="p">)</span>
 
 <span class="c1"># Set up a puts handler</span>
 <span class="c1"># puts address recovered from manual RE</span>
 <span class="n">puts_addr</span> <span class="o">=</span> <span class="p">(</span><span class="n">cpu</span><span class="o">.</span><span class="n">rip</span><span class="o">.</span><span class="n">get</span><span class="p">()</span> <span class="o">&amp;</span> <span class="mh">0xFFFFFFFFFFFFF000</span><span class="p">)</span> <span class="o">|</span> <span class="mh">0x610</span>
 <span class="n">puts</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">models</span><span class="o">.</span><span class="n">Model</span><span class="o">.</span><span class="n">lookup</span><span class="p">(</span>
-    <span class="s2">&quot;puts&quot;</span><span class="p">,</span> <span class="n">platform</span><span class="p">,</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">platforms</span><span class="o">.</span><span class="n">ABI</span><span class="o">.</span><span class="n">SYSTEMV</span><span class="p">,</span> <span class="n">puts_addr</span>
+    <span class="s2">"puts"</span><span class="p">,</span> <span class="n">platform</span><span class="p">,</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">platforms</span><span class="o">.</span><span class="n">ABI</span><span class="o">.</span><span class="n">SYSTEMV</span><span class="p">,</span> <span class="n">puts_addr</span>
 <span class="p">)</span>
 <span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">puts</span><span class="p">)</span>
 
@@ -501,10 +536,9 @@ Be careful of this when manually rewriting code.</p>
 the only other step is to hook <code class="docutils literal notranslate"><span class="pre">puts</span></code>;
 we may have the process memory, but we don’t have a system call model.</p>
 <p>Here is what running the harness looks like:</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>$ python3 elf_core.amd64.py
-The current binary doesn&#39;t have a section header
-[+] starting emulation at 0x7fffeea695bf
-[+] emulation complete
+<p>The example below assumes you have already entered the repository dev shell
+with <code class="docutils literal notranslate"><span class="pre">nix</span> <span class="pre">develop</span></code>.</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>$ python3 ../../run_case.py elf_core.actuate amd64
 foobar
 </pre></div>
 </div>
@@ -517,15 +551,22 @@ it assumes you already have the data.</p>
 but it may be blocked by other security policies.)</p>
 <p>If this happens, we can replace the data by loading the executable
 segment out of our original binary:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">origname</span> <span class="o">=</span> <span class="n">filename</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">&quot;.core&quot;</span><span class="p">,</span> <span class="s2">&quot;&quot;</span><span class="p">)</span>
-<span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">origname</span><span class="p">,</span> <span class="s2">&quot;rb&quot;</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">origname</span> <span class="o">=</span> <span class="n">filename</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">".core"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span>
+<span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">origname</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
     <span class="n">orig</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">memory</span><span class="o">.</span><span class="n">code</span><span class="o">.</span><span class="n">Executable</span><span class="o">.</span><span class="n">from_elf</span><span class="p">(</span><span class="n">f</span><span class="p">,</span> <span class="n">platform</span><span class="o">=</span><span class="n">platform</span><span class="p">,</span> <span class="n">address</span><span class="o">=</span><span class="n">code</span><span class="o">.</span><span class="n">address</span><span class="p">)</span>
 
-<span class="c1"># The core file reserves space before the true load address for its metadata.</span>
-<span class="c1">#</span>
-<span class="c1"># NOTE: You may need to adjust the masking depending on the segment&#39;s offset.</span>
-<span class="n">code_offset</span> <span class="o">=</span> <span class="p">(</span><span class="n">cpu</span><span class="o">.</span><span class="n">pc</span><span class="o">.</span><span class="n">get</span><span class="p">()</span> <span class="o">-</span> <span class="n">code</span><span class="o">.</span><span class="n">address</span><span class="p">)</span> <span class="o">&amp;</span> <span class="mh">0xfffffffffffff000</span>
-<span class="n">code</span><span class="p">[</span><span class="n">code_offset</span><span class="p">]</span> <span class="o">=</span> <span class="n">orig</span><span class="p">[</span><span class="mh">0x0</span><span class="p">]</span>
+<span class="c1"># Copy the original binary's executable segments, which the core leaves out.</span>
+<span class="c1"># The core file reserves space before the true load address for its metadata,</span>
+<span class="c1"># so the program sits some whole pages above `orig`. pc is in the program's</span>
+<span class="c1"># code, within a page of its start, which says how many.</span>
+<span class="n">code_segments</span> <span class="o">=</span> <span class="p">[</span>
+    <span class="p">(</span><span class="n">orig</span><span class="o">.</span><span class="n">address</span> <span class="o">+</span> <span class="n">offset</span><span class="p">,</span> <span class="n">segment</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">offset</span><span class="p">,</span> <span class="n">segment</span> <span class="ow">in</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">orig</span><span class="o">.</span><span class="n">items</span><span class="p">())</span>
+    <span class="k">if</span> <span class="n">orig</span><span class="o">.</span><span class="n">bounds</span><span class="o">.</span><span class="n">contains_value</span><span class="p">(</span><span class="n">orig</span><span class="o">.</span><span class="n">address</span> <span class="o">+</span> <span class="n">offset</span><span class="p">)</span>
+<span class="p">]</span>
+<span class="n">load_offset</span> <span class="o">=</span> <span class="p">(</span><span class="n">cpu</span><span class="o">.</span><span class="n">pc</span><span class="o">.</span><span class="n">get</span><span class="p">()</span> <span class="o">-</span> <span class="n">code_segments</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">0</span><span class="p">])</span> <span class="o">&amp;</span> <span class="o">~</span><span class="mh">0xFFF</span>
+<span class="k">for</span> <span class="n">start</span><span class="p">,</span> <span class="n">segment</span> <span class="ow">in</span> <span class="n">code_segments</span><span class="p">:</span>
+    <span class="n">code</span><span class="o">.</span><span class="n">write_bytes</span><span class="p">(</span><span class="n">start</span> <span class="o">+</span> <span class="n">load_offset</span><span class="p">,</span> <span class="n">segment</span><span class="o">.</span><span class="n">get_content</span><span class="p">())</span>
 </pre></div>
 </div>
 <p>When tested, this wasn’t the case for amd64 binaries,
@@ -582,7 +623,7 @@ use <code class="docutils literal notranslate"><span class="pre">Machine.apply()
 <li class="toctree-l2"><a class="reference internal" href="../local-types-and-the-heap.html">Local Types and the Heap</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../modeling-and-hooking/index.html">Modeling and Hooking</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../analyses/index.html">Analyses</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../fuzzing.html">Fuzzing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../fuzzing/index.html">Fuzzing</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../../reference/index.html">Reference</a></li>

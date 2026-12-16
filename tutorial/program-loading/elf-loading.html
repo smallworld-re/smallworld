@@ -5,11 +5,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Loading an ELF &#8212; SmallWorld 3.0.1 documentation</title>
+    <title>Loading an ELF &#8212; SmallWorld 4.0.0 documentation</title>
     <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=5ecbeea2" />
     <link rel="stylesheet" type="text/css" href="../../_static/basic.css?v=b08954a9" />
     <link rel="stylesheet" type="text/css" href="../../_static/alabaster.css?v=27fed22d" />
-    <script src="../../_static/documentation_options.js?v=08bfcbec"></script>
+    <script src="../../_static/documentation_options.js?v=3304f9e4"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <link rel="author" title="About these documents" href="../../about.html" />
@@ -62,7 +62,7 @@ to set up that code and data within a process.</p>
 <span class="w">    </span>
 <span class="w">    </span><span class="nf">mov</span><span class="w">     </span><span class="no">$0</span><span class="p">,</span><span class="nv">%rax</span>
 <span class="nl">.L3:</span>
-<span class="w">    </span><span class="c1"># for(i = 0; argv[1][i] != &#39;\0&#39;; i++);</span>
+<span class="w">    </span><span class="c1"># for(i = 0; argv[1][i] != '\0'; i++);</span>
 <span class="w">    </span><span class="nf">cmpb</span><span class="w">    </span><span class="no">$0</span><span class="p">,(</span><span class="nv">%rdi</span><span class="p">,</span><span class="nv">%rax</span><span class="p">)</span>
 <span class="w">    </span><span class="nf">je</span><span class="w">      </span><span class="no">.L1</span>
 <span class="w">    </span><span class="nf">add</span><span class="w">     </span><span class="no">$1</span><span class="p">,</span><span class="nv">%rax</span>
@@ -138,11 +138,11 @@ define blocks of memory allocated in the process.</p>
 tells us that this is a fixed-position ELF.
 We do not need to provide a load address when calling <code class="docutils literal notranslate"><span class="pre">Executable.from_elf()</span></code>,
 and we need to avoid memory around address <code class="docutils literal notranslate"><span class="pre">0x400000</span></code>, or risk clobbering our ELF.</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">binpath</span> <span class="o">=</span> <span class="s2">&quot;elf.amd64.elf&quot;</span>
-<span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">binpath</span><span class="p">,</span> <span class="s2">&quot;rb&quot;</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">binpath</span> <span class="o">=</span> <span class="s2">"elf.amd64.elf"</span>
+<span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">binpath</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
     <span class="c1"># from_elf() needs to take the file handle as an argument.</span>
     <span class="c1">#</span>
-    <span class="c1"># The &quot;platform&quot; argument is optional;</span>
+    <span class="c1"># The "platform" argument is optional;</span>
     <span class="c1"># if absent, the elf loader will infer the platform from the ELF header.</span>
     <span class="c1"># if present, the elf loader will error if the ELF is for a different platform.</span>
     <span class="n">code</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">memory</span><span class="o">.</span><span class="n">code</span><span class="o">.</span><span class="n">Executable</span><span class="o">.</span><span class="n">from_elf</span><span class="p">(</span>
@@ -178,85 +178,42 @@ subset of memory than “everything executable in the ELF.”</p>
 </section>
 <section id="putting-it-all-together">
 <h2>Putting it all together<a class="headerlink" href="#putting-it-all-together" title="Link to this heading">¶</a></h2>
-<p>Combined, this can be found in the script <code class="docutils literal notranslate"><span class="pre">tests/elf/elf.amd64.py</span></code>:</p>
-<div class="highlight-Python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">logging</span>
-<span class="kn">import</span><span class="w"> </span><span class="nn">sys</span>
-
-<span class="kn">import</span><span class="w"> </span><span class="nn">smallworld</span>
-
-<span class="c1"># Set up logging and hinting</span>
-<span class="n">smallworld</span><span class="o">.</span><span class="n">logging</span><span class="o">.</span><span class="n">setup_logging</span><span class="p">(</span><span class="n">level</span><span class="o">=</span><span class="n">logging</span><span class="o">.</span><span class="n">INFO</span><span class="p">)</span>
-
-<span class="c1"># Define the platform</span>
-<span class="n">platform</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">platforms</span><span class="o">.</span><span class="n">Platform</span><span class="p">(</span>
-    <span class="n">smallworld</span><span class="o">.</span><span class="n">platforms</span><span class="o">.</span><span class="n">Architecture</span><span class="o">.</span><span class="n">X86_64</span><span class="p">,</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">platforms</span><span class="o">.</span><span class="n">Byteorder</span><span class="o">.</span><span class="n">LITTLE</span>
-<span class="p">)</span>
-
-<span class="c1"># Create a machine</span>
-<span class="n">machine</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">Machine</span><span class="p">()</span>
-
-<span class="c1"># Create a CPU</span>
+<p>Combined, this maintained scenario implementation can be found in
+<code class="docutils literal notranslate"><span class="pre">tests/harness/scenarios/elf.py</span></code>. The harness is:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">machine</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">Machine</span><span class="p">()</span>
 <span class="n">cpu</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">cpus</span><span class="o">.</span><span class="n">CPU</span><span class="o">.</span><span class="n">for_platform</span><span class="p">(</span><span class="n">platform</span><span class="p">)</span>
 <span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">cpu</span><span class="p">)</span>
 
-<span class="c1"># Load and add code into the state</span>
-<span class="n">filename</span> <span class="o">=</span> <span class="p">(</span>
-    <span class="vm">__file__</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">&quot;.py&quot;</span><span class="p">,</span> <span class="s2">&quot;.elf&quot;</span><span class="p">)</span>
-    <span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">&quot;.angr&quot;</span><span class="p">,</span> <span class="s2">&quot;&quot;</span><span class="p">)</span>
-    <span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">&quot;.panda&quot;</span><span class="p">,</span> <span class="s2">&quot;&quot;</span><span class="p">)</span>
-    <span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">&quot;.pcode&quot;</span><span class="p">,</span> <span class="s2">&quot;&quot;</span><span class="p">)</span>
-<span class="p">)</span>
-<span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">filename</span><span class="p">,</span> <span class="s2">&quot;rb&quot;</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
-    <span class="n">code</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">memory</span><span class="o">.</span><span class="n">code</span><span class="o">.</span><span class="n">Executable</span><span class="o">.</span><span class="n">from_elf</span><span class="p">(</span><span class="n">f</span><span class="p">,</span> <span class="n">platform</span><span class="o">=</span><span class="n">platform</span><span class="p">)</span>
-    <span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">code</span><span class="p">)</span>
-
-<span class="c1"># Set entrypoint from the ELF</span>
-<span class="k">if</span> <span class="n">code</span><span class="o">.</span><span class="n">entrypoint</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-    <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">&quot;ELF has no entrypoint&quot;</span><span class="p">)</span>
+<span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="s2">"tests/elf/elf.amd64.elf"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">elf</span><span class="p">:</span>
+    <span class="n">code</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">memory</span><span class="o">.</span><span class="n">code</span><span class="o">.</span><span class="n">Executable</span><span class="o">.</span><span class="n">from_elf</span><span class="p">(</span>
+        <span class="n">elf</span><span class="p">,</span> <span class="n">platform</span><span class="o">=</span><span class="n">platform</span>
+    <span class="p">)</span>
+<span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">code</span><span class="p">)</span>
 <span class="n">cpu</span><span class="o">.</span><span class="n">rip</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">code</span><span class="o">.</span><span class="n">entrypoint</span><span class="p">)</span>
 
-<span class="c1"># Create a stack and add it to the state</span>
 <span class="n">stack</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">memory</span><span class="o">.</span><span class="n">stack</span><span class="o">.</span><span class="n">Stack</span><span class="o">.</span><span class="n">for_platform</span><span class="p">(</span><span class="n">platform</span><span class="p">,</span> <span class="mh">0x2000</span><span class="p">,</span> <span class="mh">0x4000</span><span class="p">)</span>
 <span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">stack</span><span class="p">)</span>
-
-<span class="c1"># Push a string onto the stack</span>
-<span class="n">string</span> <span class="o">=</span> <span class="n">sys</span><span class="o">.</span><span class="n">argv</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">encode</span><span class="p">(</span><span class="s2">&quot;utf-8&quot;</span><span class="p">)</span>
-<span class="n">string</span> <span class="o">+=</span> <span class="sa">b</span><span class="s2">&quot;</span><span class="se">\0</span><span class="s2">&quot;</span>
-<span class="n">string</span> <span class="o">+=</span> <span class="sa">b</span><span class="s2">&quot;</span><span class="se">\0</span><span class="s2">&quot;</span> <span class="o">*</span> <span class="p">(</span><span class="mi">16</span> <span class="o">-</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">string</span><span class="p">)</span> <span class="o">%</span> <span class="mi">16</span><span class="p">))</span>
-
+<span class="n">string</span> <span class="o">=</span> <span class="n">sys</span><span class="o">.</span><span class="n">argv</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">encode</span><span class="p">(</span><span class="s2">"utf-8"</span><span class="p">)</span> <span class="o">+</span> <span class="sa">b</span><span class="s2">"</span><span class="se">\0</span><span class="s2">"</span>
+<span class="n">string</span> <span class="o">+=</span> <span class="sa">b</span><span class="s2">"</span><span class="se">\0</span><span class="s2">"</span> <span class="o">*</span> <span class="p">(</span><span class="mi">16</span> <span class="o">-</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">string</span><span class="p">)</span> <span class="o">%</span> <span class="mi">16</span><span class="p">))</span>
 <span class="n">stack</span><span class="o">.</span><span class="n">push_bytes</span><span class="p">(</span><span class="n">string</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
-<span class="n">str_addr</span> <span class="o">=</span> <span class="n">stack</span><span class="o">.</span><span class="n">get_pointer</span><span class="p">()</span>
-
-<span class="c1"># Push argv</span>
-<span class="n">stack</span><span class="o">.</span><span class="n">push_integer</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>  <span class="c1"># NULL terminator</span>
-<span class="n">stack</span><span class="o">.</span><span class="n">push_integer</span><span class="p">(</span><span class="n">str_addr</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>  <span class="c1"># pointer to string</span>
-<span class="n">stack</span><span class="o">.</span><span class="n">push_integer</span><span class="p">(</span><span class="mh">0x10101010</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>  <span class="c1"># Bogus pointer to argv[0]</span>
-
-<span class="c1"># Push address of argv</span>
+<span class="n">string_address</span> <span class="o">=</span> <span class="n">stack</span><span class="o">.</span><span class="n">get_pointer</span><span class="p">()</span>
+<span class="n">stack</span><span class="o">.</span><span class="n">push_integer</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+<span class="n">stack</span><span class="o">.</span><span class="n">push_integer</span><span class="p">(</span><span class="n">string_address</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+<span class="n">stack</span><span class="o">.</span><span class="n">push_integer</span><span class="p">(</span><span class="mh">0x10101010</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
 <span class="n">argv</span> <span class="o">=</span> <span class="n">stack</span><span class="o">.</span><span class="n">get_pointer</span><span class="p">()</span>
 <span class="n">stack</span><span class="o">.</span><span class="n">push_integer</span><span class="p">(</span><span class="n">argv</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
-
-<span class="c1"># Push argc</span>
 <span class="n">stack</span><span class="o">.</span><span class="n">push_integer</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
-
-<span class="c1"># Push fake return value</span>
-<span class="c1"># This should be an exit point</span>
-<span class="n">exitpoint</span> <span class="o">=</span> <span class="n">code</span><span class="o">.</span><span class="n">entrypoint</span> <span class="o">+</span> <span class="n">code</span><span class="o">.</span><span class="n">get_symbol_size</span><span class="p">(</span><span class="s2">&quot;_start&quot;</span><span class="p">)</span> <span class="o">-</span> <span class="mi">4</span>
+<span class="n">exitpoint</span> <span class="o">=</span> <span class="n">code</span><span class="o">.</span><span class="n">entrypoint</span> <span class="o">+</span> <span class="n">code</span><span class="o">.</span><span class="n">get_symbol_size</span><span class="p">(</span><span class="s2">"_start"</span><span class="p">)</span> <span class="o">-</span> <span class="mi">4</span>
 <span class="n">machine</span><span class="o">.</span><span class="n">add_exit_point</span><span class="p">(</span><span class="n">exitpoint</span><span class="p">)</span>
 <span class="n">stack</span><span class="o">.</span><span class="n">push_integer</span><span class="p">(</span><span class="n">exitpoint</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+<span class="n">cpu</span><span class="o">.</span><span class="n">rsp</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">stack</span><span class="o">.</span><span class="n">get_pointer</span><span class="p">())</span>
+<span class="n">cpu</span><span class="o">.</span><span class="n">rdi</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span>
+<span class="n">cpu</span><span class="o">.</span><span class="n">rsi</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">argv</span><span class="p">)</span>
 
-<span class="c1"># Configure the stack pointer</span>
-<span class="n">sp</span> <span class="o">=</span> <span class="n">stack</span><span class="o">.</span><span class="n">get_pointer</span><span class="p">()</span>
-<span class="n">cpu</span><span class="o">.</span><span class="n">rsp</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">sp</span><span class="p">)</span>
-
-<span class="c1"># Emulate</span>
 <span class="n">emulator</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">emulators</span><span class="o">.</span><span class="n">UnicornEmulator</span><span class="p">(</span><span class="n">platform</span><span class="p">)</span>
-
-<span class="c1"># Use code bounds from the ELF</span>
 <span class="n">emulator</span><span class="o">.</span><span class="n">add_exit_point</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
-<span class="k">for</span> <span class="n">bound</span> <span class="ow">in</span> <span class="n">code</span><span class="o">.</span><span class="n">bounds</span><span class="p">:</span>
-    <span class="n">machine</span><span class="o">.</span><span class="n">add_bound</span><span class="p">(</span><span class="n">bound</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">bound</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span>
-
+<span class="k">for</span> <span class="n">start</span><span class="p">,</span> <span class="n">end</span> <span class="ow">in</span> <span class="n">code</span><span class="o">.</span><span class="n">bounds</span><span class="p">:</span>
+    <span class="n">machine</span><span class="o">.</span><span class="n">add_bound</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="n">end</span><span class="p">)</span>
 <span class="n">machine</span><span class="o">.</span><span class="n">emulate</span><span class="p">(</span><span class="n">emulator</span><span class="p">)</span>
 </pre></div>
 </div>
@@ -266,9 +223,9 @@ and set <code class="docutils literal notranslate"><span class="pre">rdi</span><
 <p>We halt execution before the final return (which won’t work),
 and read out the result from <code class="docutils literal notranslate"><span class="pre">rax</span></code>.</p>
 <p>Here is what running the harness looks like:</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>$ python3 elf.amd64.py foobar
-[+] starting emulation at 0x1001120
-[+] emulation complete
+<p>The example below assumes you have already entered the repository dev shell
+with <code class="docutils literal notranslate"><span class="pre">nix</span> <span class="pre">develop</span></code>.</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>$ python3 ../run_case.py elf amd64 foobar
 </pre></div>
 </div>
 <p>Since “foobar” is length six, we have harnessed <code class="docutils literal notranslate"><span class="pre">elf.amd64.elf</span></code> completely.</p>
@@ -311,7 +268,7 @@ and read out the result from <code class="docutils literal notranslate"><span cl
 <li class="toctree-l2"><a class="reference internal" href="../local-types-and-the-heap.html">Local Types and the Heap</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../modeling-and-hooking/index.html">Modeling and Hooking</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../analyses/index.html">Analyses</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../fuzzing.html">Fuzzing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../fuzzing/index.html">Fuzzing</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../../reference/index.html">Reference</a></li>

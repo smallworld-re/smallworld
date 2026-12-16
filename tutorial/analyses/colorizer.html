@@ -5,17 +5,17 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Colorizer Analysis Tutorial &#8212; SmallWorld 3.0.1 documentation</title>
+    <title>Colorizer Analysis Tutorial &#8212; SmallWorld 4.0.0 documentation</title>
     <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=5ecbeea2" />
     <link rel="stylesheet" type="text/css" href="../../_static/basic.css?v=b08954a9" />
     <link rel="stylesheet" type="text/css" href="../../_static/alabaster.css?v=27fed22d" />
-    <script src="../../_static/documentation_options.js?v=08bfcbec"></script>
+    <script src="../../_static/documentation_options.js?v=3304f9e4"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <link rel="author" title="About these documents" href="../../about.html" />
     <link rel="index" title="Index" href="../../genindex.html" />
     <link rel="search" title="Search" href="../../search.html" />
-    <link rel="next" title="Fuzzing" href="../fuzzing.html" />
+    <link rel="next" title="Fuzzing" href="../fuzzing/index.html" />
     <link rel="prev" title="Coverage Frontier Analysis Tutorial" href="coverage-frontier.html" />
    
   <link rel="stylesheet" href="../../_static/custom.css" type="text/css" />
@@ -57,13 +57,13 @@ colorizer analysis can be of use.</p>
 │           0x00001165      8945ec         mov dword [var_14h], eax
 │           0x00001168      c745e80900..   mov dword [var_18h], 9
 │           0x0000116f      8b45ec         mov eax, dword [var_14h]
-│           0x00001172      488d158b0e..   lea rdx, str.n_d_n          ; 0x2004 ; &quot;n=%d\n&quot;
+│           0x00001172      488d158b0e..   lea rdx, str.n_d_n          ; 0x2004 ; "n=%d\n"
 │           0x00001179      89c6           mov esi, eax
 │           0x0000117b      4889d7         mov rdi, rdx                ; const char *format
 │           0x0000117e      b800000000     mov eax, 0
 │           0x00001183      e8b8feffff     call sym.imp.printf         ; int printf(const char *format)
 │           0x00001188      488b45f8       mov rax, qword [string]
-│           0x0000118c      488d15770e..   lea rdx, str.a_lX_n         ; 0x200a ; &quot;a=%lX\n&quot;
+│           0x0000118c      488d15770e..   lea rdx, str.a_lX_n         ; 0x200a ; "a=%lX\n"
 │           0x00001193      4889c6         mov rsi, rax
 │           0x00001196      4889d7         mov rdi, rdx                ; const char *format
 │           0x00001199      b800000000     mov eax, 0
@@ -76,7 +76,7 @@ colorizer analysis can be of use.</p>
 │      ┌──&gt; 0x000011b5      8b45f4         mov eax, dword [var_ch]
 │      ╎│   0x000011b8      4898           cdqe
 │      ╎│   0x000011ba      488d148500..   lea rdx, [rax*4]
-│      ╎│   0x000011c2      488d05772e..   lea rax, obj.mints          ; 0x4040 ; U&quot;=J`\W9J\x1a\v&quot;
+│      ╎│   0x000011c2      488d05772e..   lea rax, obj.mints          ; 0x4040 ; U"=J`\W9J\x1a\v"
 │      ╎│   0x000011c9      8b0402         mov eax, dword [rdx + rax]
 │      ╎│   0x000011cc      4898           cdqe
 │      ╎│   0x000011ce      480145f8       add qword [string], rax
@@ -86,7 +86,7 @@ colorizer analysis can be of use.</p>
 │      ╎    0x000011d9      3b45e8         cmp eax, dword [var_18h]
 │      └──&lt; 0x000011dc      7cd7           jl 0x11b5
 │           0x000011de      488b45f8       mov rax, qword [string]
-│           0x000011e2      488d15210e..   lea rdx, str.a_lX_n         ; 0x200a ; &quot;a=%lX\n&quot;
+│           0x000011e2      488d15210e..   lea rdx, str.a_lX_n         ; 0x200a ; "a=%lX\n"
 │           0x000011e9      4889c6         mov rsi, rax
 │           0x000011ec      4889d7         mov rdi, rdx                ; const char *format
 │           0x000011ef      b800000000     mov eax, 0
@@ -99,7 +99,7 @@ colorizer analysis can be of use.</p>
 │      ┌──&gt; 0x00001204      8b45f0         mov eax, dword [var_10h]
 │      ╎│   0x00001207      4898           cdqe
 │      ╎│   0x00001209      488d148500..   lea rdx, [rax*4]
-│      ╎│   0x00001211      488d05282e..   lea rax, obj.mints          ; 0x4040 ; U&quot;=J`\W9J\x1a\v&quot;
+│      ╎│   0x00001211      488d05282e..   lea rax, obj.mints          ; 0x4040 ; U"=J`\W9J\x1a\v"
 │      ╎│   0x00001218      8b0402         mov eax, dword [rdx + rax]
 │      ╎│   0x0000121b      4898           cdqe
 │      ╎│   0x0000121d      482945f8       sub qword [string], rax
@@ -147,7 +147,7 @@ seen before, but here is the kind of code that will do this.</p>
 
 <span class="n">base_address</span> <span class="o">=</span> <span class="mh">0x0</span>
 <span class="n">code</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">memory</span><span class="o">.</span><span class="n">code</span><span class="o">.</span><span class="n">Executable</span><span class="o">.</span><span class="n">from_elf</span><span class="p">(</span>
-    <span class="nb">open</span><span class="p">(</span><span class="s2">&quot;c-example&quot;</span><span class="p">,</span> <span class="s2">&quot;rb&quot;</span><span class="p">),</span> <span class="n">address</span><span class="o">=</span><span class="n">base_address</span>
+    <span class="nb">open</span><span class="p">(</span><span class="s2">"c-example"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">),</span> <span class="n">address</span><span class="o">=</span><span class="n">base_address</span>
 <span class="p">)</span>
 <span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">code</span><span class="p">)</span>
 
@@ -158,7 +158,7 @@ seen before, but here is the kind of code that will do this.</p>
 
 <span class="n">entry_point</span> <span class="o">=</span> <span class="mh">0x1149</span> <span class="o">+</span> <span class="n">base_address</span>
 
-<span class="c1"># call to &quot;system&quot;</span>
+<span class="c1"># call to "system"</span>
 <span class="n">exit_point</span> <span class="o">=</span> <span class="mh">0x123B</span>
 
 <span class="n">cpu</span><span class="o">.</span><span class="n">rip</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">entry_point</span><span class="p">)</span>
@@ -166,11 +166,11 @@ seen before, but here is the kind of code that will do this.</p>
 <span class="n">machine</span><span class="o">.</span><span class="n">add_exit_point</span><span class="p">(</span><span class="n">exit_point</span><span class="p">)</span>
 
 <span class="n">printf</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">models</span><span class="o">.</span><span class="n">Model</span><span class="o">.</span><span class="n">lookup</span><span class="p">(</span>
-    <span class="s2">&quot;printf&quot;</span><span class="p">,</span> <span class="n">platform</span><span class="p">,</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">platforms</span><span class="o">.</span><span class="n">ABI</span><span class="o">.</span><span class="n">SYSTEMV</span><span class="p">,</span> <span class="mh">0x1040</span> <span class="o">+</span> <span class="n">base_address</span>
+    <span class="s2">"printf"</span><span class="p">,</span> <span class="n">platform</span><span class="p">,</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">platforms</span><span class="o">.</span><span class="n">ABI</span><span class="o">.</span><span class="n">SYSTEMV</span><span class="p">,</span> <span class="mh">0x1040</span> <span class="o">+</span> <span class="n">base_address</span>
 <span class="p">)</span>
 <span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">printf</span><span class="p">)</span>
 <span class="n">printf</span><span class="o">.</span><span class="n">allow_imprecise</span> <span class="o">=</span> <span class="kc">True</span>
-<span class="n">code</span><span class="o">.</span><span class="n">update_symbol_value</span><span class="p">(</span><span class="s2">&quot;printf&quot;</span><span class="p">,</span> <span class="n">printf</span><span class="o">.</span><span class="n">_address</span><span class="p">)</span>
+<span class="n">code</span><span class="o">.</span><span class="n">update_symbol_value</span><span class="p">(</span><span class="s2">"printf"</span><span class="p">,</span> <span class="n">printf</span><span class="o">.</span><span class="n">_address</span><span class="p">)</span>
 </pre></div>
 </div>
 <p>A few things to point out here. First, we set, as our exit point, the
@@ -207,7 +207,7 @@ is code that does this.</p>
 <span class="k">def</span><span class="w"> </span><span class="nf">collect_hints</span><span class="p">(</span><span class="n">hint</span><span class="p">):</span>
     <span class="k">global</span> <span class="n">the_color</span>  <span class="c1"># noqa</span>
     <span class="k">if</span> <span class="n">hint</span><span class="o">.</span><span class="n">pc</span> <span class="o">==</span> <span class="mh">0x1238</span><span class="p">:</span>
-        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;First pass, color in rdi @ pc=0x</span><span class="si">{</span><span class="n">hint</span><span class="o">.</span><span class="n">pc</span><span class="si">:</span><span class="s2">x</span><span class="si">}</span><span class="s2"> is </span><span class="si">{</span><span class="n">hint</span><span class="o">.</span><span class="n">color</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"First pass, color in rdi @ pc=0x</span><span class="si">{</span><span class="n">hint</span><span class="o">.</span><span class="n">pc</span><span class="si">:</span><span class="s2">x</span><span class="si">}</span><span class="s2"> is </span><span class="si">{</span><span class="n">hint</span><span class="o">.</span><span class="n">color</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
         <span class="n">the_color</span> <span class="o">=</span> <span class="n">hint</span><span class="o">.</span><span class="n">color</span>
 
 
@@ -232,9 +232,9 @@ is the first observation.</p>
 
 <span class="k">def</span><span class="w"> </span><span class="nf">collect_hints2</span><span class="p">(</span><span class="n">hint</span><span class="p">):</span>
     <span class="k">global</span> <span class="n">the_color</span>  <span class="c1"># noqa</span>
-    <span class="k">if</span> <span class="n">hint</span><span class="o">.</span><span class="n">color</span> <span class="o">==</span> <span class="n">the_color</span> <span class="ow">and</span> <span class="n">hint</span><span class="o">.</span><span class="n">message</span> <span class="o">==</span> <span class="s2">&quot;read-def&quot;</span><span class="p">:</span>
+    <span class="k">if</span> <span class="n">hint</span><span class="o">.</span><span class="n">color</span> <span class="o">==</span> <span class="n">the_color</span> <span class="ow">and</span> <span class="n">hint</span><span class="o">.</span><span class="n">message</span> <span class="o">==</span> <span class="s2">"read-def"</span><span class="p">:</span>
         <span class="nb">print</span><span class="p">(</span>
-            <span class="sa">f</span><span class="s2">&quot;Second pass, first obs of color </span><span class="si">{</span><span class="n">the_color</span><span class="si">}</span><span class="s2"> is pc=0x</span><span class="si">{</span><span class="n">hint</span><span class="o">.</span><span class="n">pc</span><span class="si">:</span><span class="s2">x</span><span class="si">}</span><span class="s2">, in </span><span class="si">{</span><span class="n">hint</span><span class="o">.</span><span class="n">reg_name</span><span class="si">}</span><span class="s2">&quot;</span>
+            <span class="sa">f</span><span class="s2">"Second pass, first obs of color </span><span class="si">{</span><span class="n">the_color</span><span class="si">}</span><span class="s2"> is pc=0x</span><span class="si">{</span><span class="n">hint</span><span class="o">.</span><span class="n">pc</span><span class="si">:</span><span class="s2">x</span><span class="si">}</span><span class="s2">, in </span><span class="si">{</span><span class="n">hint</span><span class="o">.</span><span class="n">reg_name</span><span class="si">}</span><span class="s2">"</span>
         <span class="p">)</span>
 
 
@@ -270,7 +270,7 @@ assigned in both and the same trace will get executed.</p>
 
 <span class="n">base_address</span> <span class="o">=</span> <span class="mh">0x0</span>
 <span class="n">code</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">memory</span><span class="o">.</span><span class="n">code</span><span class="o">.</span><span class="n">Executable</span><span class="o">.</span><span class="n">from_elf</span><span class="p">(</span>
-    <span class="nb">open</span><span class="p">(</span><span class="s2">&quot;c-example&quot;</span><span class="p">,</span> <span class="s2">&quot;rb&quot;</span><span class="p">),</span> <span class="n">address</span><span class="o">=</span><span class="n">base_address</span>
+    <span class="nb">open</span><span class="p">(</span><span class="s2">"c-example"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">),</span> <span class="n">address</span><span class="o">=</span><span class="n">base_address</span>
 <span class="p">)</span>
 <span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">code</span><span class="p">)</span>
 
@@ -281,7 +281,7 @@ assigned in both and the same trace will get executed.</p>
 
 <span class="n">entry_point</span> <span class="o">=</span> <span class="mh">0x1149</span> <span class="o">+</span> <span class="n">base_address</span>
 
-<span class="c1"># call to &quot;system&quot;</span>
+<span class="c1"># call to "system"</span>
 <span class="n">exit_point</span> <span class="o">=</span> <span class="mh">0x123B</span>
 
 <span class="n">cpu</span><span class="o">.</span><span class="n">rip</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">entry_point</span><span class="p">)</span>
@@ -289,11 +289,11 @@ assigned in both and the same trace will get executed.</p>
 <span class="n">machine</span><span class="o">.</span><span class="n">add_exit_point</span><span class="p">(</span><span class="n">exit_point</span><span class="p">)</span>
 
 <span class="n">printf</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">models</span><span class="o">.</span><span class="n">Model</span><span class="o">.</span><span class="n">lookup</span><span class="p">(</span>
-    <span class="s2">&quot;printf&quot;</span><span class="p">,</span> <span class="n">platform</span><span class="p">,</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">platforms</span><span class="o">.</span><span class="n">ABI</span><span class="o">.</span><span class="n">SYSTEMV</span><span class="p">,</span> <span class="mh">0x1040</span> <span class="o">+</span> <span class="n">base_address</span>
+    <span class="s2">"printf"</span><span class="p">,</span> <span class="n">platform</span><span class="p">,</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">platforms</span><span class="o">.</span><span class="n">ABI</span><span class="o">.</span><span class="n">SYSTEMV</span><span class="p">,</span> <span class="mh">0x1040</span> <span class="o">+</span> <span class="n">base_address</span>
 <span class="p">)</span>
 <span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">printf</span><span class="p">)</span>
 <span class="n">printf</span><span class="o">.</span><span class="n">allow_imprecise</span> <span class="o">=</span> <span class="kc">True</span>
-<span class="n">code</span><span class="o">.</span><span class="n">update_symbol_value</span><span class="p">(</span><span class="s2">&quot;printf&quot;</span><span class="p">,</span> <span class="n">printf</span><span class="o">.</span><span class="n">_address</span><span class="p">)</span>
+<span class="n">code</span><span class="o">.</span><span class="n">update_symbol_value</span><span class="p">(</span><span class="s2">"printf"</span><span class="p">,</span> <span class="n">printf</span><span class="o">.</span><span class="n">_address</span><span class="p">)</span>
 
 <span class="c1"># first pass through to figure out color for rax/rdi</span>
 <span class="c1"># at instruction</span>
@@ -306,7 +306,7 @@ assigned in both and the same trace will get executed.</p>
 <span class="k">def</span><span class="w"> </span><span class="nf">collect_hints</span><span class="p">(</span><span class="n">hint</span><span class="p">):</span>
     <span class="k">global</span> <span class="n">the_color</span>  <span class="c1"># noqa</span>
     <span class="k">if</span> <span class="n">hint</span><span class="o">.</span><span class="n">pc</span> <span class="o">==</span> <span class="mh">0x1238</span><span class="p">:</span>
-        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;First pass, color in rdi @ pc=0x</span><span class="si">{</span><span class="n">hint</span><span class="o">.</span><span class="n">pc</span><span class="si">:</span><span class="s2">x</span><span class="si">}</span><span class="s2"> is </span><span class="si">{</span><span class="n">hint</span><span class="o">.</span><span class="n">color</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"First pass, color in rdi @ pc=0x</span><span class="si">{</span><span class="n">hint</span><span class="o">.</span><span class="n">pc</span><span class="si">:</span><span class="s2">x</span><span class="si">}</span><span class="s2"> is </span><span class="si">{</span><span class="n">hint</span><span class="o">.</span><span class="n">color</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
         <span class="n">the_color</span> <span class="o">=</span> <span class="n">hint</span><span class="o">.</span><span class="n">color</span>
 
 
@@ -322,9 +322,9 @@ assigned in both and the same trace will get executed.</p>
 
 <span class="k">def</span><span class="w"> </span><span class="nf">collect_hints2</span><span class="p">(</span><span class="n">hint</span><span class="p">):</span>
     <span class="k">global</span> <span class="n">the_color</span>  <span class="c1"># noqa</span>
-    <span class="k">if</span> <span class="n">hint</span><span class="o">.</span><span class="n">color</span> <span class="o">==</span> <span class="n">the_color</span> <span class="ow">and</span> <span class="n">hint</span><span class="o">.</span><span class="n">message</span> <span class="o">==</span> <span class="s2">&quot;read-def&quot;</span><span class="p">:</span>
+    <span class="k">if</span> <span class="n">hint</span><span class="o">.</span><span class="n">color</span> <span class="o">==</span> <span class="n">the_color</span> <span class="ow">and</span> <span class="n">hint</span><span class="o">.</span><span class="n">message</span> <span class="o">==</span> <span class="s2">"read-def"</span><span class="p">:</span>
         <span class="nb">print</span><span class="p">(</span>
-            <span class="sa">f</span><span class="s2">&quot;Second pass, first obs of color </span><span class="si">{</span><span class="n">the_color</span><span class="si">}</span><span class="s2"> is pc=0x</span><span class="si">{</span><span class="n">hint</span><span class="o">.</span><span class="n">pc</span><span class="si">:</span><span class="s2">x</span><span class="si">}</span><span class="s2">, in </span><span class="si">{</span><span class="n">hint</span><span class="o">.</span><span class="n">reg_name</span><span class="si">}</span><span class="s2">&quot;</span>
+            <span class="sa">f</span><span class="s2">"Second pass, first obs of color </span><span class="si">{</span><span class="n">the_color</span><span class="si">}</span><span class="s2"> is pc=0x</span><span class="si">{</span><span class="n">hint</span><span class="o">.</span><span class="n">pc</span><span class="si">:</span><span class="s2">x</span><span class="si">}</span><span class="s2">, in </span><span class="si">{</span><span class="n">hint</span><span class="o">.</span><span class="n">reg_name</span><span class="si">}</span><span class="s2">"</span>
         <span class="p">)</span>
 
 
@@ -340,7 +340,7 @@ assigned in both and the same trace will get executed.</p>
 to <code class="docutils literal notranslate"><span class="pre">system</span></code> come from? It takes no arguments but we can filter the
 output to get just the operative parts which come from the print
 statements in those two hint callbacks.</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>$ python3 c-example.py 2&gt; /dev/null | egrep &#39;(First pass|Second pass)&#39;
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>$ python3 c-example.py 2&gt; /dev/null | egrep '(First pass|Second pass)'
 First pass, color in rdi @ pc=0x1238 is 8594311575614880821
 Second pass, first obs of color 8594311575614880821 is pc=0x1151, in rdi
 </pre></div>
@@ -372,7 +372,7 @@ as described in <a class="reference internal" href="../../concepts/analyses/colo
 <p>We can now derive where the value in <code class="docutils literal notranslate"><span class="pre">rax</span></code> comes from at instruction
 <code class="docutils literal notranslate"><span class="pre">0x1238</span></code> with the code</p>
 <div class="highlight-Python notranslate"><div class="highlight"><pre><span></span><span class="c1"># directly ask for a derivation of the value in rax in instruction 0x1238</span>
-<span class="n">der</span> <span class="o">=</span> <span class="n">crw</span><span class="o">.</span><span class="n">graph</span><span class="o">.</span><span class="n">derive</span><span class="p">(</span><span class="mh">0x1238</span><span class="p">,</span> <span class="kc">True</span><span class="p">,</span> <span class="n">RegisterDef</span><span class="p">(</span><span class="s2">&quot;rax&quot;</span><span class="p">,</span> <span class="mi">8</span><span class="p">))</span>
+<span class="n">der</span> <span class="o">=</span> <span class="n">crw</span><span class="o">.</span><span class="n">graph</span><span class="o">.</span><span class="n">derive</span><span class="p">(</span><span class="mh">0x1238</span><span class="p">,</span> <span class="kc">True</span><span class="p">,</span> <span class="n">RegisterDef</span><span class="p">(</span><span class="s2">"rax"</span><span class="p">,</span> <span class="mi">8</span><span class="p">))</span>
 <span class="k">for</span> <span class="n">r</span> <span class="ow">in</span> <span class="n">der</span><span class="p">:</span>
 </pre></div>
 </div>
@@ -399,7 +399,7 @@ as described in <a class="reference internal" href="../../concepts/analyses/colo
 
 <span class="n">base_address</span> <span class="o">=</span> <span class="mh">0x0</span>
 <span class="n">code</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">memory</span><span class="o">.</span><span class="n">code</span><span class="o">.</span><span class="n">Executable</span><span class="o">.</span><span class="n">from_elf</span><span class="p">(</span>
-    <span class="nb">open</span><span class="p">(</span><span class="s2">&quot;c-example&quot;</span><span class="p">,</span> <span class="s2">&quot;rb&quot;</span><span class="p">),</span> <span class="n">address</span><span class="o">=</span><span class="n">base_address</span>
+    <span class="nb">open</span><span class="p">(</span><span class="s2">"c-example"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">),</span> <span class="n">address</span><span class="o">=</span><span class="n">base_address</span>
 <span class="p">)</span>
 <span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">code</span><span class="p">)</span>
 
@@ -410,7 +410,7 @@ as described in <a class="reference internal" href="../../concepts/analyses/colo
 
 <span class="n">entry_point</span> <span class="o">=</span> <span class="mh">0x1149</span> <span class="o">+</span> <span class="n">base_address</span>
 
-<span class="c1"># call to &quot;system&quot;</span>
+<span class="c1"># call to "system"</span>
 <span class="n">exit_point</span> <span class="o">=</span> <span class="mh">0x123B</span>
 
 <span class="n">cpu</span><span class="o">.</span><span class="n">rip</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">entry_point</span><span class="p">)</span>
@@ -418,11 +418,11 @@ as described in <a class="reference internal" href="../../concepts/analyses/colo
 <span class="n">machine</span><span class="o">.</span><span class="n">add_exit_point</span><span class="p">(</span><span class="n">exit_point</span><span class="p">)</span>
 
 <span class="n">printf</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">models</span><span class="o">.</span><span class="n">Model</span><span class="o">.</span><span class="n">lookup</span><span class="p">(</span>
-    <span class="s2">&quot;printf&quot;</span><span class="p">,</span> <span class="n">platform</span><span class="p">,</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">platforms</span><span class="o">.</span><span class="n">ABI</span><span class="o">.</span><span class="n">SYSTEMV</span><span class="p">,</span> <span class="mh">0x1040</span> <span class="o">+</span> <span class="n">base_address</span>
+    <span class="s2">"printf"</span><span class="p">,</span> <span class="n">platform</span><span class="p">,</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">platforms</span><span class="o">.</span><span class="n">ABI</span><span class="o">.</span><span class="n">SYSTEMV</span><span class="p">,</span> <span class="mh">0x1040</span> <span class="o">+</span> <span class="n">base_address</span>
 <span class="p">)</span>
 <span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">printf</span><span class="p">)</span>
 <span class="n">printf</span><span class="o">.</span><span class="n">allow_imprecise</span> <span class="o">=</span> <span class="kc">True</span>
-<span class="n">code</span><span class="o">.</span><span class="n">update_symbol_value</span><span class="p">(</span><span class="s2">&quot;printf&quot;</span><span class="p">,</span> <span class="n">printf</span><span class="o">.</span><span class="n">_address</span><span class="p">)</span>
+<span class="n">code</span><span class="o">.</span><span class="n">update_symbol_value</span><span class="p">(</span><span class="s2">"printf"</span><span class="p">,</span> <span class="n">printf</span><span class="o">.</span><span class="n">_address</span><span class="p">)</span>
 
 <span class="c1"># New and interesting stuff follows:</span>
 
@@ -435,9 +435,9 @@ as described in <a class="reference internal" href="../../concepts/analyses/colo
 <span class="n">crw</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">perturbed_machine</span><span class="p">)</span>
 
 <span class="c1"># directly ask for a derivation of the value in rax in instruction 0x1238</span>
-<span class="n">der</span> <span class="o">=</span> <span class="n">crw</span><span class="o">.</span><span class="n">graph</span><span class="o">.</span><span class="n">derive</span><span class="p">(</span><span class="mh">0x1238</span><span class="p">,</span> <span class="kc">True</span><span class="p">,</span> <span class="n">RegisterDef</span><span class="p">(</span><span class="s2">&quot;rax&quot;</span><span class="p">,</span> <span class="mi">8</span><span class="p">))</span>
+<span class="n">der</span> <span class="o">=</span> <span class="n">crw</span><span class="o">.</span><span class="n">graph</span><span class="o">.</span><span class="n">derive</span><span class="p">(</span><span class="mh">0x1238</span><span class="p">,</span> <span class="kc">True</span><span class="p">,</span> <span class="n">RegisterDef</span><span class="p">(</span><span class="s2">"rax"</span><span class="p">,</span> <span class="mi">8</span><span class="p">))</span>
 <span class="k">for</span> <span class="n">r</span> <span class="ow">in</span> <span class="n">der</span><span class="p">:</span>
-    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;derivation result is pc=0x</span><span class="si">{</span><span class="n">r</span><span class="o">.</span><span class="n">pc</span><span class="si">:</span><span class="s2">x</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="n">r</span><span class="o">.</span><span class="n">wr</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"derivation result is pc=0x</span><span class="si">{</span><span class="n">r</span><span class="o">.</span><span class="n">pc</span><span class="si">:</span><span class="s2">x</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="n">r</span><span class="o">.</span><span class="n">wr</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </pre></div>
 </div>
 <p>We can run this (discarding the stderr output which is considerable) with</p>
@@ -445,7 +445,7 @@ as described in <a class="reference internal" href="../../concepts/analyses/colo
 n=1159780329
 a=774520D7E98D7C35
 a=774520D73720C51C
-derivation result is pc=0x1151: ReadInfo(info=RegisterInfo(color=3, is_new=True, register=RegisterDef(name=&#39;rdi&#39;, size=8)))
+derivation result is pc=0x1151: ReadInfo(info=RegisterInfo(color=3, is_new=True, register=RegisterDef(name='rdi', size=8)))
 </pre></div>
 </div>
 <p>We obtain the answer we wanted directly, namely that <code class="docutils literal notranslate"><span class="pre">rax</span></code> at
@@ -495,7 +495,7 @@ for more details.</p>
 <li class="toctree-l2"><a class="reference internal" href="../local-types-and-the-heap.html">Local Types and the Heap</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../modeling-and-hooking/index.html">Modeling and Hooking</a></li>
 <li class="toctree-l2 current"><a class="reference internal" href="index.html">Analyses</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../fuzzing.html">Fuzzing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../fuzzing/index.html">Fuzzing</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../../reference/index.html">Reference</a></li>
@@ -510,7 +510,7 @@ for more details.</p>
   <li><a href="../index.html">Tutorials</a><ul>
   <li><a href="index.html">Analyses</a><ul>
       <li>Previous: <a href="coverage-frontier.html" title="previous chapter">Coverage Frontier Analysis Tutorial</a></li>
-      <li>Next: <a href="../fuzzing.html" title="next chapter">Fuzzing</a></li>
+      <li>Next: <a href="../fuzzing/index.html" title="next chapter">Fuzzing</a></li>
   </ul></li>
   </ul></li>
   </ul></li>

@@ -5,11 +5,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Object File Loaders &#8212; SmallWorld 3.0.1 documentation</title>
+    <title>Object File Loaders &#8212; SmallWorld 4.0.0 documentation</title>
     <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=5ecbeea2" />
     <link rel="stylesheet" type="text/css" href="../../../_static/basic.css?v=b08954a9" />
     <link rel="stylesheet" type="text/css" href="../../../_static/alabaster.css?v=27fed22d" />
-    <script src="../../../_static/documentation_options.js?v=08bfcbec"></script>
+    <script src="../../../_static/documentation_options.js?v=3304f9e4"></script>
     <script src="../../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <link rel="author" title="About these documents" href="../../../about.html" />
@@ -225,8 +225,8 @@ These serve a lot of purposes, including marking exports,
 indicating required imports, and just generally indicating
 interesting locations and metadata within the file.</p>
 <p>SmallWorld harnesses can access symbols within an ELF
-using <code class="docutils literal notranslate"><span class="pre">ELFExecutable.get_symbol_value()</span></code>
-and <code class="docutils literal notranslate"><span class="pre">ELFExecutable.get_symbol_size()</span></code>.
+using <code class="docutils literal notranslate"><span class="pre">ElfExecutable.get_symbol_value()</span></code>
+and <code class="docutils literal notranslate"><span class="pre">ElfExecutable.get_symbol_size()</span></code>.
 These both take a string specifying the symbol’s name,
 and will raise an exception if the symbol doesn’t exist.</p>
 <p>Any time an image uses an undefined symbol,
@@ -237,16 +237,16 @@ how they are specified in the ELF file,
 and how they are used by the program loader is entirely platform specific.
 Currently, only common, relatively simple relocation types are supported by SmallWorld.</p>
 <p>SmallWorld has two methods to populate a symbol and update its relocations.</p>
-<p>The first is <code class="docutils literal notranslate"><span class="pre">ELFExecutable.update_symbol_value()</span></code>
+<p>The first is <code class="docutils literal notranslate"><span class="pre">ElfExecutable.update_symbol_value()</span></code>
 It takes the name of a symbol, and the new integer value.
-It will overwrite the value of the symbol recorded in the <code class="docutils literal notranslate"><span class="pre">ELFExecutable</span></code>,
+It will overwrite the value of the symbol recorded in the <code class="docutils literal notranslate"><span class="pre">ElfExecutable</span></code>,
 and apply any relocations associated with the symbol.
 It will raise an exception if there is no symbol with that
 name in the ELF, if the symbol has an associated relocation
 that SmallWorld can’t handle, or (in rare cases) where there
 are multiple symbols with the same name in the ELF.</p>
-<p>The second is <code class="docutils literal notranslate"><span class="pre">ELFExecutable.link_elf()</span></code>
-This takes a second <code class="docutils literal notranslate"><span class="pre">ELFExecutable</span></code>,
+<p>The second is <code class="docutils literal notranslate"><span class="pre">ElfExecutable.link_elf()</span></code>
+This takes a second <code class="docutils literal notranslate"><span class="pre">ElfExecutable</span></code>,
 and updates all undefined symbols in the first ELF
 with the values of defined symbols that share the same name
 in the second ELF.
@@ -277,7 +277,7 @@ Whereas most relocations compute some value from the symbol and write that into 
 copy relocations compute an address based off the symbol, dereference that,
 and copy the retrieved data into the image.</p>
 <p>This is extremely annoying to model in a harness,
-since the <code class="docutils literal notranslate"><span class="pre">ELFExecutable</span></code> objects don’t have access to a complete memory image,
+since the <code class="docutils literal notranslate"><span class="pre">ElfExecutable</span></code> objects don’t have access to a complete memory image,
 and in a number of cases, the relevant memory gets initialized at runtime,
 between program start and dynamic symbol resolution.</p>
 <p>Currently, SmallWorld breaks the spec a bit, and allows the harness
@@ -293,7 +293,7 @@ that loads and links multiple ELFs.</p>
 <section id="core-dump-loader">
 <h2>Core Dump Loader<a class="headerlink" href="#core-dump-loader" title="Link to this heading">¶</a></h2>
 <p>SmallWorld supports loading Linux core dumps.
-These are modified versions of <code class="docutils literal notranslate"><span class="pre">ELFExecutable</span></code>, loaded
+These are modified versions of <code class="docutils literal notranslate"><span class="pre">ElfExecutable</span></code>, loaded
 using <code class="docutils literal notranslate"><span class="pre">Executable.from_elf_core()</span></code></p>
 <p>Linux core files are very simple ELF files,
 with an extra metadata struct that specifies register state

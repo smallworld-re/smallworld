@@ -5,11 +5,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>C Library Models &#8212; SmallWorld 3.0.1 documentation</title>
+    <title>C Library Models &#8212; SmallWorld 4.0.0 documentation</title>
     <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=5ecbeea2" />
     <link rel="stylesheet" type="text/css" href="../../../_static/basic.css?v=b08954a9" />
     <link rel="stylesheet" type="text/css" href="../../../_static/alabaster.css?v=27fed22d" />
-    <script src="../../../_static/documentation_options.js?v=08bfcbec"></script>
+    <script src="../../../_static/documentation_options.js?v=3304f9e4"></script>
     <script src="../../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <link rel="author" title="About these documents" href="../../../about.html" />
@@ -54,9 +54,24 @@ This page lists the status of our model support</p>
 <li><dl class="simple">
 <dt>System V</dt><dd><ul>
 <li><p>aarch64</p></li>
+<li><p>aarch64 big-endian</p></li>
+<li><p>aarch64 v8.5a</p></li>
+<li><p>aarch64 v8.5a big-endian</p></li>
 <li><p>amd64</p></li>
-<li><p>armel (arm v5t)</p></li>
-<li><p>armhf (arm v7a)</p></li>
+<li><p>arm v4t (soft-float)</p></li>
+<li><p>arm v5t (soft-float)</p></li>
+<li><p>arm v4t and v5t big-endian (BE32, soft-float)</p></li>
+<li><p>arm v6k (soft-float)</p></li>
+<li><p>arm v6m (soft-float)</p></li>
+<li><p>arm v7a (hard-float)</p></li>
+<li><p>arm v7em (hard-float)</p></li>
+<li><p>arm v7m (soft-float)</p></li>
+<li><p>arm v7r (hard-float)</p></li>
+<li><p>arm v8a (hard-float)</p></li>
+<li><p>arm v8r (hard-float)</p></li>
+<li><p>arm v6k big-endian (BE8, soft-float)</p></li>
+<li><p>arm v7a, v7r, v8a and v8r big-endian (BE8, hard-float)</p></li>
+<li><p>arm v8m (soft-float)</p></li>
 <li><p>i386</p></li>
 <li><p>mips</p></li>
 <li><p>mipsel</p></li>
@@ -68,7 +83,44 @@ This page lists the status of our model support</p>
 </dd>
 </dl>
 </li>
+<li><dl class="simple">
+<dt>SDCC (<code class="docutils literal notranslate"><span class="pre">ABI.SDCC</span></code>, <code class="docutils literal notranslate"><span class="pre">ABI.SDCCSTACKAUTO</span></code>)</dt><dd><ul>
+<li><p>mcs51 (8051)</p></li>
 </ul>
+</dd>
+</dl>
+</li>
+</ul>
+<p>SDCC’s two 8051 conventions differ only in where arguments after the first
+go.  Both pass the first argument in DPL, DPH, B and A, least significant byte
+first (and R4-R7 too, for a long long), and return values the same way; both
+pass every argument of a variadic function on the stack.  Under
+<code class="docutils literal notranslate"><span class="pre">--stack-auto</span></code>, or for a <code class="docutils literal notranslate"><span class="pre">__reentrant</span></code> function (<code class="docutils literal notranslate"><span class="pre">ABI.SDCCSTACKAUTO</span></code>),
+later arguments go on the stack.  By default (<code class="docutils literal notranslate"><span class="pre">ABI.SDCC</span></code>), they go in static
+memory belonging to the function, <code class="docutils literal notranslate"><span class="pre">_&lt;function&gt;_PARM_2</span></code> and so on, whose
+addresses the model cannot know: set the model’s <code class="docutils literal notranslate"><span class="pre">parameter_addresses</span></code> to
+their flat addresses, from the linker’s map file.  A variadic 8051 model sets
+<code class="docutils literal notranslate"><span class="pre">variadic</span></code>.</p>
+<p>Models see SDCC’s three-byte generic pointers as flat SmallWorld addresses
+(<code class="docutils literal notranslate"><span class="pre">sdcc_pointer_to_flat</span></code> and <code class="docutils literal notranslate"><span class="pre">flat_to_sdcc_pointer</span></code> in
+<code class="docutils literal notranslate"><span class="pre">smallworld.state.models.mcs51.sdcc</span></code>), with the null pointer as 0, and read
+and write data little-endian, as SDCC stores it.  SDCC’s small, medium and
+large memory models are tested, the medium one with the default convention
+only, since SDCC has no medium-model library for the reentrant one; the huge
+model’s banked code is not modeled.  pdata, the medium model’s home for
+variables, is a page of XDATA, so a pdata pointer and an XDATA pointer can
+name the same byte; a model that returns a pointer into a pdata pointer
+argument’s object - the nearest pointer argument at or below it, in the same
+page - returns a pdata pointer.  As in SDCC’s
+library, a pdata pointer reaches the page the paging SFR - P2, or the SFR the
+CPU’s <code class="docutils literal notranslate"><span class="pre">xpage_sfr</span></code> names - holds at the time of the call.  Only the C99 functions
+SDCC’s library provides are modeled for the 8051.  <code class="docutils literal notranslate"><span class="pre">qsort</span></code> and <code class="docutils literal notranslate"><span class="pre">bsearch</span></code>
+call their comparator back with SDCC’s reentrant convention, as SDCC’s library
+does; a program’s comparator must be declared <code class="docutils literal notranslate"><span class="pre">__reentrant</span></code>, which SDCC does
+not check.  A model calling back into the program gets a function pointer with
+the right convention from its calling context’s <code class="docutils literal notranslate"><span class="pre">function_pointer()</span></code>.
+<code class="docutils literal notranslate"><span class="pre">memset</span></code>, <code class="docutils literal notranslate"><span class="pre">strchr</span></code> and <code class="docutils literal notranslate"><span class="pre">strrchr</span></code> take a <code class="docutils literal notranslate"><span class="pre">char</span></code> rather than an <code class="docutils literal notranslate"><span class="pre">int</span></code>
+on the 8051, as SDCC declares them.</p>
 <p>The model API currently supports six arguments,
 the maximum of any standard C function.
 The underlying calling convention model supports arbitrary arguments.</p>

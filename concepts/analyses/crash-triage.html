@@ -5,11 +5,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Crash Triage Analysis &#8212; SmallWorld 3.0.1 documentation</title>
+    <title>Crash Triage Analysis &#8212; SmallWorld 4.0.0 documentation</title>
     <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=5ecbeea2" />
     <link rel="stylesheet" type="text/css" href="../../_static/basic.css?v=b08954a9" />
     <link rel="stylesheet" type="text/css" href="../../_static/alabaster.css?v=27fed22d" />
-    <script src="../../_static/documentation_options.js?v=08bfcbec"></script>
+    <script src="../../_static/documentation_options.js?v=3304f9e4"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <link rel="author" title="About these documents" href="../../about.html" />
@@ -255,6 +255,11 @@ and report <code class="docutils literal notranslate"><span class="pre">IllegalI
 Otherwise, we report <code class="docutils literal notranslate"><span class="pre">IllegalInstrUnconfirmed</span></code>.</p>
 <p>Using the lifter isn’t precise, since Vex isn’t always consistent
 in labeling illegal instructions with <code class="docutils literal notranslate"><span class="pre">Ijk_NoDecode</span></code>.</p>
+<p>angr can also fail to run an instruction it can decode,
+such as one its machine definition refuses,
+or one that traps on angr but not on Unicorn.
+The analysis then reports <code class="docutils literal notranslate"><span class="pre">DiagnosisEarlyFailure</span></code>,
+which names the exception angr raised and gives its message.</p>
 </section>
 <section id="diagnosing-memory-errors">
 <h3>Diagnosing Memory Errors<a class="headerlink" href="#diagnosing-memory-errors" title="Link to this heading">¶</a></h3>
@@ -315,7 +320,7 @@ could raise a particular trap are entirely
 implementation-specific.  Consider integer divide-by-zero:</p>
 <ul class="simple">
 <li><p>amd64 and i386 raise a specific “div0” exception</p></li>
-<li><p>aarch64, armel, and armhf do not raise any exception; x divided by zero equals zero</p></li>
+<li><p>aarch64, armv6k, and armv7a do not raise any exception; x divided by zero equals zero</p></li>
 <li><p>The mips variants raise a generic “trap” exception that’s indistinguishable from an illegal instruction</p></li>
 </ul>
 <p>Further more, Unicorn is incredibly inconsistent

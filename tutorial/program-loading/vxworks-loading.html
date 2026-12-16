@@ -5,11 +5,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Loading a VXWorks image &#8212; SmallWorld 3.0.1 documentation</title>
+    <title>Loading a VXWorks image &#8212; SmallWorld 4.0.0 documentation</title>
     <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=5ecbeea2" />
     <link rel="stylesheet" type="text/css" href="../../_static/basic.css?v=b08954a9" />
     <link rel="stylesheet" type="text/css" href="../../_static/alabaster.css?v=27fed22d" />
-    <script src="../../_static/documentation_options.js?v=08bfcbec"></script>
+    <script src="../../_static/documentation_options.js?v=3304f9e4"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <link rel="author" title="About these documents" href="../../about.html" />
@@ -54,12 +54,12 @@ add the zip file to git (does not need to be committed):
 <p>In the flake.nix, ensure the following lines are uncommented to include Binary Ninja:
 .. code-block:</p>
 <div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">binaryninja</span> <span class="o">=</span> <span class="p">{</span>
-  <span class="n">url</span> <span class="o">=</span> <span class="s2">&quot;github:jchv/nix-binary-ninja&quot;</span><span class="p">;</span>
-  <span class="n">inputs</span><span class="o">.</span><span class="n">nixpkgs</span><span class="o">.</span><span class="n">follows</span> <span class="o">=</span> <span class="s2">&quot;nixpkgs&quot;</span><span class="p">;</span>
+  <span class="n">url</span> <span class="o">=</span> <span class="s2">"github:jchv/nix-binary-ninja"</span><span class="p">;</span>
+  <span class="n">inputs</span><span class="o">.</span><span class="n">nixpkgs</span><span class="o">.</span><span class="n">follows</span> <span class="o">=</span> <span class="s2">"nixpkgs"</span><span class="p">;</span>
 <span class="p">};</span>
 
 <span class="n">binjaZip</span> <span class="o">=</span> <span class="p">{</span>
-  <span class="n">url</span> <span class="o">=</span> <span class="s2">&quot;path:./binaryninja_linux_stable_ultimate.zip&quot;</span><span class="p">;</span>
+  <span class="n">url</span> <span class="o">=</span> <span class="s2">"path:./binaryninja_linux_stable_ultimate.zip"</span><span class="p">;</span>
   <span class="n">flake</span> <span class="o">=</span> <span class="n">false</span><span class="p">;</span>
 <span class="p">};</span>
 </pre></div>
@@ -84,8 +84,8 @@ metadata to specify base addresses or load addresses. However,
 Binary Ninja can attempt to infer the address. In some cases, this may be incorrect.
 If the user chooses to manually specify a load address, SmallWorld will
 prefer the user’s input over Binary Ninja’s heuristic.</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">filepath</span> <span class="o">=</span> <span class="s2">&quot;path/to/image_vx6_arm_little_endian.bin&quot;</span>
-<span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">filepath</span><span class="p">,</span> <span class="s2">&quot;rb&quot;</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">filepath</span> <span class="o">=</span> <span class="s2">"path/to/image_vx6_arm_little_endian.bin"</span>
+<span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">filepath</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
     <span class="n">code</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">memory</span><span class="o">.</span><span class="n">code</span><span class="o">.</span><span class="n">Executable</span><span class="o">.</span><span class="n">from_vxworks</span><span class="p">(</span><span class="n">f</span><span class="p">)</span>
     <span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">code</span><span class="p">)</span>
 </pre></div>
@@ -129,7 +129,7 @@ prefer the user’s input over Binary Ninja’s heuristic.</p>
 <li class="toctree-l2"><a class="reference internal" href="../local-types-and-the-heap.html">Local Types and the Heap</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../modeling-and-hooking/index.html">Modeling and Hooking</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../analyses/index.html">Analyses</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../fuzzing.html">Fuzzing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../fuzzing/index.html">Fuzzing</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../../reference/index.html">Reference</a></li>

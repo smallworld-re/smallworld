@@ -5,11 +5,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Coverage Frontier Analysis Tutorial &#8212; SmallWorld 3.0.1 documentation</title>
+    <title>Coverage Frontier Analysis Tutorial &#8212; SmallWorld 4.0.0 documentation</title>
     <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=5ecbeea2" />
     <link rel="stylesheet" type="text/css" href="../../_static/basic.css?v=b08954a9" />
     <link rel="stylesheet" type="text/css" href="../../_static/alabaster.css?v=27fed22d" />
-    <script src="../../_static/documentation_options.js?v=08bfcbec"></script>
+    <script src="../../_static/documentation_options.js?v=3304f9e4"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <link rel="author" title="About these documents" href="../../about.html" />
@@ -60,10 +60,10 @@ following function <code class="docutils literal notranslate"><span class="pre">
 │           0x00001153      83e001         and eax, 1
 │           0x00001156      85c0           test eax, eax
 │       ┌─&lt; 0x00001158      7507           jne 0x1161
-│       │   0x0000115a      b824000000     mov eax, 0x24               ; &#39;$&#39;
+│       │   0x0000115a      b824000000     mov eax, 0x24               ; '$'
 │      ┌──&lt; 0x0000115f      eb05           jmp 0x1166
 │      ││   ; CODE XREF from sym.foo @ 0x1158(x)
-│      │└─&gt; 0x00001161      b842000000     mov eax, 0x42               ; &#39;B&#39;
+│      │└─&gt; 0x00001161      b842000000     mov eax, 0x42               ; 'B'
 │      │    ; CODE XREF from sym.foo @ 0x115f(x)
 │      └──&gt; 0x00001166      5d             pop rbp
 └           0x00001167      c3             ret
@@ -108,7 +108,7 @@ assigned to <code class="docutils literal notranslate"><span class="pre">rdi</sp
 of these runs of <code class="docutils literal notranslate"><span class="pre">TraceExecution</span></code> will output a <code class="docutils literal notranslate"><span class="pre">TraceExecutionHint</span></code>
 that is consumed by the <code class="docutils literal notranslate"><span class="pre">CoverageFrontier</span></code> analysis.</p>
 <div class="highlight-Python notranslate"><div class="highlight"><pre><span></span>    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">num_micro_exec</span><span class="p">):</span>
-        <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="se">\n</span><span class="s2">micro exec number </span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+        <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="se">\n</span><span class="s2">micro exec number </span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
         <span class="n">random</span><span class="o">.</span><span class="n">seed</span><span class="p">(</span><span class="n">seed</span> <span class="o">+</span> <span class="n">i</span><span class="p">)</span>
         <span class="n">te</span> <span class="o">=</span> <span class="n">TraceExecution</span><span class="p">(</span><span class="n">hinter</span><span class="p">,</span> <span class="n">num_insns</span><span class="o">=</span><span class="n">num_insns</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="n">seed</span> <span class="o">+</span> <span class="n">i</span><span class="p">)</span>
         <span class="n">machine_copy</span> <span class="o">=</span> <span class="n">copy</span><span class="o">.</span><span class="n">deepcopy</span><span class="p">(</span><span class="n">machine</span><span class="p">)</span>
@@ -167,7 +167,7 @@ This hint’s <code class="docutils literal notranslate"><span class="pre">cover
 
 <span class="n">path</span> <span class="o">=</span> <span class="n">pathlib</span><span class="o">.</span><span class="n">Path</span><span class="p">(</span><span class="vm">__file__</span><span class="p">)</span><span class="o">.</span><span class="n">parent</span><span class="o">.</span><span class="n">resolve</span><span class="p">()</span>
 <span class="n">code</span> <span class="o">=</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">memory</span><span class="o">.</span><span class="n">code</span><span class="o">.</span><span class="n">Executable</span><span class="o">.</span><span class="n">from_elf</span><span class="p">(</span>
-    <span class="nb">open</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">path</span><span class="si">}</span><span class="s2">/cf&quot;</span><span class="p">,</span> <span class="s2">&quot;rb&quot;</span><span class="p">),</span> <span class="n">address</span><span class="o">=</span><span class="mh">0x000</span>
+    <span class="nb">open</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">path</span><span class="si">}</span><span class="s2">/cf"</span><span class="p">,</span> <span class="s2">"rb"</span><span class="p">),</span> <span class="n">address</span><span class="o">=</span><span class="mh">0x000</span>
 <span class="p">)</span>
 <span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">code</span><span class="p">)</span>
 
@@ -205,7 +205,7 @@ This hint’s <code class="docutils literal notranslate"><span class="pre">cover
     <span class="n">cf</span> <span class="o">=</span> <span class="n">CoverageFrontier</span><span class="p">(</span><span class="n">hinter</span><span class="p">)</span>
 
     <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">num_micro_exec</span><span class="p">):</span>
-        <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="se">\n</span><span class="s2">micro exec number </span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+        <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="se">\n</span><span class="s2">micro exec number </span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
         <span class="n">random</span><span class="o">.</span><span class="n">seed</span><span class="p">(</span><span class="n">seed</span> <span class="o">+</span> <span class="n">i</span><span class="p">)</span>
         <span class="n">te</span> <span class="o">=</span> <span class="n">TraceExecution</span><span class="p">(</span><span class="n">hinter</span><span class="p">,</span> <span class="n">num_insns</span><span class="o">=</span><span class="n">num_insns</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="n">seed</span> <span class="o">+</span> <span class="n">i</span><span class="p">)</span>
         <span class="n">machine_copy</span> <span class="o">=</span> <span class="n">copy</span><span class="o">.</span><span class="n">deepcopy</span><span class="p">(</span><span class="n">machine</span><span class="p">)</span>
@@ -223,36 +223,36 @@ This hint’s <code class="docutils literal notranslate"><span class="pre">cover
     <span class="n">e</span> <span class="o">=</span> <span class="p">{}</span>
     <span class="k">for</span> <span class="n">from_pc</span><span class="p">,</span> <span class="n">to_pc_list</span> <span class="ow">in</span> <span class="n">h</span><span class="o">.</span><span class="n">edges</span><span class="p">:</span>
         <span class="n">e</span><span class="p">[</span><span class="n">from_pc</span><span class="p">]</span> <span class="o">=</span> <span class="n">to_pc_list</span>
-        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;0x</span><span class="si">{</span><span class="n">from_pc</span><span class="si">:</span><span class="s2">x</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">,</span> <span class="n">end</span><span class="o">=</span><span class="s2">&quot;&quot;</span><span class="p">)</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"0x</span><span class="si">{</span><span class="n">from_pc</span><span class="si">:</span><span class="s2">x</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">end</span><span class="o">=</span><span class="s2">""</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">from_pc</span> <span class="ow">in</span> <span class="n">h</span><span class="o">.</span><span class="n">branches</span><span class="p">:</span>
-            <span class="nb">print</span><span class="p">(</span><span class="s2">&quot; [branch] &quot;</span><span class="p">,</span> <span class="n">end</span><span class="o">=</span><span class="s2">&quot;&quot;</span><span class="p">)</span>
-        <span class="nb">print</span><span class="p">(</span><span class="s2">&quot; -&gt; [&quot;</span><span class="p">,</span> <span class="n">end</span><span class="o">=</span><span class="s2">&quot;&quot;</span><span class="p">)</span>
+            <span class="nb">print</span><span class="p">(</span><span class="s2">" [branch] "</span><span class="p">,</span> <span class="n">end</span><span class="o">=</span><span class="s2">""</span><span class="p">)</span>
+        <span class="nb">print</span><span class="p">(</span><span class="s2">" -&gt; ["</span><span class="p">,</span> <span class="n">end</span><span class="o">=</span><span class="s2">""</span><span class="p">)</span>
         <span class="k">for</span> <span class="n">to_pc</span> <span class="ow">in</span> <span class="n">to_pc_list</span><span class="p">:</span>
-            <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot; 0x</span><span class="si">{</span><span class="n">to_pc_list</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="si">:</span><span class="s2">x</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">,</span> <span class="n">end</span><span class="o">=</span><span class="s2">&quot;&quot;</span><span class="p">)</span>
-        <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;]&quot;</span><span class="p">)</span>
+            <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">" 0x</span><span class="si">{</span><span class="n">to_pc_list</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="si">:</span><span class="s2">x</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">end</span><span class="o">=</span><span class="s2">""</span><span class="p">)</span>
+        <span class="nb">print</span><span class="p">(</span><span class="s2">"]"</span><span class="p">)</span>
 
     <span class="nb">print</span><span class="p">(</span>
-        <span class="sa">f</span><span class="s2">&quot;Coverage frontier for </span><span class="si">{</span><span class="n">h</span><span class="o">.</span><span class="n">num_traces</span><span class="si">}</span><span class="s2"> traces contains </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">h</span><span class="o">.</span><span class="n">coverage_frontier</span><span class="p">)</span><span class="si">}</span><span class="s2"> branches&quot;</span>
+        <span class="sa">f</span><span class="s2">"Coverage frontier for </span><span class="si">{</span><span class="n">h</span><span class="o">.</span><span class="n">num_traces</span><span class="si">}</span><span class="s2"> traces contains </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">h</span><span class="o">.</span><span class="n">coverage_frontier</span><span class="p">)</span><span class="si">}</span><span class="s2"> branches"</span>
     <span class="p">)</span>
     <span class="k">for</span> <span class="n">pc</span> <span class="ow">in</span> <span class="n">h</span><span class="o">.</span><span class="n">coverage_frontier</span><span class="p">:</span>
         <span class="k">assert</span> <span class="n">pc</span> <span class="ow">in</span> <span class="n">e</span>
         <span class="k">assert</span> <span class="nb">len</span><span class="p">(</span><span class="n">e</span><span class="p">[</span><span class="n">pc</span><span class="p">])</span> <span class="o">==</span> <span class="mi">1</span>
-        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;  half-covered branch @ 0x</span><span class="si">{</span><span class="n">pc</span><span class="si">:</span><span class="s2">x</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"  half-covered branch @ 0x</span><span class="si">{</span><span class="n">pc</span><span class="si">:</span><span class="s2">x</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 
     <span class="k">return</span> <span class="n">hints</span>
 
 
-<span class="k">if</span> <span class="vm">__name__</span> <span class="o">==</span> <span class="s2">&quot;__main__&quot;</span><span class="p">:</span>
+<span class="k">if</span> <span class="vm">__name__</span> <span class="o">==</span> <span class="s2">"__main__"</span><span class="p">:</span>
     <span class="k">try</span><span class="p">:</span>
         <span class="n">num_micro_exec</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">sys</span><span class="o">.</span><span class="n">argv</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span>
         <span class="n">num_insns</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">sys</span><span class="o">.</span><span class="n">argv</span><span class="p">[</span><span class="mi">2</span><span class="p">])</span>
         <span class="n">seed</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">sys</span><span class="o">.</span><span class="n">argv</span><span class="p">[</span><span class="mi">3</span><span class="p">])</span>
     <span class="k">except</span><span class="p">:</span>
-        <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">&quot;Error in one or more args&quot;</span><span class="p">)</span>
-        <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">&quot;&quot;&quot;Usage: colorizer_test.py num_insns buflen fortytwos seed</span>
+        <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">"Error in one or more args"</span><span class="p">)</span>
+        <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">"""Usage: colorizer_test.py num_insns buflen fortytwos seed</span>
 <span class="s2">num_micro_exec  How many micro executions.</span>
 <span class="s2">num_insns:       How many (max) instructions to execute from entry for each micro exec.</span>
-<span class="s2">seed:           Seed for random number generator.&quot;&quot;&quot;</span><span class="p">)</span>
+<span class="s2">seed:           Seed for random number generator."""</span><span class="p">)</span>
         <span class="n">sys</span><span class="o">.</span><span class="n">exit</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
 
     <span class="n">_</span> <span class="o">=</span> <span class="n">test</span><span class="p">(</span><span class="n">num_micro_exec</span><span class="p">,</span> <span class="n">num_insns</span><span class="p">,</span> <span class="n">seed</span><span class="p">)</span>
@@ -345,7 +345,7 @@ for more details.</p>
 <li class="toctree-l2"><a class="reference internal" href="../local-types-and-the-heap.html">Local Types and the Heap</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../modeling-and-hooking/index.html">Modeling and Hooking</a></li>
 <li class="toctree-l2 current"><a class="reference internal" href="index.html">Analyses</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../fuzzing.html">Fuzzing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../fuzzing/index.html">Fuzzing</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../../reference/index.html">Reference</a></li>

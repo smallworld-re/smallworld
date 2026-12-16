@@ -37,6 +37,22 @@ If you experience problems with ``angr`` or ``unicorn``,
 you can omit the ``emu-angr`` or ``emu-unicorn`` from the command.
 SmallWorld will still work, except it won't include the omitted backend.
 
+Each emulator backend has its own extra. Not all of them install from PyPI:
+
+- ``emu-angr`` and ``emu-unicorn`` install as above.
+- ``emu-triton`` installs Triton (``triton-library``).
+- ``emu-ghidra`` installs ``pyghidra``, but also needs a Ghidra installation;
+  see `Adding Ghidra Support`_.
+- ``emu-panda`` and ``emu-styx`` do not install: ``pandare2`` and
+  ``styxafl`` are not on PyPI, and the ``styx-emulator`` release there is
+  built only for Python 3.8. PANDA and Styx are only available through the
+  :ref:`Nix <installation_nix>` or :doc:`Docker <docker>`
+  installation, so ``emu-all``, which includes them, does not install either.
+
+Some platforms also need patches that only the Nix-based installation
+carries; the ``Nix Only`` entries and footnotes in
+:ref:`platforms_support` mark them.
+
 Basic Install from Source
 -------------------------
 

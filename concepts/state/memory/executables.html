@@ -5,11 +5,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Executables &#8212; SmallWorld 3.0.1 documentation</title>
+    <title>Executables &#8212; SmallWorld 4.0.0 documentation</title>
     <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=5ecbeea2" />
     <link rel="stylesheet" type="text/css" href="../../../_static/basic.css?v=b08954a9" />
     <link rel="stylesheet" type="text/css" href="../../../_static/alabaster.css?v=27fed22d" />
-    <script src="../../../_static/documentation_options.js?v=08bfcbec"></script>
+    <script src="../../../_static/documentation_options.js?v=3304f9e4"></script>
     <script src="../../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <link rel="author" title="About these documents" href="../../../about.html" />
@@ -48,12 +48,40 @@ is how a harness communicates this split to the emulator.</p>
 <li><p>angr uses a different memory backend for code than it does for data.
 Specifying large (more than tens of MBs) of memory as data
 will make the execution engine unusably slow.</p></li>
-<li><p>Ghidra and Panda can model architectures
-that use different address spaces when accessing code
-and data.  We don’t support any yet, but this will be the mechanism for controlling
-which address space your memory lands in.</p></li>
+<li><p>Some architectures use different address spaces when accessing code
+and data.  For the ones SmallWorld supports, the 8051 and the AVR8,
+which run on Ghidra and angr, the spaces sit side by side in one flat
+address map, and an object’s address decides which space it lands in;
+see <a class="reference internal" href="../../platforms/support.html#platforms-support"><span class="std std-ref">their support notes</span></a>.</p></li>
 </ul>
 </div>
+<section id="intel-hex">
+<h2>Intel HEX<a class="headerlink" href="#intel-hex" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">Executable.from_ihex()</span></code> loads an Intel HEX image, the usual output of
+embedded toolchains such as SDCC.  Intel HEX records only bytes and the
+addresses they go at, so the image is sparse: each run of contiguous bytes is
+its own piece of the <code class="docutils literal notranslate"><span class="pre">Executable</span></code>, and <code class="docutils literal notranslate"><span class="pre">bounds</span></code> covers them all.</p>
+<p>The format has no symbols.  Pass the linker’s map as <code class="docutils literal notranslate"><span class="pre">map_file</span></code> to look
+them up with <code class="docutils literal notranslate"><span class="pre">get_symbol_value()</span></code>, as with an ELF; maps from the ASxxxx
+linker, which SDCC uses, are supported.  Intel HEX does not record the
+platform either, and on the 8051 symbols need it to land in the right address
+space: a symbol in a code area at its code address, one in an XDATA area in
+XDATA, absolute XDATA areas included, and the rest in internal RAM.  Symbols
+in other absolute areas, such as constants, and SFRs and other variables
+placed with <code class="docutils literal notranslate"><span class="pre">__at</span></code>, keep their values, since the map does not say which
+space they are in.  An 8051 image must fit the 64 KiB of code space;
+banked code, for parts with more flash, is not supported.  An AVR8 image, as
+<code class="docutils literal notranslate"><span class="pre">avr-objcopy</span> <span class="pre">-O</span> <span class="pre">ihex</span></code> writes it, is a flash image, and must fit the 64 KiB
+of program memory; an EEPROM image, at 0x810000, is refused.  An AVR8 ELF
+file’s EEPROM, fuse, lock and signature segments, from 0x810000 on, are not
+mapped, but kept in <code class="docutils literal notranslate"><span class="pre">unloaded_segments</span></code>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">platform</span> <span class="o">=</span> <span class="n">Platform</span><span class="p">(</span><span class="n">Architecture</span><span class="o">.</span><span class="n">MCS51</span><span class="p">,</span> <span class="n">Byteorder</span><span class="o">.</span><span class="n">BIG</span><span class="p">)</span>
+<span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="s2">"prog.ihx"</span><span class="p">)</span> <span class="k">as</span> <span class="n">image</span><span class="p">,</span> <span class="nb">open</span><span class="p">(</span><span class="s2">"prog.map"</span><span class="p">)</span> <span class="k">as</span> <span class="n">map_file</span><span class="p">:</span>
+    <span class="n">code</span> <span class="o">=</span> <span class="n">Executable</span><span class="o">.</span><span class="n">from_ihex</span><span class="p">(</span><span class="n">image</span><span class="p">,</span> <span class="n">map_file</span><span class="o">=</span><span class="n">map_file</span><span class="p">,</span> <span class="n">platform</span><span class="o">=</span><span class="n">platform</span><span class="p">)</span>
+<span class="n">main</span> <span class="o">=</span> <span class="n">code</span><span class="o">.</span><span class="n">get_symbol_value</span><span class="p">(</span><span class="s2">"_main"</span><span class="p">)</span>
+</pre></div>
+</div>
+</section>
 </section>
 
 

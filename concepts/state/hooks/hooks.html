@@ -5,11 +5,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Event Handlers &#8212; SmallWorld 3.0.1 documentation</title>
+    <title>Event Handlers &#8212; SmallWorld 4.0.0 documentation</title>
     <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=5ecbeea2" />
     <link rel="stylesheet" type="text/css" href="../../../_static/basic.css?v=b08954a9" />
     <link rel="stylesheet" type="text/css" href="../../../_static/alabaster.css?v=27fed22d" />
-    <script src="../../../_static/documentation_options.js?v=08bfcbec"></script>
+    <script src="../../../_static/documentation_options.js?v=3304f9e4"></script>
     <script src="../../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <link rel="author" title="About these documents" href="../../../about.html" />
@@ -92,7 +92,7 @@ to detect when a specific instruction gets called:</p>
 <span class="c1"># Load a piece of code.</span>
 <span class="c1"># Assume this will execute a loop</span>
 <span class="c1"># that passes the first instruction ten times.</span>
-<span class="n">exe_path</span> <span class="o">=</span> <span class="s2">&quot;/fake/exe/path.bin&quot;</span>
+<span class="n">exe_path</span> <span class="o">=</span> <span class="s2">"/fake/exe/path.bin"</span>
 <span class="n">code</span> <span class="o">=</span> <span class="n">Executable</span><span class="o">.</span><span class="n">from_filepath</span><span class="p">(</span><span class="n">exe_path</span><span class="p">,</span> <span class="n">address</span><span class="o">=</span><span class="mh">0x1000</span><span class="p">)</span>
 <span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">code</span><span class="p">)</span>
 
@@ -129,7 +129,7 @@ execution hits a specific instruction.</p>
 <p>The <code class="docutils literal notranslate"><span class="pre">Model</span></code> class is abstract; models of specific functions
 should extend <code class="docutils literal notranslate"><span class="pre">Model</span></code>, implement <code class="docutils literal notranslate"><span class="pre">model()</span></code> with the actual model code,
 and specify a name, the platform the model works with, and the ABI the model assumes.
-For platforms without a concrete ABI, there is <code class="docutils literal notranslate"><span class="pre">ABI.NOABI</span></code>.</p>
+For platforms without a concrete ABI, there is <code class="docutils literal notranslate"><span class="pre">ABI.NONE</span></code>.</p>
 <p>The <code class="docutils literal notranslate"><span class="pre">model()</span></code> function receives the current emulator as an argument,
 and returns nothing.  <code class="docutils literal notranslate"><span class="pre">model()</span></code> may access machine state as it likes,
 although attempting to start or step emulation will have undefined behavior.</p>
@@ -183,8 +183,8 @@ to capture the behavior of <code class="docutils literal notranslate"><span clas
 
 <span class="c1"># Load a piece of code.</span>
 <span class="c1"># Assume that the function `puts()` exists at offset 0x1000,</span>
-<span class="c1"># and will get called to print &quot;Hello, world!&quot;</span>
-<span class="n">exe_path</span> <span class="o">=</span> <span class="s2">&quot;/fake/exe/path.bin&quot;</span>
+<span class="c1"># and will get called to print "Hello, world!"</span>
+<span class="n">exe_path</span> <span class="o">=</span> <span class="s2">"/fake/exe/path.bin"</span>
 <span class="n">code</span> <span class="o">=</span> <span class="n">Executable</span><span class="o">.</span><span class="n">from_filepath</span><span class="p">(</span><span class="n">exe_path</span><span class="p">,</span> <span class="n">address</span><span class="o">=</span><span class="mh">0x1000</span><span class="p">)</span>
 <span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">code</span><span class="p">)</span>
 
@@ -199,20 +199,44 @@ to capture the behavior of <code class="docutils literal notranslate"><span clas
 <span class="c1"># Set up an execution stack</span>
 <span class="n">stack</span> <span class="o">=</span> <span class="n">Stack</span><span class="o">.</span><span class="n">for_platform</span><span class="p">(</span><span class="n">platform</span><span class="p">,</span> <span class="mh">0x8000</span><span class="p">,</span> <span class="mh">0x4000</span><span class="p">)</span>
 <span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">stack</span><span class="p">)</span>
-<span class="n">stack</span><span class="o">.</span><span class="n">push_integer</span><span class="p">(</span><span class="mh">0xffffffff</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="s2">&quot;&quot;</span><span class="p">)</span>
+<span class="n">stack</span><span class="o">.</span><span class="n">push_integer</span><span class="p">(</span><span class="mh">0xffffffff</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span>
 <span class="n">sp</span> <span class="o">=</span> <span class="n">stack</span><span class="o">.</span><span class="n">get_pointer</span><span class="p">()</span>
 <span class="n">cpu</span><span class="o">.</span><span class="n">rsp</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">sp</span><span class="p">)</span>
 
 <span class="c1"># Add a model for puts</span>
-<span class="n">puts</span> <span class="o">=</span> <span class="n">Model</span><span class="o">.</span><span class="n">lookup</span><span class="p">(</span><span class="s2">&quot;puts&quot;</span><span class="p">,</span> <span class="n">platform</span><span class="p">,</span> <span class="n">ABI</span><span class="o">.</span><span class="n">SYSTEMV</span><span class="p">,</span> <span class="n">code</span><span class="o">.</span><span class="n">address</span> <span class="o">+</span> <span class="mh">0x1000</span><span class="p">)</span>
+<span class="n">puts</span> <span class="o">=</span> <span class="n">Model</span><span class="o">.</span><span class="n">lookup</span><span class="p">(</span><span class="s2">"puts"</span><span class="p">,</span> <span class="n">platform</span><span class="p">,</span> <span class="n">ABI</span><span class="o">.</span><span class="n">SYSTEMV</span><span class="p">,</span> <span class="n">code</span><span class="o">.</span><span class="n">address</span> <span class="o">+</span> <span class="mh">0x1000</span><span class="p">)</span>
 <span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">hook</span><span class="p">)</span>
 
 <span class="c1"># Create an emulator and emulate</span>
 <span class="n">emu</span> <span class="o">=</span> <span class="n">UnicornEmulator</span><span class="p">(</span><span class="n">platform</span><span class="p">)</span>
 <span class="n">machine</span><span class="o">.</span><span class="n">apply</span><span class="p">(</span><span class="n">emu</span><span class="p">)</span>
-<span class="n">emu</span><span class="o">.</span><span class="n">run</span><span class="p">()</span>  <span class="c1"># Prints &quot;Hello, world!&quot; to stdout.</span>
+<span class="n">emu</span><span class="o">.</span><span class="n">run</span><span class="p">()</span>  <span class="c1"># Prints "Hello, world!" to stdout.</span>
 </pre></div>
 </div>
+</section>
+<section id="default-function-models">
+<h2>Default Function Models<a class="headerlink" href="#default-function-models" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">ReturnConstant</span></code> is a ready-made <code class="docutils literal notranslate"><span class="pre">Model</span></code> that ignores its arguments and
+returns a fixed value, using the correct return register(s) for the given
+platform and ABI.  It’s handy for stubbing out a function whose return value
+you want to pin, without writing a bespoke model.</p>
+<p>Unlike the named C models, it is <em>parametric</em>, so construct it directly rather
+than via <code class="docutils literal notranslate"><span class="pre">Model.lookup()</span></code>:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">smallworld.platforms</span><span class="w"> </span><span class="kn">import</span> <span class="n">ABI</span><span class="p">,</span> <span class="n">Architecture</span><span class="p">,</span> <span class="n">Byteorder</span><span class="p">,</span> <span class="n">Platform</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">smallworld.state.models</span><span class="w"> </span><span class="kn">import</span> <span class="n">ReturnConstant</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">smallworld.state.models.cstd</span><span class="w"> </span><span class="kn">import</span> <span class="n">ArgumentType</span>
+
+<span class="n">platform</span> <span class="o">=</span> <span class="n">Platform</span><span class="p">(</span><span class="n">Architecture</span><span class="o">.</span><span class="n">X86_64</span><span class="p">,</span> <span class="n">Byteorder</span><span class="o">.</span><span class="n">LITTLE</span><span class="p">)</span>
+
+<span class="c1"># Force the function at 0x2000 to return 0.</span>
+<span class="n">model</span> <span class="o">=</span> <span class="n">ReturnConstant</span><span class="p">(</span><span class="mh">0x2000</span><span class="p">,</span> <span class="n">platform</span><span class="p">,</span> <span class="n">ABI</span><span class="o">.</span><span class="n">SYSTEMV</span><span class="p">,</span> <span class="n">value</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+<span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">value</span></code> defaults to <code class="docutils literal notranslate"><span class="pre">0</span></code>.  <code class="docutils literal notranslate"><span class="pre">return_type</span></code> (default
+<code class="docutils literal notranslate"><span class="pre">ArgumentType.POINTER</span></code>) controls which register(s) are written and how the
+value is encoded; pass <code class="docutils literal notranslate"><span class="pre">ArgumentType.VOID</span></code> for a no-op model that consumes
+the call and returns without writing a value.</p>
 </section>
 <section id="mmio-models">
 <h2>MMIO Models<a class="headerlink" href="#mmio-models" title="Link to this heading">¶</a></h2>
@@ -253,7 +277,7 @@ to capture reads and writes to a certain location:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">smallworld.emulators</span><span class="w"> </span><span class="kn">import</span> <span class="n">UnicornEmulator</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">smallworld.state</span><span class="w"> </span><span class="kn">import</span> <span class="n">CPU</span><span class="p">,</span> <span class="n">Executable</span><span class="p">,</span> <span class="n">Machine</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">smallworld.platforms</span><span class="w"> </span><span class="kn">import</span> <span class="n">Architecture</span><span class="p">,</span> <span class="n">Byteorder</span><span class="p">,</span> <span class="n">Platform</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">smallworld.state.models</span><span class="w"> </span><span class="kn">import</span> <span class="n">MMIOModel</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">smallworld.state.models</span><span class="w"> </span><span class="kn">import</span> <span class="n">MemoryMappedModel</span>
 
 <span class="n">machine</span> <span class="o">=</span> <span class="n">Machine</span><span class="p">()</span>
 
@@ -264,7 +288,7 @@ to capture reads and writes to a certain location:</p>
 
 <span class="c1"># Load a piece of code.</span>
 <span class="c1"># Assume this will read and write to a global 4-byte int at offset 0x1000</span>
-<span class="n">exe_path</span> <span class="o">=</span> <span class="s2">&quot;/fake/exe/path.bin&quot;</span>
+<span class="n">exe_path</span> <span class="o">=</span> <span class="s2">"/fake/exe/path.bin"</span>
 <span class="n">code</span> <span class="o">=</span> <span class="n">Executable</span><span class="o">.</span><span class="n">from_filepath</span><span class="p">(</span><span class="n">exe_path</span><span class="p">,</span> <span class="n">address</span><span class="o">=</span><span class="mh">0x1000</span><span class="p">)</span>
 <span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">code</span><span class="p">)</span>
 
@@ -290,13 +314,13 @@ to capture reads and writes to a certain location:</p>
         <span class="k">if</span> <span class="n">addr</span> <span class="o">&gt;=</span> <span class="bp">self</span><span class="o">.</span><span class="n">address</span> <span class="ow">and</span> <span class="n">addr</span> <span class="o">+</span> <span class="n">size</span> <span class="o">&lt;=</span> <span class="bp">self</span><span class="o">.</span><span class="n">address</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">size</span><span class="p">:</span>
             <span class="c1"># This is a valid write.</span>
             <span class="c1"># It needs to handle partial writes.</span>
-            <span class="n">curr_data</span> <span class="o">=</span> <span class="nb">bytearray</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">curr_value</span><span class="o">.</span><span class="n">to_bytes</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">size</span><span class="p">,</span> <span class="s2">&quot;little&quot;</span><span class="p">))</span>
+            <span class="n">curr_data</span> <span class="o">=</span> <span class="nb">bytearray</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">curr_value</span><span class="o">.</span><span class="n">to_bytes</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">size</span><span class="p">,</span> <span class="s2">"little"</span><span class="p">))</span>
             <span class="n">curr_data</span><span class="p">[</span><span class="n">address</span><span class="p">:</span><span class="n">address</span> <span class="o">+</span> <span class="n">size</span><span class="p">]</span> <span class="o">=</span> <span class="n">content</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">curr_value</span> <span class="o">=</span> <span class="nb">int</span><span class="o">.</span><span class="n">from_bytes</span><span class="p">(</span><span class="n">curr_data</span><span class="p">,</span> <span class="s2">&quot;little&quot;</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">curr_value</span> <span class="o">=</span> <span class="nb">int</span><span class="o">.</span><span class="n">from_bytes</span><span class="p">(</span><span class="n">curr_data</span><span class="p">,</span> <span class="s2">"little"</span><span class="p">)</span>
         <span class="k">else</span><span class="p">:</span>
             <span class="c1"># Odd access.  Either someone is using a very ham-fisted vector operation,</span>
             <span class="c1"># or we were wrong about the layout of memory.</span>
-            <span class="k">raise</span> <span class="ne">Exception</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Unexpected write to tracked variable [</span><span class="si">{</span><span class="nb">hex</span><span class="p">(</span><span class="n">addr</span><span class="p">)</span><span class="si">}</span><span class="s2"> - </span><span class="si">{</span><span class="nb">hex</span><span class="p">(</span><span class="n">addr</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">size</span><span class="p">)</span><span class="si">}</span><span class="s2">]&quot;</span><span class="p">)</span>
+            <span class="k">raise</span> <span class="ne">Exception</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Unexpected write to tracked variable [</span><span class="si">{</span><span class="nb">hex</span><span class="p">(</span><span class="n">addr</span><span class="p">)</span><span class="si">}</span><span class="s2"> - </span><span class="si">{</span><span class="nb">hex</span><span class="p">(</span><span class="n">addr</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="n">size</span><span class="p">)</span><span class="si">}</span><span class="s2">]"</span><span class="p">)</span>
 
 <span class="n">myint</span> <span class="o">=</span> <span class="n">MyIntModel</span><span class="p">(</span><span class="n">code</span><span class="o">.</span><span class="n">address</span> <span class="o">+</span> <span class="mh">0x1000</span><span class="p">,</span> <span class="mi">4</span><span class="p">)</span>
 <span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">myint</span><span class="p">)</span>
@@ -308,6 +332,89 @@ to capture reads and writes to a certain location:</p>
 
 <span class="c1"># Print the final value of our variable</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">myint</span><span class="o">.</span><span class="n">curr_value</span><span class="p">)</span>
+</pre></div>
+</div>
+</section>
+<section id="default-mmio-models">
+<h2>Default MMIO Models<a class="headerlink" href="#default-mmio-models" title="Link to this heading">¶</a></h2>
+<p>Five ready-made <code class="docutils literal notranslate"><span class="pre">MemoryMappedModel</span></code> subclasses cover common cases so you
+don’t have to write <code class="docutils literal notranslate"><span class="pre">on_read()</span></code>/<code class="docutils literal notranslate"><span class="pre">on_write()</span></code> by hand.  All handle partial
+and straddling accesses for you.</p>
+<p><code class="docutils literal notranslate"><span class="pre">NullMemoryMappedModel</span></code> makes a region inert: reads report zeroes and writes
+have no visible effect.  Useful for stubbing out an unmodeled peripheral so a
+driver doesn’t fault on it.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">smallworld.state.models</span><span class="w"> </span><span class="kn">import</span> <span class="n">NullMemoryMappedModel</span>
+
+<span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">NullMemoryMappedModel</span><span class="p">(</span><span class="mh">0x40000000</span><span class="p">,</span> <span class="mh">0x1000</span><span class="p">))</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">RAMMemoryMappedModel</span></code> makes a region behave like ordinary memory: bytes
+written are stored and read back.  The backing bytes are exposed as <code class="docutils literal notranslate"><span class="pre">.data</span></code>
+(initially zeroed) so a harness can inspect or seed them.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">smallworld.state.models</span><span class="w"> </span><span class="kn">import</span> <span class="n">RAMMemoryMappedModel</span>
+
+<span class="n">ram</span> <span class="o">=</span> <span class="n">RAMMemoryMappedModel</span><span class="p">(</span><span class="mh">0x40000000</span><span class="p">,</span> <span class="mh">0x1000</span><span class="p">)</span>
+<span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">ram</span><span class="p">)</span>
+<span class="c1"># ... after emulation, inspect what was written:</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">ram</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="mi">0</span><span class="p">:</span><span class="mi">4</span><span class="p">])</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">UnmappedMemoryMappedModel</span></code> faults on any access: reads raise
+<code class="docutils literal notranslate"><span class="pre">EmulationReadUnmappedFailure</span></code> and writes raise
+<code class="docutils literal notranslate"><span class="pre">EmulationWriteUnmappedFailure</span></code>, as though the region were not mapped.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">smallworld.state.models</span><span class="w"> </span><span class="kn">import</span> <span class="n">UnmappedMemoryMappedModel</span>
+
+<span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">UnmappedMemoryMappedModel</span><span class="p">(</span><span class="mh">0x40000000</span><span class="p">,</span> <span class="mh">0x1000</span><span class="p">))</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">SparseMemoryMappedModel</span></code> models a large region that is sparsely populated
+with registers.  A single model owns the whole region; register handlers for
+individual sub-regions with <code class="docutils literal notranslate"><span class="pre">add_register()</span></code>.  Anything not covered is
+served by a “slack” model – <code class="docutils literal notranslate"><span class="pre">&quot;null&quot;</span></code> (default), <code class="docutils literal notranslate"><span class="pre">&quot;ram&quot;</span></code>, or
+<code class="docutils literal notranslate"><span class="pre">&quot;unmapped&quot;</span></code> (fault on access).  Each registered handler only ever sees
+accesses contained within its own sub-region, so you never deal with
+straddling accesses yourself.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">smallworld.state.models</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">RAMMemoryMappedModel</span><span class="p">,</span>
+    <span class="n">SparseMemoryMappedModel</span><span class="p">,</span>
+<span class="p">)</span>
+
+<span class="c1"># A 4KB device region, zero-filled except for two modeled registers.</span>
+<span class="n">device</span> <span class="o">=</span> <span class="n">SparseMemoryMappedModel</span><span class="p">(</span><span class="mh">0x40000000</span><span class="p">,</span> <span class="mh">0x1000</span><span class="p">,</span> <span class="n">slack</span><span class="o">=</span><span class="s2">"null"</span><span class="p">)</span>
+
+<span class="c1"># A plain RAM-backed data register...</span>
+<span class="n">data_reg</span> <span class="o">=</span> <span class="n">device</span><span class="o">.</span><span class="n">add_register</span><span class="p">(</span><span class="n">RAMMemoryMappedModel</span><span class="p">(</span><span class="mh">0x40000010</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
+
+<span class="c1"># ...and a custom status register that always reads "ready".</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">StatusRegister</span><span class="p">(</span><span class="n">MemoryMappedModel</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">on_read</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">emu</span><span class="p">,</span> <span class="n">addr</span><span class="p">,</span> <span class="n">size</span><span class="p">,</span> <span class="n">data</span><span class="p">):</span>
+        <span class="k">return</span> <span class="sa">b</span><span class="s2">"</span><span class="se">\x01</span><span class="s2">"</span> <span class="o">*</span> <span class="n">size</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">on_write</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">emu</span><span class="p">,</span> <span class="n">addr</span><span class="p">,</span> <span class="n">size</span><span class="p">,</span> <span class="n">value</span><span class="p">):</span>
+        <span class="k">pass</span>
+
+<span class="n">device</span><span class="o">.</span><span class="n">add_register</span><span class="p">(</span><span class="n">StatusRegister</span><span class="p">(</span><span class="mh">0x40000020</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
+
+<span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">device</span><span class="p">)</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">LogAccessModel</span></code> wraps another <code class="docutils literal notranslate"><span class="pre">MemoryMappedModel</span></code> and logs every read and
+write (at <code class="docutils literal notranslate"><span class="pre">DEBUG</span></code> level) before forwarding the access to the wrapped model
+unchanged.  Use it to observe what a program does to a modeled region without
+altering the region’s behavior – e.g. layering logging over a
+<code class="docutils literal notranslate"><span class="pre">RAMMemoryMappedModel</span></code> or a device-specific model.  The wrapper spans the
+same address range as the model it wraps.</p>
+<p>Its constructor takes the model to wrap, the <code class="docutils literal notranslate"><span class="pre">logging.Logger</span></code> to emit
+messages to, and an optional <code class="docutils literal notranslate"><span class="pre">name</span></code> used to identify the region in log
+messages (defaulting to the class name of the wrapped model).</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">logging</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">smallworld.state.models</span><span class="w"> </span><span class="kn">import</span> <span class="n">LogAccessModel</span><span class="p">,</span> <span class="n">RAMMemoryMappedModel</span>
+
+<span class="n">log</span> <span class="o">=</span> <span class="n">logging</span><span class="o">.</span><span class="n">getLogger</span><span class="p">(</span><span class="vm">__name__</span><span class="p">)</span>
+
+<span class="n">ram</span> <span class="o">=</span> <span class="n">RAMMemoryMappedModel</span><span class="p">(</span><span class="mh">0x40000000</span><span class="p">,</span> <span class="mh">0x1000</span><span class="p">)</span>
+<span class="n">machine</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">LogAccessModel</span><span class="p">(</span><span class="n">ram</span><span class="p">,</span> <span class="n">log</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">"scratch"</span><span class="p">))</span>
 </pre></div>
 </div>
 </section>

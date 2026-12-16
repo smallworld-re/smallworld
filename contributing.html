@@ -5,11 +5,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Contributing &#8212; SmallWorld 3.0.1 documentation</title>
+    <title>Contributing &#8212; SmallWorld 4.0.0 documentation</title>
     <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=5ecbeea2" />
     <link rel="stylesheet" type="text/css" href="_static/basic.css?v=b08954a9" />
     <link rel="stylesheet" type="text/css" href="_static/alabaster.css?v=27fed22d" />
-    <script src="_static/documentation_options.js?v=08bfcbec"></script>
+    <script src="_static/documentation_options.js?v=3304f9e4"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <link rel="author" title="About these documents" href="about.html" />
@@ -125,20 +125,30 @@ These serve as a combination test suite and example library.</p>
 </div></blockquote>
 <p>In general, exercise the test case for as many platforms as are relevant.
 If it’s a basic feature test, test for each relevant platform/emulator pair.
-This equates to a ton of test scripts, but they will share a huge amount of code.
-<code class="docutils literal notranslate"><span class="pre">xargs</span> <span class="pre">|</span> <span class="pre">sed</span> <span class="pre">-i</span></code> is your friend.</p>
+This still equates to a lot of compiled artifacts, but the runner is now
+manifest-driven so the execution layer can stay mostly declarative.</p>
 <p>The actual driver for the integration tests is at <code class="docutils literal notranslate"><span class="pre">smallworld/tests/integration.py</span></code>.
-This uses Python’s unit test package to drive the individual scripts.
-By now, there are plenty of examples to copy from.</p>
+It builds a manifest of cases and supports filters, listings, and sharding.
+CI shards are balanced using measured per-case durations from
+<code class="docutils literal notranslate"><span class="pre">smallworld/tests/case_timings.json</span></code> when it exists; cases missing from that
+file fall back to their static <code class="docutils literal notranslate"><span class="pre">weight</span></code>. Every CI run publishes a freshly
+merged <code class="docutils literal notranslate"><span class="pre">case-timings.json</span></code> inside the <code class="docutils literal notranslate"><span class="pre">coverage-combined</span></code> artifact — copy
+it over <code class="docutils literal notranslate"><span class="pre">tests/case_timings.json</span></code> and commit it whenever shard durations
+drift apart (for example after adding many cases).
+The stable per-scenario entrypoint is <code class="docutils literal notranslate"><span class="pre">smallworld/tests/run_case.py</span></code>.
+For highly repetitive scenario families, prefer extending the shared runners in
+<code class="docutils literal notranslate"><span class="pre">smallworld/tests/harness/scenarios/</span></code> instead of cloning another
+per-architecture script.</p>
 <div class="admonition caution">
 <p class="admonition-title">Caution</p>
 <p>Do not try to run the complete integration test suite locally.</p>
-<p>As of this writing, there are over two thousand test scripts,
-which <code class="docutils literal notranslate"><span class="pre">integration.py</span></code> does not parallelize.
-It can take over a day for the test suite to run manually.</p>
-<p>Run any immediately-relevant tests yourself,
-and allow the CI/CD system to run the rest.
-It’s set up in parallel, and will take less than 20 minutes to complete.</p>
+<p>As of this writing, there are over two thousand integration cases.
+The runner supports local filtering and CI sharding, but a full local run is
+still a large job.</p>
+<p>Run the cases closest to your change yourself from the repository dev shell,
+for example <code class="docutils literal notranslate"><span class="pre">nix</span> <span class="pre">develop</span> <span class="pre">.</span> <span class="pre">-c</span> <span class="pre">python3</span> <span class="pre">tests/integration.py</span> <span class="pre">--filter</span> <span class="pre">square</span></code>
+or <code class="docutils literal notranslate"><span class="pre">nix</span> <span class="pre">develop</span> <span class="pre">.</span> <span class="pre">-c</span> <span class="pre">python3</span> <span class="pre">tests/run_case.py</span> <span class="pre">square</span> <span class="pre">amd64</span> <span class="pre">42</span></code>, and
+allow CI to run the full sharded matrix.</p>
 </div>
 </section>
 <section id="compiling-the-integration-tests">

@@ -26,6 +26,7 @@ All emulators are subclasses of ``Emulator``:
     * ``AngrEmulator``: Interface for the :ref:`angr <angr>` backend.
     * ``GhidraEmulator``: Interface for the :ref:`ghidra <ghidra>` backend.
     * ``PandaEmulator``: Interface for the :ref:`panda <panda>` backend.
+    * ``TritonEmulator``: Interface for the :ref:`triton <triton>` backend.
     * ``UnicornEmulator``: Interface for the :ref:`unicorn <unicorn>` backend.
 
 These all take a single ``Platform`` object as an argument to their constructor.
@@ -337,6 +338,19 @@ The callback can return ``None`` to allow the read to proceed normally,
 or return a ``bytes`` object of the same size as the original read
 to override the result of the read operation.
 
+.. _read-hook-substitution:
+
+The data a callback returns is what the program reads,
+but whether it also lands in memory depends on the emulator.
+Ghidra and angr give it to the instruction alone, and leave memory unchanged.
+Unicorn, PANDA, Styx and Triton have no way to hand an instruction other data,
+so they write it into memory before the instruction reads it, and it stays there.
+On those emulators, a later ``read_memory()``, the final state that
+``Machine.emulate()`` reads back, and any later read hook
+see the substituted data, not the original.
+Don't rely on either behaviour:
+a hook that needs to remember what it returned should keep that itself.
+
 A read callback can be removed from the emulator using
 ``MemoryReadHookable.unhook_memory_read()``.
 
@@ -447,6 +461,85 @@ The order in which the callbacks fire is not guaranteed.
 Interrupts
 **********
 
-.. warning::
-   SmallWorld has an interface for interrupt hooking,
-   but it appears to be non-functional right now.
+.. caution::
+
+    SmallWorld's interrupt hooking behavior depends wildly
+    on the specific platform and backend you're using.
+    Some emulators on some platforms do not invoke
+    any interrupt callbacks before raising an emulation error.
+
+Harnesses and models can use ``InterruptHookable.hook_interrupt()``
+to hook on a specific interrupt number.
+
+This takes the interrupt number, and a callback of the form
+``callback(Emulator) -> bool``.
+
+.. caution::
+
+    Interrupt numbers are currently emulator and platform-specific.
+    Unicorn and Panda both use QEMU's exception indexes.
+
+The callback should return ``True`` if the emulator is expected
+to be in a survivable state after the handler is invoked,
+and ``False`` otherwise.
+
+.. caution::
+
+    If the emulator is not in a survivable state,
+    and an interrupt callback returns True,
+    the results are undefined!
+
+    Not "the emulator will raise an exception",
+    but anything from an unhandled segfault to the emulator hanging
+    and needing to be force-killed.
+
+Harnesses and models can use ``InterruptHookable.hook_interrupts()``
+to hook on all hardware interrupts or exceptions received by the emulator.
+
+This takes a callback of the form ``callback(Emulator, int) -> bool``.
+The callback receives the interrupt number as its second parameter.
+
+The callback should return ``True`` if the emulator is expected
+to be in a survivable state after the handler is invoked,
+and ``False`` otherwise.
+
+Only one callback can be registered for all interrupts.
+Attempting to add another will raise an exception.
+
+Global interrupt hooks can be removed using ``InterruptHookable.unhook_interrupts()``
+
+If all registered handlers return ``False``,
+the emulator will raise an appropriate exception given the interrupt received.
+
+These callbacks can modify machine state freely,
+and cause emulation to resume at a different instruction by setting the program counter.
+
+Both global and specific interrupt handlers can be registered at the same time.
+The order in which the callbacks fire is not guaranteed.
+
+Support
+*******
+
+The following is a matrix of which emulators support which event handler types.
+Specific caveats and details can be found in the documentation for specific backends.
+
+This matrix records which handler *interfaces* a backend implements, not whether
+every handler behaves usefully on every platform. A backend can implement an
+interface and still be unable to deliver the event on a given ISA, usually
+because the event does not exist in that backend's model of the instruction.
+Two measured examples:
+
+* Styx implements instruction and memory hooks, but hangs on SuperH once a hook
+  actually fires, so SuperH harnesses cannot use them.
+* Only angr implements syscall hooking at all, and even there it is per-ISA
+  work rather than a free consequence of the interface: for a Pcode-lifted
+  architecture, sleigh has no syscall opcode, so the machine definition has to
+  rewrite the relevant ``CALLOTHER`` into a syscall jumpkind and register a
+  syscall calling convention itself.
+
+See :ref:`platforms_support` for the per-platform picture.
+
+.. csv-table:: Event Handler Support
+    :file: event_handler_support.csv
+    :header-rows: 1
+    :stub-columns: 1

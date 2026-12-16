@@ -5,11 +5,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Local Types and the Heap &#8212; SmallWorld 3.0.1 documentation</title>
+    <title>Local Types and the Heap &#8212; SmallWorld 4.0.0 documentation</title>
     <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=5ecbeea2" />
     <link rel="stylesheet" type="text/css" href="../_static/basic.css?v=b08954a9" />
     <link rel="stylesheet" type="text/css" href="../_static/alabaster.css?v=27fed22d" />
-    <script src="../_static/documentation_options.js?v=08bfcbec"></script>
+    <script src="../_static/documentation_options.js?v=3304f9e4"></script>
     <script src="../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <link rel="author" title="About these documents" href="../about.html" />
@@ -111,11 +111,11 @@ that the <code class="docutils literal notranslate"><span class="pre">&quot;next
 (<code class="docutils literal notranslate"><span class="pre">&quot;next&quot;</span></code> and <code class="docutils literal notranslate"><span class="pre">&quot;prev&quot;</span></code>), we use the <code class="docutils literal notranslate"><span class="pre">create_typed_pointer</span></code> helper
 function in SmallWorld.</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">StructNode</span><span class="o">.</span><span class="n">_fields_</span> <span class="o">=</span> <span class="p">[</span>
-    <span class="p">(</span><span class="s2">&quot;data&quot;</span><span class="p">,</span> <span class="n">ctypes</span><span class="o">.</span><span class="n">c_int32</span><span class="p">),</span>
-    <span class="p">(</span><span class="s2">&quot;padding_0x4&quot;</span><span class="p">,</span> <span class="n">ctypes</span><span class="o">.</span><span class="n">c_int32</span><span class="p">),</span>
-    <span class="p">(</span><span class="s2">&quot;next&quot;</span><span class="p">,</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">extern</span><span class="o">.</span><span class="n">ctypes</span><span class="o">.</span><span class="n">create_typed_pointer</span><span class="p">(</span><span class="n">StructNode</span><span class="p">)),</span>
-    <span class="p">(</span><span class="s2">&quot;prev&quot;</span><span class="p">,</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">extern</span><span class="o">.</span><span class="n">ctypes</span><span class="o">.</span><span class="n">create_typed_pointer</span><span class="p">(</span><span class="n">StructNode</span><span class="p">)),</span>
-    <span class="p">(</span><span class="s2">&quot;empty&quot;</span><span class="p">,</span> <span class="n">ctypes</span><span class="o">.</span><span class="n">c_int32</span><span class="p">),</span>
+    <span class="p">(</span><span class="s2">"data"</span><span class="p">,</span> <span class="n">ctypes</span><span class="o">.</span><span class="n">c_int32</span><span class="p">),</span>
+    <span class="p">(</span><span class="s2">"padding_0x4"</span><span class="p">,</span> <span class="n">ctypes</span><span class="o">.</span><span class="n">c_int32</span><span class="p">),</span>
+    <span class="p">(</span><span class="s2">"next"</span><span class="p">,</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">extern</span><span class="o">.</span><span class="n">ctypes</span><span class="o">.</span><span class="n">create_typed_pointer</span><span class="p">(</span><span class="n">StructNode</span><span class="p">)),</span>
+    <span class="p">(</span><span class="s2">"prev"</span><span class="p">,</span> <span class="n">smallworld</span><span class="o">.</span><span class="n">extern</span><span class="o">.</span><span class="n">ctypes</span><span class="o">.</span><span class="n">create_typed_pointer</span><span class="p">(</span><span class="n">StructNode</span><span class="p">)),</span>
+    <span class="p">(</span><span class="s2">"empty"</span><span class="p">,</span> <span class="n">ctypes</span><span class="o">.</span><span class="n">c_int32</span><span class="p">),</span>
 <span class="p">]</span>
 </pre></div>
 </div>
@@ -149,13 +149,13 @@ through their <code class="docutils literal notranslate"><span class="pre">next<
 <span class="n">node_a</span><span class="o">.</span><span class="n">data</span> <span class="o">=</span> <span class="mi">2</span>
 <span class="n">node_a</span><span class="o">.</span><span class="n">empty</span> <span class="o">=</span> <span class="mi">0</span>
 <span class="n">node_a</span><span class="o">.</span><span class="n">prev</span> <span class="o">=</span> <span class="mi">0</span>
-<span class="n">node_a_addr</span> <span class="o">=</span> <span class="n">heap</span><span class="o">.</span><span class="n">allocate</span><span class="p">(</span><span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">Value</span><span class="o">.</span><span class="n">from_ctypes</span><span class="p">(</span><span class="n">node_a</span><span class="p">,</span> <span class="s2">&quot;node a&quot;</span><span class="p">))</span>
+<span class="n">node_a_addr</span> <span class="o">=</span> <span class="n">heap</span><span class="o">.</span><span class="n">allocate</span><span class="p">(</span><span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">Value</span><span class="o">.</span><span class="n">from_ctypes</span><span class="p">(</span><span class="n">node_a</span><span class="p">,</span> <span class="s2">"node a"</span><span class="p">))</span>
 
 <span class="n">node_b</span> <span class="o">=</span> <span class="n">StructNode</span><span class="p">()</span>
 <span class="n">node_b</span><span class="o">.</span><span class="n">data</span> <span class="o">=</span> <span class="mi">1</span>
 <span class="n">node_b</span><span class="o">.</span><span class="n">empty</span> <span class="o">=</span> <span class="mi">1</span>
 <span class="n">node_b</span><span class="o">.</span><span class="n">next</span> <span class="o">=</span> <span class="mi">0</span>
-<span class="n">node_b_addr</span> <span class="o">=</span> <span class="n">heap</span><span class="o">.</span><span class="n">allocate</span><span class="p">(</span><span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">Value</span><span class="o">.</span><span class="n">from_ctypes</span><span class="p">(</span><span class="n">node_b</span><span class="p">,</span> <span class="s2">&quot;node b&quot;</span><span class="p">))</span>
+<span class="n">node_b_addr</span> <span class="o">=</span> <span class="n">heap</span><span class="o">.</span><span class="n">allocate</span><span class="p">(</span><span class="n">smallworld</span><span class="o">.</span><span class="n">state</span><span class="o">.</span><span class="n">Value</span><span class="o">.</span><span class="n">from_ctypes</span><span class="p">(</span><span class="n">node_b</span><span class="p">,</span> <span class="s2">"node b"</span><span class="p">))</span>
 
 <span class="n">node_a</span><span class="o">.</span><span class="n">next</span> <span class="o">=</span> <span class="n">node_b_addr</span>
 <span class="n">node_b</span><span class="o">.</span><span class="n">prev</span> <span class="o">=</span> <span class="n">node_a_addr</span>
@@ -185,19 +185,20 @@ B’s address.</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="o">*</span><span class="n">_</span><span class="p">,</span> <span class="n">final_machine</span> <span class="o">=</span> <span class="n">machine</span><span class="o">.</span><span class="n">step</span><span class="p">(</span><span class="n">emulator</span><span class="p">)</span>
 
 <span class="n">final_cpu</span> <span class="o">=</span> <span class="n">final_machine</span><span class="o">.</span><span class="n">get_cpu</span><span class="p">()</span>
-<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;curr = </span><span class="si">{</span><span class="nb">hex</span><span class="p">(</span><span class="n">final_cpu</span><span class="o">.</span><span class="n">rdi</span><span class="o">.</span><span class="n">get</span><span class="p">())</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"curr = </span><span class="si">{</span><span class="nb">hex</span><span class="p">(</span><span class="n">final_cpu</span><span class="o">.</span><span class="n">rdi</span><span class="o">.</span><span class="n">get</span><span class="p">())</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 
 <span class="n">heap</span><span class="o">.</span><span class="n">extract</span><span class="p">(</span><span class="n">emulator</span><span class="p">)</span>
 <span class="n">final_node_b_bytes</span> <span class="o">=</span> <span class="n">heap</span><span class="o">.</span><span class="n">read_bytes</span><span class="p">(</span><span class="n">node_b_addr</span><span class="p">,</span> <span class="n">ctypes</span><span class="o">.</span><span class="n">sizeof</span><span class="p">(</span><span class="n">StructNode</span><span class="p">))</span>
 <span class="n">final_node_b</span> <span class="o">=</span> <span class="n">StructNode</span><span class="o">.</span><span class="n">from_buffer_copy</span><span class="p">(</span><span class="n">final_node_b_bytes</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;node_b-&gt;data = </span><span class="si">{</span><span class="n">final_node_b</span><span class="o">.</span><span class="n">data</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"node_b-&gt;data = </span><span class="si">{</span><span class="n">final_node_b</span><span class="o">.</span><span class="n">data</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </pre></div>
 </div>
 <p>Now, running our harness, we can see that <code class="docutils literal notranslate"><span class="pre">rdi</span></code> has been advanced to
 point to node B and its <code class="docutils literal notranslate"><span class="pre">data</span></code> field has been set to 42. Our harness
 successfully operated on our structured data.</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>$ python3 struct.amd64.py
-emulation complete; encountered exit point or went out of bounds
+<p>The example below assumes you have already entered the repository dev shell
+with <code class="docutils literal notranslate"><span class="pre">nix</span> <span class="pre">develop</span></code>.</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>$ python3 ../../tests/run_case.py struct amd64
 curr = 0x4020
 node_b-&gt;data = 42
 </pre></div>
@@ -241,7 +242,7 @@ node_b-&gt;data = 42
 <li class="toctree-l2 current"><a class="current reference internal" href="#">Local Types and the Heap</a></li>
 <li class="toctree-l2"><a class="reference internal" href="modeling-and-hooking/index.html">Modeling and Hooking</a></li>
 <li class="toctree-l2"><a class="reference internal" href="analyses/index.html">Analyses</a></li>
-<li class="toctree-l2"><a class="reference internal" href="fuzzing.html">Fuzzing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fuzzing/index.html">Fuzzing</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../reference/index.html">Reference</a></li>
