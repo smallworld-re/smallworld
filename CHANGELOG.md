@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-16
+
 ### Fixed
 
 - `AngrEmulator` on TriCore saves and restores the upper context on `call`
@@ -213,8 +215,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   target that it analyzed after the `jalx`. Decoding a `jalx` left its cached
   SLEIGH context decoding those addresses as MIPS16, so their reads and
   writes came back empty or wrong; the context is now rebuilt after one.
-- `Memory` state objects with large values are now stringified much faster.
-- `InputColorizerAnalysis` can now handle 32-bit cpu.
 - `TritonEmulator` no longer returns from a hooked function twice; the hook
   itself performs the return, as it does on every other backend.
 - `TritonEmulator` reports unmapped fetches, reads and writes instead of
@@ -690,30 +690,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `TritonEmulator` implements `SyscallHookable`, dispatching syscall hooks for
   `syscall`/`svc`/`ecall`/`int 0x80` using each platform's Linux syscall-number
   register.
-- `Filter` analyses that simply listen to the hint stream.
-- `Instruction` classes that provide information on instruction semantics, with
-  methods for capturing concrete values.
-- `Value.type` for storing optional type information.
-- `Value.label` for storing optional label information.
-- `Emulator.hook()` for dynamic hooking.
-- `Emulator.hook_memory()` for MMIO simulation.
-- `state.models` a collection of python models for library code implemented as
-  customizable hooks.
-- `state.debug` a collection of debug utilities that can be mapped into state.
-- `fuzz()` AFL Unicorn fuzzing harness utility.
-- `AngrEmulator` based on angr symbolic execution.
-- `ELFImage` state object that loads an ELF file.
-- `AngrNWBTAnalysis` unused value analysis using angr.
-- `ControlFlowTracer` analysis that logs all jumps, calls, and returns.
-- `CodeCoverage` analysis that maps program counter to hit count.
-- `CodeReachable` analysis that show what code is reachable by symbolic execution.
-- `Stack` initialization code to setup arguments.
-- `PointerFinder` analysis that finds pointers.
-- `ColorizerSummary` computes summary def use graph from colorizer.
-- `setup_default_libc` use ghidra to add libc models at PLT entry points.
-- `setup_section` use ghdira to add section from elf to cpustate.
-- Emulation support for aarch64, arm32, mips, mips64 (angr only)
-
 
 ### Changed
 
@@ -744,17 +720,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SUPERH_SH1` and `SUPERH_SH2` rather than `SUPERH_SH2A_FPU`, so they no
   longer run on Panda or Styx by default. Pass `platform` with
   `SUPERH_SH2A_FPU` to keep running them as SH-2A.
-- `Value.{get, set}()` changed to `@property` `value`.
-- `UnicornEmulator` captures more detailed error information in single step
-  mode.
-- `UnicornEmulator.write_memory()` now supports overlapping writes and no
-  longer requires addresses to be page aligned.
-- `Code.exits` changed to `Code.bounds` - ranges of valid execution rather than
-  fixed exit points.
-- `State.map()` automatically selects names for mapped objects when not
-  provided.
-- `Colorizer` replaces `InputColorizer`, extending analysis dramatically
-- `State.models` to have lots more libc models.
 - TLS descriptor state moves from `ElfExecutable` to the relocator, which
   alone knows the architecture's descriptor ABI. `ElfRelocator` gains generic
   `tls_descriptors` and `bind_tls_descriptor_resolver()` hooks, implemented by
@@ -778,11 +743,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1, ARM mode 0. They raise `DeprecationWarning`. The backends' own
   versions are gone.
 
+## [3.0.1] - 2026-03-25
+
+Releases 0.0.2 to 3.0.1 had no sections of their own; these are the
+changes this file recorded across them.
+
+### Fixed
+
+- `Memory` state objects with large values are now stringified much faster.
+- `InputColorizerAnalysis` can now handle 32-bit cpu.
+
+### Added
+
+- `Filter` analyses that simply listen to the hint stream.
+- `Instruction` classes that provide information on instruction semantics, with
+  methods for capturing concrete values.
+- `Value.type` for storing optional type information.
+- `Value.label` for storing optional label information.
+- `Emulator.hook()` for dynamic hooking.
+- `Emulator.hook_memory()` for MMIO simulation.
+- `state.models` a collection of python models for library code implemented as
+  customizable hooks.
+- `state.debug` a collection of debug utilities that can be mapped into state.
+- `fuzz()` AFL Unicorn fuzzing harness utility.
+- `AngrEmulator` based on angr symbolic execution.
+- `ELFImage` state object that loads an ELF file.
+- `AngrNWBTAnalysis` unused value analysis using angr.
+- `ControlFlowTracer` analysis that logs all jumps, calls, and returns.
+- `CodeCoverage` analysis that maps program counter to hit count.
+- `CodeReachable` analysis that show what code is reachable by symbolic execution.
+- `Stack` initialization code to setup arguments.
+- `PointerFinder` analysis that finds pointers.
+- `ColorizerSummary` computes summary def use graph from colorizer.
+- `setup_default_libc` use ghidra to add libc models at PLT entry points.
+- `setup_section` use ghdira to add section from elf to cpustate.
+- Emulation support for aarch64, arm32, mips, mips64 (angr only)
+
+### Changed
+
+- `Value.{get, set}()` changed to `@property` `value`.
+- `UnicornEmulator` captures more detailed error information in single step
+  mode.
+- `UnicornEmulator.write_memory()` now supports overlapping writes and no
+  longer requires addresses to be page aligned.
+- `Code.exits` changed to `Code.bounds` - ranges of valid execution rather than
+  fixed exit points.
+- `State.map()` automatically selects names for mapped objects when not
+  provided.
+- `Colorizer` replaces `InputColorizer`, extending analysis dramatically
+- `State.models` to have lots more libc models.
+
 ## [0.0.1] - 2024-02-26
 
 ### Added
 
 - Initial public SmallWorld demo.
 
-[unreleased]: https://github.com/smallworld-re/smallworld/compare/v0.0.1...HEAD
+[unreleased]: https://github.com/smallworld-re/smallworld/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/smallworld-re/smallworld/compare/v3.0.1...v4.0.0
+[3.0.1]: https://github.com/smallworld-re/smallworld/compare/v0.0.1...v3.0.1
 [0.0.1]: https://github.com/smallworld-re/smallworld/releases/tag/v0.0.1

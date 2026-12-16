@@ -700,9 +700,10 @@ Notes per emulator:
   The **SH-4 rows of the table above assume a patched Styx.** Upstream Styx
   1.2.0 has the SH-4 machinery on its Rust side but never exposes it to Python;
   ``nix/patches/styx-superh4-target.patch`` adds the ``Target.SuperH4Be`` /
-  ``Target.SuperH4Le`` enum entries, so a plain
-  ``pip install smallworld-re[emu-styx]`` gets SH-2A but not SH-4 and raises
-  ``ConfigurationError`` for the latter. ``smallworld.emulators.styx.machdefs
+  ``Target.SuperH4Le`` enum entries. Styx does not install from PyPI at all
+  (see :ref:`installation_pypi`); a Styx built from upstream source without
+  that patch gets SH-2A but not SH-4, and raises ``ConfigurationError`` for
+  the latter. ``smallworld.emulators.styx.machdefs
   .superh4.STYX_SUPPORTS_SUPERH4`` reports which build is installed. Styx is
   also absent from every SH-4 scenario except ``testfloat`` for this reason, so
   its SH-4 coverage is much thinner than the table suggests.

@@ -20,4 +20,5 @@ The following features are only available via Nix or Docker:
 
     - Building the test and example binaries
     - Emulating using Panda
+    - Emulating using Styx
     - Fuzzing using ``unicornafl``
