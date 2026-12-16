@@ -12,6 +12,7 @@ The entries mean the following:
 
 - **Yes**: The emulator supports at least the basic features of that ISA.
 - **No**: The emulator does not currently support that ISA, but it's not impossible.
+- **Nix Only**: The emulator requires patches that are only available through the Nix-based installation.
 - **No Support**: The underlying tool does not support that ISA.
 
 A **No** in the ``styx`` column almost always means "no SmallWorld machine
@@ -23,6 +24,10 @@ have simply not been wired up.
     :file: basic_isa_support.csv
     :header-rows: 1
     :stub-columns: 1
+
+.. [#nixfix] Runs in a pip install, but some instructions misbehave there:
+   SmallWorld's Nix-based installation patches the emulator, or the Ghidra
+   language it uses, to fix them. The ISA's notes below list what differs.
 
 Specific Emulator Notes
 -----------------------
