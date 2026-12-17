@@ -46,7 +46,7 @@ runCommand "${ghidra.name}-smallworld"
 
     compile() {
       rm $1.sla
-      HOME=$TMPDIR JAVA_HOME=${jdk} $root/support/sleigh $1.slaspec
+      HOME=$TMPDIR XDG_CONFIG_HOME=$TMPDIR JAVA_HOME=${jdk} $root/support/sleigh $1.slaspec
       test -f $1.sla
     }
 
