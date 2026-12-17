@@ -46,9 +46,11 @@ let
 in
 setuptoolsOverrides
 // {
-  # angr: tell the linker where to find pyvex's shared library.
+  # angr: tell the linker where to find pyvex's shared library. Use the
+  # pyvex locked in `uv.lock` (the one angr imports at runtime) rather than
+  # nixpkgs' pyvex, whose version and dependency pins drift from ours.
   angr = prev.angr.overrideAttrs (old: {
-    autoPatchelfLibs = [ "${python.pkgs.pyvex}/lib/python3.12/site-packages/pyvex/lib" ];
+    autoPatchelfLibs = [ "${final.pyvex}/lib/python3.12/site-packages/pyvex/lib" ];
   });
 
   # claripy depends on z3-solver, but nixpkgs' z3 package does not install
@@ -77,24 +79,46 @@ setuptoolsOverrides
     dontCheckRuntimeDeps = true;
   });
 
-  # pypcode: patch its Intel 8051 language as nix/ghidra.nix patches Ghidra's,
-  # so angr emulates 8051 arithmetic and bit addressing as the hardware does;
-  # see nix/patches/ghidra-8051.patch.  pypcode bundles Ghidra's language
-  # sources and its own SLEIGH compiler, which must do the recompiling so the
-  # .sla matches pypcode's format.  The compiler comes from the wheel, so
-  # patch its ELF interpreter first; the fixup phase would only do that after
-  # postInstall.
+  # pypcode: patch its Intel 8051, AVR8, TriCore and Xtensa languages as
+  # nix/ghidra.nix patches Ghidra's, so angr emulates them as the hardware
+  # does; see nix/patches/ghidra-8051.patch, nix/patches/ghidra-avr8.patch,
+  # nix/patches/pypcode-tricore.patch and nix/patches/pypcode-xtensa.patch.
+  # pypcode bundles Ghidra's language sources and its own SLEIGH compiler,
+  # which must do the recompiling so the .sla matches pypcode's format.  The
+  # compiler comes from the wheel, so patch its ELF interpreter first; the
+  # fixup phase would only do that after postInstall.
   pypcode = (addSetuptools "pypcode").overrideAttrs (old: {
     nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.patch ];
     postInstall = (old.postInstall or "") + ''
       pypcode=$out/${python.sitePackages}/pypcode
-      lang=$pypcode/processors/8051/data/languages
       if type autoPatchelf >/dev/null 2>&1; then
         autoPatchelf $pypcode/bin
       fi
+
+      lang=$pypcode/processors/8051/data/languages
       chmod u+w $lang $lang/8051_main.sinc $lang/8051.sla
       patch -p6 -d $lang < ${./nix/patches/ghidra-8051.patch}
       $pypcode/bin/sleigh $lang/8051.slaspec $lang/8051.sla
+
+      # Every AVR8 variant includes the patched avr8.sinc.
+      lang=$pypcode/processors/Atmel/data/languages
+      chmod u+w $lang $lang/avr8.sinc $lang/avr8*.sla
+      patch -p6 -d $lang < ${./nix/patches/ghidra-avr8.patch}
+      for variant in avr8 avr8e avr8eind avr8xmega; do
+        $pypcode/bin/sleigh $lang/$variant.slaspec $lang/$variant.sla
+      done
+
+      lang=$pypcode/processors/tricore/data/languages
+      chmod u+w $lang $lang/tricore.sinc $lang/tricore.sla
+      patch -p6 -d $lang < ${./nix/patches/pypcode-tricore.patch}
+      $pypcode/bin/sleigh $lang/tricore.slaspec $lang/tricore.sla
+
+      lang=$pypcode/processors/Xtensa/data/languages
+      chmod u+w $lang $lang/*.sinc $lang/xtensa_le.sla $lang/xtensa_be.sla
+      patch -p6 -d $lang < ${./nix/patches/pypcode-xtensa.patch}
+      for e in le be; do
+        $pypcode/bin/sleigh $lang/xtensa_$e.slaspec $lang/xtensa_$e.sla
+      done
     '';
   });
 

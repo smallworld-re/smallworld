@@ -15,10 +15,10 @@ It should be initialized using ``Executable.from_file()`` or ``Executable.from_f
      Specifying large (more than tens of MBs) of memory as data
      will make the execution engine unusably slow.
    - Some architectures use different address spaces when accessing code
-     and data.  For the one SmallWorld supports, the 8051, which runs on
-     Ghidra and angr, the spaces sit side by side in one flat address map,
-     and an object's address decides which space it lands in; see
-     :ref:`the 8051's support notes <platforms_support>`.
+     and data.  For the ones SmallWorld supports, the 8051 and the AVR8,
+     which run on Ghidra and angr, the spaces sit side by side in one flat
+     address map, and an object's address decides which space it lands in;
+     see :ref:`their support notes <platforms_support>`.
 
 Intel HEX
 ---------
@@ -37,7 +37,11 @@ XDATA, absolute XDATA areas included, and the rest in internal RAM.  Symbols
 in other absolute areas, such as constants, and SFRs and other variables
 placed with ``__at``, keep their values, since the map does not say which
 space they are in.  An 8051 image must fit the 64 KiB of code space;
-banked code, for parts with more flash, is not supported.
+banked code, for parts with more flash, is not supported.  An AVR8 image, as
+``avr-objcopy -O ihex`` writes it, is a flash image, and must fit the 64 KiB
+of program memory; an EEPROM image, at 0x810000, is refused.  An AVR8 ELF
+file's EEPROM, fuse, lock and signature segments, from 0x810000 on, are not
+mapped, but kept in ``unloaded_segments``.
 
 .. code-block:: python
 

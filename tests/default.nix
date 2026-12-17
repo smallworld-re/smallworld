@@ -16,6 +16,7 @@
   tricoreGcc,
   v850Binutils,
   xtensaGcc,
+  xtensaEspGcc,
   pkgsCross,
   x86_64_glibc_path,
 }:
@@ -69,11 +70,15 @@ stdenv.mkDerivation {
     tricoreGcc
     v850Binutils
     xtensaGcc
+    xtensaEspGcc
     pkgsCross.m68k.stdenv.cc
     # Builds elf_core.ppc64.elf; see the PPC64_GLIBC_CC note in the Makefile.
     pkgsCross.ppc64.stdenv.cc
     # Builds the 8051 tests; see mcs51_asm.sh and mcs51_cc.sh.
     sdcc
+    # Builds the AVR8 tests, which are all assembly: GNU binutils' avr-as,
+    # avr-ld and avr-objcopy.
+    pkgsCross.avr.stdenv.cc.bintools
   ];
   buildInputs = [
     pkgsCross.m68k.glibc
@@ -104,6 +109,7 @@ stdenv.mkDerivation {
     ln -sf elf_wrapper.sh tricore-elf-elfasm
     ln -sf asm_wrapper.sh xtensa-lx106-elf-asm
     ln -sf elf_wrapper.sh xtensa-lx106-elf-elfasm
+    ln -sf asm_wrapper.sh xtensa-esp32-elf-asm
     # One SuperH binutils serves SH-4 big/little and SH-2A; the Makefile picks
     # the generation and endianness with per-platform ASFLAGS, and
     # elf_wrapper.sh mirrors that choice onto `ld` as -EB/-EL.
@@ -113,6 +119,8 @@ stdenv.mkDerivation {
     ln -sf elf_wrapper.sh sparc-unknown-linux-gnu-elfasm
     ln -sf asm_wrapper.sh v850-elf-asm
     ln -sf elf_wrapper.sh v850-elf-elfasm
+    ln -sf asm_wrapper.sh avr-asm
+    ln -sf elf_wrapper.sh avr-elfasm
     # zig cannot assemble PowerPC VLE; GNU as does, given -mvle.
     ln -sf asm_wrapper.sh powerpc-none-eabi-asm
     ln -sf elf_wrapper.sh powerpc-none-eabi-elfasm

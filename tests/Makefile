@@ -76,11 +76,13 @@ SH_ID := sh4-unknown-linux-gnu
 SPARC32_ID := sparc-unknown-linux-gnu
 TRICORE_ID := tricore-elf
 V850_ID := v850-elf
+AVR8_ID := avr
 # zig's LLVM assembler has no PowerPC VLE; GNU binutils assembles it with -mvle.
 PPCVLE_ID := powerpc-none-eabi
 # Real-mode sources open with .code16; the 32-bit toolchain assembles them.
 X86_16_ID := $(I386_ID)
 XTENSA_ID := xtensa-lx106-elf
+XTENSAESP32_ID := xtensa-esp32-elf
 
 # Assembler Commands for Assembly
 
@@ -141,8 +143,11 @@ SH2_ASM_AS := ./$(SH_ID)-asm
 SH1_ASM_AS := ./$(SH_ID)-asm
 TRICORE_ASM_AS := ./$(TRICORE_ID)-asm
 V850_ASM_AS := ./$(V850_ID)-asm
+AVR8_ASM_AS := ./$(AVR8_ID)-asm
 PPCVLE_ASM_AS := ./$(PPCVLE_ID)-asm
 XTENSA_ASM_AS := ./$(XTENSA_ID)-asm
+XTENSAESP8266_ASM_AS := $(XTENSA_ASM_AS)
+XTENSAESP32_ASM_AS := ./$(XTENSAESP32_ID)-asm
 X86_16_ASM_AS := zig build-exe -target $(X86_16_ID)
 
 # Assembler Commands for ELF
@@ -198,6 +203,7 @@ SH2_ELF_AS := ./$(SH_ID)-elfasm
 SH1_ELF_AS := ./$(SH_ID)-elfasm
 TRICORE_ELF_AS := ./$(TRICORE_ID)-elfasm
 V850_ELF_AS := ./$(V850_ID)-elfasm
+AVR8_ELF_AS := ./$(AVR8_ID)-elfasm
 PPCVLE_ELF_AS := ./$(PPCVLE_ID)-elfasm
 XTENSA_ELF_AS := ./$(XTENSA_ID)-elfasm
 
@@ -255,8 +261,11 @@ SH2_OBJCOPY := $(SH_ID)-objcopy
 SH1_OBJCOPY := $(SH_ID)-objcopy
 TRICORE_OBJCOPY := $(TRICORE_ID)-objcopy
 V850_OBJCOPY := $(V850_ID)-objcopy
+AVR8_OBJCOPY := $(AVR8_ID)-objcopy
 PPCVLE_OBJCOPY := $(PPCVLE_ID)-objcopy
 XTENSA_OBJCOPY := $(XTENSA_ID)-objcopy
+XTENSAESP8266_OBJCOPY := $(XTENSA_OBJCOPY)
+XTENSAESP32_OBJCOPY := $(XTENSAESP32_ID)-objcopy
 X86_16_OBJCOPY := zig objcopy
 
 # C compiler commands
@@ -338,6 +347,8 @@ ARMV8RBE_ASFLAGS := $(ARMV8R_ASFLAGS)
 MSP430_ASFLAGS := -fno-sanitize-c -fno-builtin -fno-compiler-rt
 MSP430X_ASFLAGS := -mcpu msp430x -fno-sanitize-c -fno-builtin -fno-compiler-rt
 XTENSA_ASFLAGS := --no-transform --target-align --text-section-literals
+XTENSAESP8266_ASFLAGS := $(XTENSA_ASFLAGS)
+XTENSAESP32_ASFLAGS := $(XTENSA_ASFLAGS)
 SH4_ASFLAGS := -big --isa=sh4a
 SH4EL_ASFLAGS := -little --isa=sh4a
 SH2A_ASFLAGS := -big --isa=sh2a
@@ -350,6 +361,9 @@ SH1_ASFLAGS := -big --isa=sh
 # default (EM_V800). V850E1 is the oldest core Ghidra's language models, so
 # the tests use only instructions every modelled core has.
 V850_ASFLAGS := -mgcc-abi -mv850e1
+# The ATmega328P's core: the classic AVR with MUL, MOVW and the like, and
+# 128 KiB of flash at most, which Ghidra's avr8:LE:16:default models.
+AVR8_ASFLAGS := -mmcu=avr5
 PPCVLE_ASFLAGS := -mvle
 
 # objcopy flags
@@ -543,7 +557,10 @@ SH2_EXT := sh2
 SH1_EXT := sh1
 TRICORE_EXT := tricore
 V850_EXT := v850
+AVR8_EXT := avr8
 XTENSA_EXT := xtensa
+XTENSAESP8266_EXT := esp8266
+XTENSAESP32_EXT := esp32
 X86_16_EXT := x86_16
 
 # Arch-specific source extensions
@@ -606,7 +623,10 @@ SH1_SRC_EXT := $(SH2_EXT)
 SH1_SRC_EXCLUDE := sh2a_delayslot/sh2a_delayslot.sh2.s
 TRICORE_SRC_EXT := $(TRICORE_EXT)
 V850_SRC_EXT := $(V850_EXT)
+AVR8_SRC_EXT := $(AVR8_EXT)
 XTENSA_SRC_EXT := $(XTENSA_EXT)
+XTENSAESP8266_SRC_EXT := $(XTENSAESP8266_EXT)
+XTENSAESP32_SRC_EXT := $(XTENSAESP32_EXT)
 X86_16_SRC_EXT := $(X86_16_EXT)
 
 # **********************
@@ -879,10 +899,10 @@ endef
 # *****************************
 
 # List of all platforms
-PLATFORMS := AARCH64 AARCH64BE AARCH64V85A AARCH64V85ABE AMD64 AMD64_MINGW ARMV4 ARMV4T ARMV5T ARMV4BE ARMV4TBE ARMV5TBE ARMV6K ARMV6M ARMV7A ARMV7EM ARMV7M ARMV7R ARMV8A ARMV8M ARMV8R ARMV6KBE ARMV7ABE ARMV7RBE ARMV8ABE ARMV8RBE I386 I386_MINGW LA64 M68K MIPS MIPSEL MIPS64 MIPS64EL MSP430 MSP430X PPC PPC64 RISCV64 SH4 SH4EL SH2A TRICORE XTENSA LA32 MCS51 MICROMIPS MICROMIPSEL PPCVLE RISCV32 SH2 SH1 V850 X86_16 SPARC32
+PLATFORMS := AARCH64 AARCH64BE AARCH64V85A AARCH64V85ABE AMD64 AMD64_MINGW ARMV4 ARMV4T ARMV5T ARMV4BE ARMV4TBE ARMV5TBE ARMV6K ARMV6M ARMV7A ARMV7EM ARMV7M ARMV7R ARMV8A ARMV8M ARMV8R ARMV6KBE ARMV7ABE ARMV7RBE ARMV8ABE ARMV8RBE I386 I386_MINGW LA64 M68K MIPS MIPSEL MIPS64 MIPS64EL MSP430 MSP430X PPC PPC64 RISCV64 SH4 SH4EL SH2A TRICORE XTENSA XTENSAESP8266 XTENSAESP32 LA32 MCS51 MICROMIPS MICROMIPSEL PPCVLE RISCV32 SH2 SH1 V850 X86_16 SPARC32 AVR8
 
 # List of platforms that support assembly
-ASM_PLATFORMS := AARCH64 AARCH64BE AARCH64V85A AARCH64V85ABE AMD64 ARMV4 ARMV4T ARMV5T ARMV4BE ARMV4TBE ARMV5TBE ARMV6K ARMV6M ARMV7A ARMV7EM ARMV7M ARMV7R ARMV8A ARMV8M ARMV8R ARMV6KBE ARMV7ABE ARMV7RBE ARMV8ABE ARMV8RBE I386 LA64 M68K MIPS MIPSEL MIPS64 MIPS64EL MSP430 MSP430X PPC PPC64 RISCV64 SH4 SH4EL SH2A TRICORE XTENSA LA32 MCS51 MICROMIPS MICROMIPSEL PPCVLE RISCV32 SH2 SH1 V850 X86_16 SPARC32
+ASM_PLATFORMS := AARCH64 AARCH64BE AARCH64V85A AARCH64V85ABE AMD64 ARMV4 ARMV4T ARMV5T ARMV4BE ARMV4TBE ARMV5TBE ARMV6K ARMV6M ARMV7A ARMV7EM ARMV7M ARMV7R ARMV8A ARMV8M ARMV8R ARMV6KBE ARMV7ABE ARMV7RBE ARMV8ABE ARMV8RBE I386 LA64 M68K MIPS MIPSEL MIPS64 MIPS64EL MSP430 MSP430X PPC PPC64 RISCV64 SH4 SH4EL SH2A TRICORE XTENSA XTENSAESP8266 XTENSAESP32 LA32 MCS51 MICROMIPS MICROMIPSEL PPCVLE RISCV32 SH2 SH1 V850 X86_16 SPARC32 AVR8
 
 # List of platforms that support ELF
 C_ELF_PLATFORMS := AARCH64 AARCH64BE AARCH64V85A AARCH64V85ABE AMD64 ARMV4T ARMV5T ARMV4TBE ARMV5TBE ARMV6K ARMV6M ARMV7A ARMV7EM ARMV7M ARMV7R ARMV8A ARMV8M ARMV8R ARMV6KBE ARMV7ABE ARMV7RBE ARMV8ABE ARMV8RBE I386 LA64 M68K MIPS MIPSEL MIPS64 MIPS64EL PPC PPC64 RISCV64 MICROMIPS MICROMIPSEL RISCV32 SPARC32
@@ -893,6 +913,21 @@ C_PE_PLATFORMS := AMD64_MINGW I386_MINGW
 
 # Populate the ASM templates
 $(foreach platform,$(ASM_PLATFORMS),$(eval $(call ASM_TEMPLATE,$(platform))))
+
+# The Xtensa processor models also build the generic Xtensa sources, which
+# use only the core ISA and options every one of them has.
+define XTENSA_SHARED_TEMPLATE
+
+$(1)_ASM_BINS += $$(patsubst %.xtensa.s,%.$$($(1)_EXT).bin,$$(wildcard */*.xtensa.s))
+
+%.$$($(1)_EXT).bin : %.xtensa.s
+	$$($(1)_ASM_AS) $$(GENERAL_ASFLAGS) $$($(1)_ASFLAGS) $$< -femit-bin=$$*.$$($(1)_EXT).o
+	$$($(1)_OBJCOPY) $$(GENERAL_OBJCOPYFLAGS) $$($(1)_OBJCOPYFLAGS) -O binary -j .text $$*.$$($(1)_EXT).o $$@
+	rm $$*.$$($(1)_EXT).o
+
+endef
+
+$(foreach platform,XTENSAESP8266 XTENSAESP32,$(eval $(call XTENSA_SHARED_TEMPLATE,$(platform))))
 
 # A microMIPS shared library, and an executable that imports from it, for the
 # ELF loader's ISA-bit handling. They are assembly because microMIPS C cannot
@@ -958,6 +993,15 @@ sysv/sysv.armv7a_thumb.elf : sysv/sysv.elf.c
 	rm $@.o
 
 armv7a : $(ARMV7A_THUMB_ELFS)
+
+# AVR8 object files, assembled but not linked, for loading relocatable
+# objects: every AVR8 test is assembly, so these come from *.avr8.o.s.
+AVR8_ASM_OBJS := $(patsubst %.avr8.o.s,%.avr8.o,$(wildcard */*.avr8.o.s))
+
+%.avr8.o : %.avr8.o.s
+	$(AVR8_ID)-as $(AVR8_ASFLAGS) $< -o $@
+
+avr8 : $(AVR8_ASM_OBJS)
 
 # **********************
 # *** Global Targets ***

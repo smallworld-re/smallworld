@@ -712,6 +712,21 @@ _SPECS = {
         ),
         stack_arguments=((0xCCCCCCCC, 4),),
     ),
+    "avr8": StackCaseSpec(
+        platform=PlatformSpec("AVR8", "LITTLE"),
+        pc_register="pc",
+        result_register="r25r24",
+        engines=("angr", "pcode"),
+        register_arguments=(
+            ("r25r24", 0x1111),
+            ("r23r22", 0x0101),
+            ("r21r20", 0x2222),
+            ("r19r18", 0x0101),
+        ),
+        stack_arguments=((0x4444, 2),),
+        # The guard's address is outside the AVR's stack, in data memory.
+        add_stack_guard=False,
+    ),
     "mcs51": StackCaseSpec(
         platform=PlatformSpec("MCS51", "BIG"),
         pc_register="pc",
@@ -785,6 +800,36 @@ _SPECS = {
         ),
         stack_arguments=((0x44444444, 4),),
     ),
+    "esp8266": StackCaseSpec(
+        platform=PlatformSpec("XTENSA_ESP8266", "LITTLE"),
+        pc_register="pc",
+        result_register="a2",
+        engines=("angr", "pcode"),
+        register_arguments=(
+            ("a2", 0x11111111),
+            ("a3", 0x01010101),
+            ("a4", 0x22222222),
+            ("a5", 0x01010101),
+            ("a6", 0x33333333),
+            ("a7", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4),),
+    ),
+    "esp32": StackCaseSpec(
+        platform=PlatformSpec("XTENSA_ESP32", "LITTLE"),
+        pc_register="pc",
+        result_register="a2",
+        engines=("angr", "pcode"),
+        register_arguments=(
+            ("a2", 0x11111111),
+            ("a3", 0x01010101),
+            ("a4", 0x22222222),
+            ("a5", 0x01010101),
+            ("a6", 0x33333333),
+            ("a7", 0x01010101),
+        ),
+        stack_arguments=((0x44444444, 4),),
+    ),
 }
 
 # Triton emulates x86, x86-64, ARM32, AArch64 and RISC-V; enroll it on those.
@@ -802,6 +847,8 @@ _STACK_RES = {
     "aarch64v85abe": "0xffffffff",
     "la32": "0xffff",
     "la64": "0xffff",
+    # 0x4444 + 0x1111 + 0x2222
+    "avr8": "0x7777",
     # 0x44 + 0x11 + 0x22
     "mcs51": "0x77",
     "mips": "0xaaaa",

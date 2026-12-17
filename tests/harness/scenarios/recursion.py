@@ -8,17 +8,18 @@ from typing import Any, Sequence
 from .common import (
     ARCH_REGISTERS,
     PlatformSpec,
+    add_tricore_csa,
     build_specs,
     concrete,
     enroll_triton,
     load_raw_code,
     make_emulator,
     make_platform,
+    make_stack,
     set_register,
     split_variant,
 )
 from .spec import ScenarioInfo, assert_outputs, from_arch_table
-from .tricore_panda import install_tricore_panda_raw_binary_call_return_compatibility
 
 NATIVE_PARITY = True
 
@@ -73,6 +74,7 @@ _ARCHS = (
     "armv8abe",
     "armv8r",
     "armv8rbe",
+    "avr8",
     "i386",
     "la32",
     "la64",
@@ -93,6 +95,8 @@ _ARCHS = (
     "v850",
     "x86_16",
     "xtensa",
+    "esp8266",
+    "esp32",
 )
 
 _PER_ARCH: dict[str, dict[str, Any]] = {
@@ -130,6 +134,9 @@ _PER_ARCH: dict[str, dict[str, Any]] = {
     "armv8abe": {"stack_items": (_fake_return("armv8abe"),)},
     "armv8r": {"stack_items": (_fake_return("armv8r"),)},
     "armv8rbe": {"stack_items": (_fake_return("armv8rbe"),)},
+    # main is the last two instructions; rcall leaves its return address on
+    # the stack.
+    "avr8": {"entry_offset": 0x12},
     # i386 and m68k pass the argument on the stack rather than in a register.
     "i386": {
         "arg_register": None,
@@ -176,6 +183,8 @@ _PER_ARCH: dict[str, dict[str, Any]] = {
     # main is the last instruction; mc91 keeps lp on the stack itself.
     "v850": {"entry_offset": 0x2A},
     "xtensa": {"stack_items": (_fake_return("xtensa"),)},
+    "esp8266": {"stack_items": (_fake_return("esp8266"),)},
+    "esp32": {"stack_items": (_fake_return("esp32"),)},
     "x86_16": {
         "arg_register": None,
         "stack_items": (StackItem("argument", 2), StackItem(0xFFFF, 2)),
@@ -290,7 +299,7 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     if spec.arg_register is not None:
         set_register(cpu, spec.arg_register, ns.value)
 
-    stack = smallworld.state.memory.stack.Stack.for_platform(platform, 0x2000, 0x4000)
+    stack, stack_adjust = make_stack(smallworld, platform, 0x2000, 0x4000)
     machine.add(stack)
     for item in spec.stack_items:
         value = ns.value if item.value == "argument" else item.value
@@ -298,13 +307,11 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     set_register(
         cpu,
         spec.stack_pointer_register,
-        stack.get_pointer() + spec.stack_pointer_adjust,
+        stack.get_pointer() + stack_adjust + spec.stack_pointer_adjust,
     )
+    add_tricore_csa(smallworld, machine, cpu, arch)
 
     emulator = make_emulator(smallworld, platform, engine)
-    install_tricore_panda_raw_binary_call_return_compatibility(
-        arch, engine, emulator, code
-    )
     emulator.add_exit_point(code.address + code.get_capacity())
     final_cpu = machine.emulate(emulator).get_cpu()
     print(hex(concrete(getattr(final_cpu, spec.result_register).get())))

@@ -131,7 +131,13 @@ class Architecture(enum.Enum):
     """Renesas V850E1, V850E2 and V850E2M"""
 
     XTENSA = "xtensa"
-    """Xtensa"""
+    """Xtensa, core ISA only"""
+
+    XTENSA_ESP8266 = "xtensa-esp8266"
+    """Espressif ESP8266 (Tensilica L106 core)"""
+
+    XTENSA_ESP32 = "xtensa-esp32"
+    """Espressif ESP32 (Tensilica LX6 core)"""
 
     MSP430 = "msp430"
     """TI msp430"""
@@ -141,6 +147,9 @@ class Architecture(enum.Enum):
 
     MCS51 = "mcs51"
     """Intel MCS-51 (8051)"""
+
+    AVR8 = "avr8"
+    """Atmel (Microchip) AVR8, classic cores with up to 128 KiB of flash"""
 
 
 class Byteorder(enum.Enum):

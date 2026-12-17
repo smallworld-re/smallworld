@@ -290,6 +290,35 @@ class Emulator(utils.MetadataMixin, metaclass=abc.ABCMeta):
                 address = hi  # continue into an adjacent region
         return False
 
+    @staticmethod
+    def _refuse_register_file_write(
+        register_file: typing.Iterable[typing.Tuple[int, int]],
+        address: int,
+        size: int,
+    ) -> None:
+        """Refuse a memory write that reaches the CPU's general registers.
+
+        For machines that keep their general registers in memory, as the AVR
+        does: the registers are set through the CPU, and a memory region
+        written over them would silently replace those values.
+
+        Arguments:
+            register_file: The flat ranges, as (start, end), that hold the
+                general registers.
+            address: The start of the write.
+            size: The size of the write.
+
+        Raises:
+            ConfigurationError: If the write overlaps one of the ranges.
+        """
+        for start, end in register_file:
+            if address < end and start < address + size:
+                raise exceptions.ConfigurationError(
+                    f"Memory {hex(start)}-{hex(end)} holds the CPU's general "
+                    f"registers; set them through the CPU, not by writing "
+                    f"memory at {hex(address)}-{hex(address + size)}"
+                )
+
     @abc.abstractmethod
     def write_memory_content(
         self, address: int, content: typing.Union[bytes, claripy.ast.bv.BV]
@@ -726,6 +755,8 @@ class MemoryReadHookable(metaclass=abc.ABCMeta):
 
         If the hook chooses to override the data being read,
         it must return data of the same size as the original read.
+        Some emulators also leave that data in memory; see
+        :ref:`read-hook substitution <read-hook-substitution>`.
 
         Arguments:
             start: The start address of the memory range to hook.
@@ -808,6 +839,10 @@ class MemoryReadHookable(metaclass=abc.ABCMeta):
         function: typing.Callable[[Emulator, int, int, bytes], typing.Optional[bytes]],
     ) -> None:
         """Hook all memory reads, handling concrete values
+
+        Data the hook returns replaces what the program reads, as with
+        :meth:`hook_memory_read`; some emulators also leave it in memory, see
+        :ref:`read-hook substitution <read-hook-substitution>`.
 
         Arguments:
             function: The function to execute when the memory region is read.

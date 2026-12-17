@@ -338,6 +338,19 @@ The callback can return ``None`` to allow the read to proceed normally,
 or return a ``bytes`` object of the same size as the original read
 to override the result of the read operation.
 
+.. _read-hook-substitution:
+
+The data a callback returns is what the program reads,
+but whether it also lands in memory depends on the emulator.
+Ghidra and angr give it to the instruction alone, and leave memory unchanged.
+Unicorn, PANDA, Styx and Triton have no way to hand an instruction other data,
+so they write it into memory before the instruction reads it, and it stays there.
+On those emulators, a later ``read_memory()``, the final state that
+``Machine.emulate()`` reads back, and any later read hook
+see the substituted data, not the original.
+Don't rely on either behaviour:
+a hook that needs to remember what it returned should keep that itself.
+
 A read callback can be removed from the emulator using
 ``MemoryReadHookable.unhook_memory_read()``.
 

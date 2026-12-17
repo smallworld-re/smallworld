@@ -57,6 +57,7 @@ _ARCHS = (
     "armv8abe",
     "armv8r",
     "armv8rbe",
+    "avr8",
     "i386",
     "la32",
     "la64",
@@ -84,6 +85,8 @@ _ARCHS = (
     "tricore",
     "v850",
     "xtensa",
+    "esp8266",
+    "esp32",
 )
 
 _PER_ARCH: dict[str, dict[str, Any]] = {
@@ -112,6 +115,8 @@ _PER_ARCH: dict[str, dict[str, Any]] = {
     "armv8abe": {"argument_registers": ("r0", "r1")},
     "armv8r": {"argument_registers": ("r0", "r1")},
     "armv8rbe": {"argument_registers": ("r0", "r1")},
+    # The divider sits in data memory at 0x5000, flat address 0x805000.
+    "avr8": {"argument_registers": ("r25r24", "r23r22"), "mmio_address": 0x805000},
     "i386": {"argument_registers": ("edi", "esi")},
     "la32": {"argument_registers": ("a0", "a1")},
     "la64": {"argument_registers": ("a0", "a1")},
@@ -147,10 +152,13 @@ _PER_ARCH: dict[str, dict[str, Any]] = {
     "sparc32": {"argument_registers": ("o0", "o1")},
     "tricore": {"argument_registers": ("d4", "d5")},
     "v850": {"argument_registers": ("r6", "r7")},
-    "xtensa": {
-        "argument_registers": ("a2", "a3"),
-        "pc_offset": 4,
-        "exit_offset": 0x10,
+    **{
+        arch: {
+            "argument_registers": ("a2", "a3"),
+            "pc_offset": 4,
+            "exit_offset": 0x10,
+        }
+        for arch in ("xtensa", "esp8266", "esp32")
     },
 }
 
@@ -315,10 +323,11 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     emulator = make_emulator(smallworld, platform, engine)
     if spec.exit_offset is not None:
         emulator.add_exit_point(code.address + spec.exit_offset)
-    elif arch == "amd64" and engine in {"panda", "pcode"}:
-        # The amd64 DMA case ends with `hlt`. PANDA wedges on that instruction
-        # and Ghidra tears down the JVM, leaving the process wedged. Stop at
-        # the final instruction boundary instead of one-past-the-end.
+    elif arch == "amd64" and engine in {"angr", "panda", "pcode"}:
+        # The amd64 DMA case ends with `hlt`. PANDA wedges on that instruction,
+        # Ghidra tears down the JVM, leaving the process wedged, and angr
+        # raises a trap for it, as VEX lifts it like `int3`. Stop at the final
+        # instruction boundary instead of one-past-the-end.
         emulator.add_exit_point(code.address + code.get_capacity() - 1)
     else:
         emulator.add_exit_point(code.address + code.get_capacity())

@@ -13,6 +13,7 @@ from .arm import (
     ARMv7mStack,
     ARMv7rStack,
 )
+from .avr8 import AVR8Stack
 from .i386 import X86Stack
 from .loongarch import LoongArch32Stack, LoongArch64Stack
 from .m68k import M68KStack
@@ -35,7 +36,12 @@ from .superh import (
 from .tricore import TriCoreStack
 from .v850 import V850Stack
 from .x86_16 import X86RealModeStack
-from .xtensa import XTensaBEStack, XTensaELStack
+from .xtensa import (
+    XTensaBEStack,
+    XTensaELStack,
+    XTensaESP32Stack,
+    XTensaESP8266Stack,
+)
 
 __all__ = __stack__ + [
     "AArch64Stack",
@@ -53,6 +59,7 @@ __all__ = __stack__ + [
     "ARMv7emStack",
     "ARMv7mStack",
     "ARMv7rStack",
+    "AVR8Stack",
     "ARMv7aStack",
     "X86Stack",
     "LoongArch32Stack",
@@ -82,4 +89,6 @@ __all__ = __stack__ + [
     "V850Stack",
     "XTensaBEStack",
     "XTensaELStack",
+    "XTensaESP8266Stack",
+    "XTensaESP32Stack",
 ]

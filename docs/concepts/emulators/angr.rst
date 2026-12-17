@@ -134,6 +134,21 @@ This allows for an extremely powerful form of data tagging::
     print(cpu.rdi.get())  # <BV64 input + 0x1>
     print(cpu.rax.get())  # 42
 
+Some registers have no storage of their own in angr,
+so ``AngrEmulator`` builds them from other parts of its state.
+A label on one of these works the same way when the parts can hold a symbolic value:
+the label's variable is stored in those parts, and propagates from them.
+On AVR8 platforms the general registers (``r0`` to ``r31``, the pairs such as
+``r25r24``, and ``x``, ``y`` and ``z``) live in data memory,
+so a label on one is stored in its bytes there,
+and a label on ``sreg`` is split across the status flags.
+A register that can't hold a label, such as arm32's ``cpsr``,
+raises an ``UnsupportedRegisterError`` instead.
+
+``read_register_label()`` never reports a label on one of these registers,
+since what they hold is built from several values;
+read the register with ``read_register_symbolic()`` instead.
+
 Mapping Memory
 --------------
 

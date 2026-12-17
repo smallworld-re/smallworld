@@ -16,6 +16,7 @@ from .arm import (
     ARMv7EMMachineDef,
     ARMv7MMachineDef,
 )
+from .avr8 import AVR8MachineDef
 from .i386 import i386MachineDef
 from .loongarch import LoongArch32MachineDef, LoongArch64MachineDef
 from .m68k import M68KMachineDef
@@ -34,7 +35,12 @@ from .superh4 import SuperH4BEMachineDef, SuperH4ELMachineDef
 from .tricore import TriCoreMachineDef
 from .v850 import V850MachineDef
 from .x86_16 import X86RealModeMachineDef
-from .xtensa import XTensaBEMachineDef, XTensaELMachineDef
+from .xtensa import (
+    XTensaBEMachineDef,
+    XTensaELMachineDef,
+    XTensaESP32MachineDef,
+    XTensaESP8266MachineDef,
+)
 
 __all__ = [
     "AArch64MachineDef",
@@ -52,6 +58,7 @@ __all__ = [
     "ARMv6MMachineDef",
     "ARMv7EMMachineDef",
     "ARMv7MMachineDef",
+    "AVR8MachineDef",
     "i386MachineDef",
     "MCS51MachineDef",
     "LoongArch32MachineDef",
@@ -81,4 +88,6 @@ __all__ = [
     "X86RealModeMachineDef",
     "XTensaBEMachineDef",
     "XTensaELMachineDef",
+    "XTensaESP8266MachineDef",
+    "XTensaESP32MachineDef",
 ]

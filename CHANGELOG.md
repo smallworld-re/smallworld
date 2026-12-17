@@ -7,8 +7,98 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-16
+
 ### Fixed
 
+- `AngrEmulator` on TriCore saves and restores the upper context on `call`
+  and `ret` (and `rfe`) through the context save area, as the hardware does.
+  Before, it kept only the return address, so after a `ret` the caller saw
+  the callee's `sp`, `a12`-`a15`, `d8`-`d15` and PSW. A `call` with an empty
+  free list, or a `ret` with no saved context, now raises instead of carrying
+  on, so code that calls functions needs a `TriCoreContextSaveArea`.
+- A TriCore `Model` returns as `ret` does, on every emulator: it restores the
+  caller's upper context from the context save area and frees the block.
+  Before, it only jumped to `a11`, so the caller's own `ret` returned to the
+  model's return address again and ran the caller's code after the modeled
+  call twice. PANDA's guess at the return address, which stepped over a call
+  instruction at `a11`, is gone; a model's `ra` is now the address after the
+  call on every emulator.
+- `UnicornEmulator` maps memory in Unicorn's own page size rather than 4 KiB.
+  Unicorn's TriCore uses 16 KiB pages, so mapping memory that wasn't 16
+  KiB-aligned failed with `UC_ERR_ARG`. ARM and ARM64 now map 1 KiB pages, so
+  an access just past a mapped region there is now an unmapped access.
+- `UnicornEmulator` on TriCore reads and writes PSW's status flags (C, V, SV,
+  AV and SAV). Unicorn keeps them apart from PSW, so reading `psw` missed
+  flags that instructions had set, and writing it didn't change the flags
+  that instructions use. A Unicorn machine def can now read and write such
+  registers itself through `read_state_register` and `write_state_register`,
+  as a PANDA machine def can.
+- `PandaEmulator` on TriCore reports a fetch from unmapped memory as
+  `EmulationFetchUnmappedFailure`. QEMU's TriCore takes no bus errors and
+  reads such memory as zeros, which run as `nop`s, so a jump to NULL or past
+  the code slid on instead of failing.
+- The ELF loader places each segment at its exact address, as bare-metal
+  loaders do, rather than mapping whole pages of the file as the kernel
+  does. A segment whose address and file offset didn't agree modulo the page
+  size, the TriCore linker's default, loaded at the wrong address. Segments
+  are no longer padded to pages, so bytes of the file outside a segment, and
+  memory past a segment's end, are no longer part of the image. Empty
+  segments, such as the `.data` AVR's linker writes for a program without
+  data, are skipped.
+- TriCore's Capstone disassembler decodes TriCore 1.6.1, the version every
+  emulator runs, rather than 1.3. Instructions TriCore 1.6 added, such as
+  `fret` and `div.u`, were undecodable in traces, error reports and analyses.
+- `AngrEmulator` and `GhidraEmulator` on TriCore run the instructions that
+  Ghidra's sleigh leaves to user ops, which raised before. `isync`, `dsync`
+  and the cache maintenance instructions do nothing; `crc32`, `bmerge`,
+  `bsplit`, `stlcx`, `stucx`, `ldlcx` and `lducx` run; and `trapv`, `trapsv`,
+  `debug` and `wait` raise `EmulationExecExceptionFailure` when they trap. On
+  angr, `syscall` is a syscall that `hook_syscall` catches; Ghidra, which
+  can't hook syscalls, raises `EmulationExecExceptionFailure` for it.
+- `AngrEmulator` and `GhidraEmulator` on TriCore run the instructions Ghidra's
+  language leaves empty, which did nothing: `svlcx`, `rslcx` and `bisr` save
+  and restore the lower context, and raise `EmulationExecExceptionFailure` for
+  their context traps; `ftou`, `ftouz`, `ftoq31`, `ftoq31z`, `q31tof`,
+  `utof`, `pack` and `unpack` compute their results. `ftoi` rounds to nearest
+  rather than toward zero, and `ftoi` and `ftoiz` saturate. SmallWorld's Nix
+  build patches the language for both (`nix/patches/ghidra-tricore.patch`);
+  angr warns if its pypcode lacks the patch. `TriCoreContextSaveArea`'s
+  `set_registers` also sets ICR to zero, its reset value.
+- `UnicornEmulator` on TriCore puts PCXI's PCPN, PIE and UL fields and ICR's
+  IE bit where TriCore 1.6.1 has them, rather than where TriCore 1.3 does, in
+  `call`, `ret`, `rfe`, `rfm`, `svlcx`, `svucx`, `rslcx`, `bisr`, trap entry,
+  `enable`, `disable` and `restore`; and `bisr` sets ICR.CCPN to its operand,
+  rather than ORing it in, `ret` keeps PSW bits 25:24, as TriCore 1.6.1
+  does, and reading PSW no longer clears bit 24, PSW.RM's low bit.
+  SmallWorld's Nix build patches Unicorn
+  (`nix/patches/unicorn-tricore-161-context-fields.patch`).
+- `PandaEmulator` on TriCore saves PCXI.PCPN intact. PANDA's QEMU wrote
+  PCXI's PIE and UL fields and PCPN, and ICR's IE bit, at TriCore 1.3's
+  positions as well as at TriCore 1.6.1's, so `call`, `bisr`, `svlcx` and
+  trap entry saved a corrupt priority that `rfe` and `rslcx` then restored
+  into ICR.CCPN. SmallWorld's Nix build patches PANDA's QEMU
+  (`nix/patches/panda-qemu-tricore-161-field-setter.patch`).
+- `GhidraEmulator` on TriCore saves and restores the upper context on `call`
+  and `ret` as the manual says, with SmallWorld's own `saveCallerState` and
+  `restoreCallerState` in place of Ghidra's. Ghidra's set only PCXI's link,
+  leaving its PCPN, PIE and UL fields stale, restored all of PSW, and took
+  none of the context traps; the free-list underflow and depletion, context
+  underflow and context type traps now raise `EmulationExecExceptionFailure`,
+  as on angr.
+- `AngrEmulator` no longer runs the program's memory read hooks when the
+  harness, a hook or a model reads memory (`read_memory`,
+  `read_memory_symbolic`, labels), or when `Machine.emulate()` reads the
+  final state back, so a read hook no longer changes what they read. The other emulators already
+  behaved this way. Unmapped memory is still refused.
+- On angr's p-code engine, an instruction or memory hook that reads `pc`,
+  and the failure for an unmapped read or write, now get the address of the
+  instruction running. angr moves its pc register only at the end of a
+  block, so partway through one they got the block's first address on
+  machines whose language doesn't write the pc itself, such as M68K and
+  microMIPS. A hook on a delay slot, which the engine folds into its branch,
+  still sees the branch's address, as a memory hook on the slot's access
+  does.
 - `GhidraSymbolicEmulator` no longer treats a p-code `STORE` into the
   register space as a memory write, which reported it as an unmapped write or
   ran memory hooks on it.
@@ -125,8 +215,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   target that it analyzed after the `jalx`. Decoding a `jalx` left its cached
   SLEIGH context decoding those addresses as MIPS16, so their reads and
   writes came back empty or wrong; the context is now rebuilt after one.
-- `Memory` state objects with large values are now stringified much faster.
-- `InputColorizerAnalysis` can now handle 32-bit cpu.
 - `TritonEmulator` no longer returns from a hooked function twice; the hook
   itself performs the return, as it does on every other backend.
 - `TritonEmulator` reports unmapped fetches, reads and writes instead of
@@ -180,6 +268,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The classic Atmel AVR8 (`Architecture.AVR8`, Ghidra's
+  `avr8:LE:16:default`) on the Ghidra and angr backends. Program and data
+  memory share one flat map, with data memory at 0x800000 as GNU's tools put
+  it, and pc is a byte address; the register file and SREG are memory-mapped,
+  and the general registers are held in pairs (`r25r24`, `x`...) with
+  `r0`-`r31` as aliases. Program memory is 64 KiB, as the supported cores
+  have. `nix/patches/ghidra-avr8.patch` fixes Ghidra's and pypcode's copies of
+  the language: the return address's byte order, `fmul`/`fmuls`/`fmulsu`,
+  skip instructions, which had the instruction they skip skip itself, so
+  that exit points and hooks there fired and a branch back skipped it again,
+  and now branch past it, V after `adc` and `adiw`, H, which no instruction set,
+  `lpm`/`elpm` reading more than the byte at Z, and `spm` storing straight
+  to flash at twice Z. Self-programming is not modelled: `spm` leaves flash
+  as it is, so bootloaders do not run as on the hardware.
+  ELF images (`EM_AVR`, classic core families only) load and relocate,
+  Intel HEX images load through `AVR8IHexLayout`, `AVR8Stack` builds stacks,
+  and `Model` returns from AVR function hooks. The test suite assembles its
+  AVR tests with GNU binutils from nixpkgs, and runs the generic integration
+  scenarios and a new `avr8_isa` one; there are no AVR C tests yet.
+- `GhidraEmulator` supports a word-addressed default space (pc stays a byte
+  address), address spaces that are views of another's bytes, and machine
+  definitions' `register_memory`, memory a language uses as registers.
+- `FlatSpacesPcodeEngine`, angr's p-code engine with a Harvard machine's
+  address spaces on SmallWorld's flat map, factored out of the 8051's engine.
+- TriCore's context and trap registers (`pcxi`, `fcx`, `lcx`, `btv`, `biv`,
+  `isp`, `icr` and `syscon`) on every backend, and
+  `TriCoreContextSaveArea`, which builds the free list of context save
+  blocks that `call` and `ret` use and points FCX and LCX at it. The raw
+  TriCore integration tests that call functions now set one up, so `call` no
+  longer traps on PANDA, and the PANDA harness no longer steps over `call` and
+  `ret` for them.
 - 32-bit SPARC V8 support: `Architecture.SPARC32` (big-endian) across the
   angr, Ghidra and Unicorn backends, with CPU state, a stack, ELF loading and
   relocation, and function-model returns (to `%o7 + 8`). Only the registers
@@ -571,30 +690,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `TritonEmulator` implements `SyscallHookable`, dispatching syscall hooks for
   `syscall`/`svc`/`ecall`/`int 0x80` using each platform's Linux syscall-number
   register.
-- `Filter` analyses that simply listen to the hint stream.
-- `Instruction` classes that provide information on instruction semantics, with
-  methods for capturing concrete values.
-- `Value.type` for storing optional type information.
-- `Value.label` for storing optional label information.
-- `Emulator.hook()` for dynamic hooking.
-- `Emulator.hook_memory()` for MMIO simulation.
-- `state.models` a collection of python models for library code implemented as
-  customizable hooks.
-- `state.debug` a collection of debug utilities that can be mapped into state.
-- `fuzz()` AFL Unicorn fuzzing harness utility.
-- `AngrEmulator` based on angr symbolic execution.
-- `ELFImage` state object that loads an ELF file.
-- `AngrNWBTAnalysis` unused value analysis using angr.
-- `ControlFlowTracer` analysis that logs all jumps, calls, and returns.
-- `CodeCoverage` analysis that maps program counter to hit count.
-- `CodeReachable` analysis that show what code is reachable by symbolic execution.
-- `Stack` initialization code to setup arguments.
-- `PointerFinder` analysis that finds pointers.
-- `ColorizerSummary` computes summary def use graph from colorizer.
-- `setup_default_libc` use ghidra to add libc models at PLT entry points.
-- `setup_section` use ghdira to add section from elf to cpustate.
-- Emulation support for aarch64, arm32, mips, mips64 (angr only)
-
 
 ### Changed
 
@@ -625,17 +720,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SUPERH_SH1` and `SUPERH_SH2` rather than `SUPERH_SH2A_FPU`, so they no
   longer run on Panda or Styx by default. Pass `platform` with
   `SUPERH_SH2A_FPU` to keep running them as SH-2A.
-- `Value.{get, set}()` changed to `@property` `value`.
-- `UnicornEmulator` captures more detailed error information in single step
-  mode.
-- `UnicornEmulator.write_memory()` now supports overlapping writes and no
-  longer requires addresses to be page aligned.
-- `Code.exits` changed to `Code.bounds` - ranges of valid execution rather than
-  fixed exit points.
-- `State.map()` automatically selects names for mapped objects when not
-  provided.
-- `Colorizer` replaces `InputColorizer`, extending analysis dramatically
-- `State.models` to have lots more libc models.
 - TLS descriptor state moves from `ElfExecutable` to the relocator, which
   alone knows the architecture's descriptor ABI. `ElfRelocator` gains generic
   `tls_descriptors` and `bind_tls_descriptor_resolver()` hooks, implemented by
@@ -659,11 +743,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1, ARM mode 0. They raise `DeprecationWarning`. The backends' own
   versions are gone.
 
+## [3.0.1] - 2026-03-25
+
+Releases 0.0.2 to 3.0.1 had no sections of their own; these are the
+changes this file recorded across them.
+
+### Fixed
+
+- `Memory` state objects with large values are now stringified much faster.
+- `InputColorizerAnalysis` can now handle 32-bit cpu.
+
+### Added
+
+- `Filter` analyses that simply listen to the hint stream.
+- `Instruction` classes that provide information on instruction semantics, with
+  methods for capturing concrete values.
+- `Value.type` for storing optional type information.
+- `Value.label` for storing optional label information.
+- `Emulator.hook()` for dynamic hooking.
+- `Emulator.hook_memory()` for MMIO simulation.
+- `state.models` a collection of python models for library code implemented as
+  customizable hooks.
+- `state.debug` a collection of debug utilities that can be mapped into state.
+- `fuzz()` AFL Unicorn fuzzing harness utility.
+- `AngrEmulator` based on angr symbolic execution.
+- `ELFImage` state object that loads an ELF file.
+- `AngrNWBTAnalysis` unused value analysis using angr.
+- `ControlFlowTracer` analysis that logs all jumps, calls, and returns.
+- `CodeCoverage` analysis that maps program counter to hit count.
+- `CodeReachable` analysis that show what code is reachable by symbolic execution.
+- `Stack` initialization code to setup arguments.
+- `PointerFinder` analysis that finds pointers.
+- `ColorizerSummary` computes summary def use graph from colorizer.
+- `setup_default_libc` use ghidra to add libc models at PLT entry points.
+- `setup_section` use ghdira to add section from elf to cpustate.
+- Emulation support for aarch64, arm32, mips, mips64 (angr only)
+
+### Changed
+
+- `Value.{get, set}()` changed to `@property` `value`.
+- `UnicornEmulator` captures more detailed error information in single step
+  mode.
+- `UnicornEmulator.write_memory()` now supports overlapping writes and no
+  longer requires addresses to be page aligned.
+- `Code.exits` changed to `Code.bounds` - ranges of valid execution rather than
+  fixed exit points.
+- `State.map()` automatically selects names for mapped objects when not
+  provided.
+- `Colorizer` replaces `InputColorizer`, extending analysis dramatically
+- `State.models` to have lots more libc models.
+
 ## [0.0.1] - 2024-02-26
 
 ### Added
 
 - Initial public SmallWorld demo.
 
-[unreleased]: https://github.com/smallworld-re/smallworld/compare/v0.0.1...HEAD
+[unreleased]: https://github.com/smallworld-re/smallworld/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/smallworld-re/smallworld/compare/v3.0.1...v4.0.0
+[3.0.1]: https://github.com/smallworld-re/smallworld/compare/v0.0.1...v3.0.1
 [0.0.1]: https://github.com/smallworld-re/smallworld/releases/tag/v0.0.1

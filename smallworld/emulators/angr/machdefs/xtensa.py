@@ -1,170 +1,351 @@
-import enum
+import functools
+import logging
 import typing
 
 import angr
+import claripy
 import pypcode
+from angr.state_plugins.inspect import BP_AFTER, BP_BEFORE
 
-from ....exceptions import EmulationError
+from ....exceptions import (
+    EmulationError,
+    EmulationExecInvalidFailure,
+    EmulationExecUnsupportedFailure,
+    SymbolicValueError,
+)
 from ....platforms import Architecture, Byteorder
-from .machdef import GhidraMachineDef
+from ....platforms.defs.xtensa import (
+    XTENSA_PS_CALLINC_SHIFT,
+    Xtensa,
+    XtensaESP32,
+    XtensaESP8266,
+    XtensaIllegalInstruction,
+    xtensa_entry_fields,
+    xtensa_exchange_special,
+    xtensa_is_loop_instruction,
+    xtensa_loop_back,
+    xtensa_read_special,
+    xtensa_read_user,
+    xtensa_rsil,
+    xtensa_rsr_fields,
+    xtensa_rur_fields,
+    xtensa_sleigh_register,
+    xtensa_window_entry,
+    xtensa_window_return,
+    xtensa_write_special,
+    xtensa_write_user,
+)
+from .machdef import GhidraMachineDef, PcodeEngine
 from .pcode_rewrite import lift_for_rewrite, rewrite_as_syscall
 
+logger = logging.getLogger(__name__)
 
-def handle_nop(irsb, i):
-    # This op has no impact on user-facing machine state.
-    irsb._ops.pop(i)
-    return i
+_M32 = 0xFFFFFFFF
 
 
-def handle_sigtrap(irsb, i):
-    # This op should terminate this block with SIGTRAP
-    # Xtensa has both 2- and 3-byte encodings (e.g. break vs break.n), so the
-    # instruction length is read from the IMARK varnode rather than hardcoded.
-    imark = irsb._ops[i - 1].inputs[0]
-    next_addr = imark.offset + imark.size
-    rewrite_as_syscall(irsb, i, next_addr, jumpkind="Ijk_SigTRAP")
-    return i
+# The SimSuccessors artifact holding the successor that fell through.
+FELL_THROUGH = "xtensa_fell_through"
 
 
-def handle_sigill(irsb, i):
-    # This op should terminate this block with SIGILL
-    # Xtensa has both 2- and 3-byte encodings (e.g. break vs break.n), so the
-    # instruction length is read from the IMARK varnode rather than hardcoded.
-    imark = irsb._ops[i - 1].inputs[0]
-    next_addr = imark.offset + imark.size
-    rewrite_as_syscall(irsb, i, next_addr, jumpkind="Ijk_SigILL")
-    return i
+class XtensaPcodeEngine(PcodeEngine):
+    """angr's p-code engine, following branches within an instruction's
+    p-code.
+
+    Many Xtensa instructions branch within their own p-code (ABS, MOVT,
+    S32C1I, the floating-point conversions). angr runs such a branch by
+    starting a new block at the same instruction, part way through its
+    p-code, and then asserts it never has to. This runs the branch in place
+    instead, when its condition is concrete; this block loop is angr's own,
+    otherwise unchanged.
+    """
+
+    def handle_pcode_block(self, irsb) -> None:
+        irsb.behaviors = self.behaviors
+        self.irsb = irsb
+        # angr's engine keeps state on the scratch plugin it doesn't declare.
+        scratch = typing.cast(typing.Any, self.state.scratch)
+        scratch.exit_handled = False
+        # The block's temporaries, by varnode offset, as angr keeps them.
+        self._pcode_tmps: typing.Dict[int, typing.Any] = {}
+
+        fallthru_addr = irsb.addr
+        scratch.ins_addr = irsb.addr
+        last_imark_op_idx = 0
+        scratch.statement_offset = 0
+
+        ops = irsb._ops
+        op_idx = 0
+        while op_idx < len(ops):
+            op = ops[op_idx]
+            if op.opcode == pypcode.OpCode.IMARK:
+                if op_idx > 0:
+                    self.state._inspect("instruction", BP_AFTER)
+                last_imark_op_idx = op_idx
+                for vn in op.inputs:
+                    self.state._inspect("instruction", BP_BEFORE, instruction=vn.offset)
+                self._pcode_tmps = {}
+                scratch.ins_addr = op.inputs[0].offset
+                fallthru_addr = op.inputs[-1].offset + op.inputs[-1].size
+                op_idx += 1
+                continue
+
+            self._current_op = op
+            self._current_op_idx = op_idx - last_imark_op_idx
+            self._relative_target: typing.Optional[int] = None
+            self._execute_current_op()
+            self._current_op = None
+            if self._relative_target is not None:
+                op_idx = last_imark_op_idx + self._relative_target
+            else:
+                op_idx += 1
+
+        self.state._inspect("instruction", BP_AFTER)
+
+        if not scratch.exit_handled:
+            assert self.successors is not None
+            self.successors.add_successor(
+                self.state,
+                fallthru_addr,
+                scratch.guard,
+                irsb.jumpkind,
+                exit_stmt_idx=angr.utils.constants.DEFAULT_STATEMENT,
+                exit_ins_addr=scratch.ins_addr,
+            )
+            if irsb.jumpkind == "Ijk_Boring":
+                # The one successor that falls through from the block's last
+                # instruction, rather than taking a branch (even one to the
+                # next instruction); see XTensaMachineDef._loop_back.
+                self.successors.artifacts[FELL_THROUGH] = (
+                    self.successors.all_successors[-1]
+                )
+
+    def _relative(self) -> typing.Optional[int]:
+        assert self._current_op is not None
+        dest = self._current_op.inputs[0]
+        if dest.space.name != "const":
+            return None
+        offset = dest.offset
+        if offset >= 1 << 63:
+            offset -= 1 << 64
+        return self._current_op_idx + offset
+
+    def _execute_branch(self) -> None:
+        target = self._relative()
+        if target is None:
+            super()._execute_branch()
+        else:
+            self._relative_target = target
+
+    def _execute_cbranch(self) -> None:
+        target = self._relative()
+        if target is None:
+            super()._execute_cbranch()
+            return
+        assert self._current_op is not None
+        condition = self._get_value(self._current_op.inputs[1])
+        if condition.symbolic:
+            raise SymbolicValueError(
+                f"Instruction at {typing.cast(typing.Any, self.state.scratch).ins_addr:#x} branches "
+                "within its p-code on a symbolic condition"
+            )
+        if self.state.solver.eval(condition) != 0:
+            self._relative_target = target
 
 
-def handle_syscall(irsb, i):
-    # This op should terminate this block with a syscall
-    # Xtensa has both 2- and 3-byte encodings (e.g. break vs break.n), so the
-    # instruction length is read from the IMARK varnode rather than hardcoded.
-    imark = irsb._ops[i - 1].inputs[0]
-    next_addr = imark.offset + imark.size
-    rewrite_as_syscall(irsb, i, next_addr)
+class _Access:
+    """`XtensaAccess` for an angr state."""
 
-    return i
+    def __init__(self, state: angr.SimState, machdef: "XTensaMachineDef"):
+        self.state = state
+        self.machdef = machdef
+        self.platform_def = machdef.platform_def
+
+    def has(self, name: str) -> bool:
+        return name in self.machdef.platform_registers
+
+    def _bits(self, name: str) -> int:
+        return self.machdef.platform_registers[name] * 8
+
+    def read(self, name: str):
+        value = getattr(self.state.regs, self.machdef.angr_register(name))
+        if value.size() < 32:
+            value = value.zero_extend(32 - value.size())
+        return value
+
+    def write(self, name: str, value) -> None:
+        bits = self._bits(name)
+        if isinstance(value, int):
+            value = claripy.BVV(value & ((1 << bits) - 1), bits)
+        elif value.size() > bits:
+            value = value[bits - 1 : 0]
+        setattr(self.state.regs, self.machdef.angr_register(name), value)
+
+    def load(self, address):
+        return self.state.memory.load(address, 4, endness="Iend_LE")
+
+    def store(self, address, value) -> None:
+        if isinstance(value, int):
+            value = claripy.BVV(value & _M32, 32)
+        self.state.memory.store(address, value, endness="Iend_LE")
+
+    def concrete(self, value, what: str) -> int:
+        if isinstance(value, int):
+            return value
+        if value.symbolic:
+            raise SymbolicValueError(f"{what} is symbolic")
+        return self.state.solver.eval(value)
 
 
-def handle_nope(irsb, i):
-    # This op cannot be handled by angr
-    userop = XtensaUserOp(irsb._ops[i].inputs[0].offset)
-    raise EmulationError(f"Unhandled user op {userop!r}")
+def _register(state: angr.SimState, name: str) -> claripy.ast.bv.BV:
+    """A register of ``state``, by angr's name."""
+    return typing.cast(claripy.ast.bv.BV, getattr(state.regs, name))
 
 
-def handle_unimpl(irsb, i):
-    # I don't know what this op does yet
-    userop = XtensaUserOp(irsb._ops[i].inputs[0].offset)
-    raise EmulationError(f"Unimplemented user op {userop!r}")
+def _fields(insn: int) -> typing.Dict[str, int]:
+    return {
+        "op0": insn & 0xF,
+        "t": (insn >> 4) & 0xF,
+        "s": (insn >> 8) & 0xF,
+        "r": (insn >> 12) & 0xF,
+        "op1": (insn >> 16) & 0xF,
+        "op2": (insn >> 20) & 0xF,
+    }
 
 
-class UpdatedEnumMeta(enum.EnumMeta):
-    def __contains__(cls, obj):
-        if isinstance(obj, int):
-            return obj in cls._value2member_map_
-        return enum.EnumMeta.__contains__(enum.EnumMeta, obj)
+# A fix runs after the instruction's remaining p-code, on each successor
+# state. It takes the access to that state, the instruction as an integer
+# and its address.
+_Fix = typing.Callable[[_Access, int, int], None]
 
 
-class XtensaUserOp(enum.IntEnum, metaclass=UpdatedEnumMeta):
-    def __new__(
-        cls, val: int, name: str = "", handler: typing.Any = None, desc: str = ""
-    ):
-        obj = int.__new__(cls, val)
-        obj._value_ = val
-        obj.short_name = name
-        obj.handler = handler
-        obj.description = desc
-        return obj
+def _fix_none(access, insn, pc) -> None:
+    pass
 
-    def __init__(
-        self, val: int, name: str = "", handler: typing.Any = None, desc: str = ""
-    ):
-        self._value_: int = val
-        self.short_name: str = name
-        self.handler: typing.Any = handler
-        self.description: str = desc
 
-    def __repr__(self):
-        return f"{hex(self.value)}: {self.short_name} - {self.description}"
+def _fix_entry(access, insn, pc) -> None:
+    if not access.has("ps"):
+        raise XtensaIllegalInstruction("this core has no register windows")
+    # CALL4/8/12 set PS.CALLINC; the rest of PS may never have been set.
+    shift = XTENSA_PS_CALLINC_SHIFT
+    # ENTRY's own p-code doesn't run, so the state is as it was before
+    # ENTRY, after any instruction hook there.
+    try:
+        callinc = access.concrete(access.read("ps")[shift + 1 : shift], "PS.CALLINC")
+    except SymbolicValueError as e:
+        raise SymbolicValueError(
+            "PS.CALLINC is symbolic: set PS, whose CALLINC field ENTRY rotates "
+            "the register window by"
+        ) from e
+    register, frame = xtensa_entry_fields(insn)
+    # The caller's as, before the rotation; usually a1, the stack pointer.
+    stack_pointer = access.read(f"a{register}")
+    xtensa_window_entry(access, callinc)
+    access.write(f"a{register}", stack_pointer - frame)
 
-    BREAKPOINT = 0x00, "breakpoint", handle_sigtrap, "Breakpoint Instruction"
-    DHI = 0x01, "dhi", handle_nop, "Data Cache Hit Invalidate"
-    DHU = 0x02, "dhu", handle_nop, "Data Cache Hit Unlock"
-    DHWB = 0x03, "dhwb", handle_nop, "Data Cache Hit Writeback"
-    DHWBI = 0x04, "dhwbi", handle_nop, "Data Cache Hit Writeback Invalidate"
-    DII = 0x05, "dii", handle_nop, "Data Cache Index Invalidate"
-    DIU = 0x06, "diu", handle_nop, "Data Cache Index Unlock"
-    DIWB = 0x07, "diwb", handle_nop, "Data Cache Index Writeback"
-    DIWBI = 0x08, "diwbi", handle_nop, "Data Cache Index Writeback Invalidate"
-    DPFL = 0x09, "dpfl", handle_nop, "Data Cache Prefetch And Lock"
-    DPFR = 0x0A, "dpfr", handle_nop, "Data Cache Prefetch For Read"
-    DPFRO = 0x0B, "dpfro", handle_nop, "Data Cache Prefetch For Read Once"
-    DPFW = 0x0C, "dpfw", handle_nop, "Data Cache Prefetch For Write"
-    DPFWO = 0x0D, "dpfwo", handle_nop, "Data Cache Prefetch For Write Once"
-    DSYNC = 0x0E, "dsync", handle_nop, "Load/Store Synchronize"
-    ESYNC = 0x0F, "esync", handle_nop, "Execute Synchronize"
-    EXCW = 0x10, "excw", handle_sigtrap, "Exception Wait"
-    EXTW = 0x11, "extw", handle_sigtrap, "External Wait"
-    IDTLB = 0x12, "idtlb", handle_nop, "Invalidate Data TLB Entry"
-    IHI = 0x13, "ihi", handle_nop, "Instruction Cache Hit Invalidate"
-    IHU = 0x14, "ihu", handle_nop, "Instruction Cache Hit Unlock"
-    III = 0x15, "iii", handle_nop, "Instruction Cache Index Invalidate"
-    IITLB = 0x16, "iitlb", handle_nop, "Invalidate Instruction TLB Entry"
-    IIU = 0x17, "iiu", handle_nop, "Instruction Cache Index Unlock"
-    ILL = 0x18, "ill", handle_sigill, "Illegal Instruction"
-    IPF = 0x19, "ipf", handle_nop, "Instruction Cache Prefetch"
-    IPFL = 0x1A, "ipfl", handle_nop, "Instruction Cache Prefetch And Lock"
-    ISYNC = 0x1B, "isync", handle_nop, "Instruction Fetch Synchronize"
-    ACQUIRE = 0x1C, "acquire", handle_unimpl, "???"
-    LDCT = 0x1D, "ldct", handle_nope, "Load Data Cache Tag"
-    LICT = 0x1E, "lict", handle_nope, "Load Instruction Cache Tag"
-    LICW = 0x1F, "licw", handle_nope, "Load Instruction Cache Word"
-    MEMW = 0x20, "memw", handle_sigtrap, "Memory Wait"
-    NSA = 0x21, "nsa", handle_unimpl, "Normalization Shift Amount"
-    NSAU = 0x22, "nsau", handle_unimpl, "Normalization Shift Amount Unsigned"
-    PDTLB = 0x23, "pdtlb", handle_nope, "Probe Data TLB"
-    PITLB = 0x24, "pitlb", handle_nope, "Probe Instruction TLB"
-    RDTLB0 = 0x25, "rdtlb0", handle_nope, "Read Data TLB Entry Virtual"
-    RDTLB1 = 0x26, "rdtlb1", handle_nope, "Read Data TLB Entry Translation"
-    RER = 0x27, "rer", handle_nope, "Read External Register"
-    RESTORE4 = 0x28, "restore4", handle_unimpl, "???"
-    RESTORE8 = 0x29, "restore8", handle_unimpl, "???"
-    RESTORE12 = 0x2A, "restore12", handle_unimpl, "???"
-    RFDD = 0x2B, "rfdd", handle_nope, "Return from Debug and Dispatch"
-    RFDE = 0x2C, "rfde", handle_nope, "Return from Double Exception"
-    RFDO = 0x2D, "rfdo", handle_nope, "Return from Debug Operation"
-    RFE = 0x2E, "rfe", handle_nope, "Return from Exception"
-    RFI = 0x2F, "rfi", handle_nope, "Return from Interrupt"
-    RFME = 0x30, "rfme", handle_nope, "Return from Memory Error"
-    RFUE = 0x31, "rfue", handle_nope, "Return from User Exception"
-    RFWO = 0x32, "rfwo", handle_nope, "Return from Window Overflow"
-    RFWU = 0x33, "rfwu", handle_nope, "Return from Window Underflow"
-    RITLB0 = 0x34, "ritlb0", handle_nope, "Read Instruction TLB Entry Virtual"
-    RITLB1 = 0x35, "ritlb1", handle_nope, "Read Instruction TLB Entry Translation"
-    RSIL = 0x36, "rsil", handle_nope, "Read and Set Interrupt Level"
-    RSR = 0x37, "rsr", handle_unimpl, "Read Special Register"
-    RSYNC = 0x38, "rsync", handle_nop, "Register Read Synchronize"
-    RUR = 0x39, "rur", handle_unimpl, "Read User Register"
-    S32C1I = 0x3A, "s32c1i", handle_unimpl, "Store 32-bit compare conditional"
-    RELEASE = 0x3B, "release", handle_unimpl, "???"
-    RESTOREREGWINDOW = 0x3C, "restoreregwindow", handle_unimpl, "???"
-    ROTATEREGWINDOW = 0x3D, "rotateregwindow", handle_unimpl, "???"
-    SDCT = 0x3E, "sdct", handle_nope, "Store Data Cache Tag"
-    SICT = 0x3F, "sict", handle_nope, "Store Instruction Cache Tag"
-    SICW = 0x40, "sicw", handle_nope, "Store Instruction Cache Word"
-    SIMCALL = 0x41, "simcall", handle_nop, "Simulator Call"
-    SYSCALL = 0x42, "syscall", handle_syscall, "System Call"
-    SWAP4 = 0x43, "swap4", handle_unimpl, "???"
-    SWAP8 = 0x44, "swap8", handle_unimpl, "???"
-    SWAP12 = 0x45, "swap12", handle_unimpl, "???"
-    WAITI = 0x46, "waiti", handle_sigtrap, "Wait for Interrupt"
-    WDTLB = 0x47, "wdtlb", handle_nop, "Write Data TLB Entry"
-    WER = 0x48, "wer", handle_nop, "Write External Register"
-    WITLB = 0x49, "witlb", handle_nop, "Write Instruction TLB Entry"
-    WSR = 0x4A, "wsr", handle_unimpl, "Write Special Register"
-    WUR = 0x4B, "wur", handle_unimpl, "Write User Register"
-    XSR = 0x4C, "xsr", handle_unimpl, "Exchange Special Register"
+
+def _fix_retw(access, insn, pc) -> None:
+    xtensa_window_return(access)
+
+
+def _fix_rsr(access, insn, pc) -> None:
+    number, at = xtensa_rsr_fields(insn)
+    access.write(f"a{at}", xtensa_read_special(access, number))
+
+
+def _fix_wsr(access, insn, pc) -> None:
+    number, at = xtensa_rsr_fields(insn)
+    xtensa_write_special(access, number, access.read(f"a{at}"))
+
+
+def _fix_xsr(access, insn, pc) -> None:
+    number, at = xtensa_rsr_fields(insn)
+    access.write(
+        f"a{at}", xtensa_exchange_special(access, number, access.read(f"a{at}"))
+    )
+
+
+def _fix_rur(access, insn, pc) -> None:
+    number, ar = xtensa_rur_fields(insn)
+    access.write(f"a{ar}", xtensa_read_user(access, number))
+
+
+def _fix_rsil(access, insn, pc) -> None:
+    f = _fields(insn)
+    access.write(f"a{f['t']}", xtensa_rsil(access, f["s"]))
+
+
+def _fix_wur(access, insn, pc) -> None:
+    number, at = xtensa_rsr_fields(insn)
+    xtensa_write_user(access, number, access.read(f"a{at}"))
+
+
+# Userops that change nothing SmallWorld models: barriers, caches and TLBs,
+# and the register-window swaps CALL4/8/12 wrap around the call for Ghidra's
+# decompiler, which the rotation at ENTRY and RETW replaces.
+_NOP_USEROPS = frozenset(
+    {
+        "memw",
+        "extw",
+        "excw",
+        "isync",
+        "dsync",
+        "esync",
+        "rsync",
+        "dhi",
+        "dhu",
+        "dhwb",
+        "dhwbi",
+        "dii",
+        "diu",
+        "diwb",
+        "diwbi",
+        "dpfl",
+        "dpfr",
+        "dpfro",
+        "dpfw",
+        "dpfwo",
+        "ihi",
+        "ihu",
+        "iii",
+        "iiu",
+        "ipf",
+        "ipfl",
+        "idtlb",
+        "iitlb",
+        "wdtlb",
+        "witlb",
+        "wer",
+        "simcall",
+        "swap4",
+        "swap8",
+        "swap12",
+        "restore4",
+        "restore8",
+        "restore12",
+    }
+)
+
+# Userops that end the block with a signal or a syscall.
+_TRAP_USEROPS = {
+    "breakpoint": "Ijk_SigTRAP",
+    "waiti": "Ijk_SigTRAP",
+    "ill": "Ijk_SigILL",
+    "syscall": "Ijk_Sys_syscall",
+}
+
+# Userops SmallWorld runs itself, after the rest of the instruction's p-code
+# (which, for all but RETW, is nothing else), and whether the instruction's
+# own p-code must be dropped.
+_PYTHON_USEROPS: typing.Dict[str, typing.Tuple[_Fix, bool]] = {
+    "rsr": (_fix_rsr, True),
+    "wsr": (_fix_wsr, True),
+    "xsr": (_fix_xsr, True),
+    "rur": (_fix_rur, True),
+    "wur": (_fix_wur, True),
+    "rsil": (_fix_rsil, True),
+    "rotateRegWindow": (_fix_entry, True),
+    "restoreRegWindow": (_fix_retw, False),
+}
 
 
 # Angr doesn't have a syscall calling convention for xtensa.
@@ -191,8 +372,41 @@ angr.calling_conventions.register_syscall_cc(
 )
 
 
+# MULS.AA.LL a0, a0, in each byte order: an instruction
+# nix/patches/pypcode-xtensa.patch adds to pypcode's language.
+_PATCHED_PROBES = {
+    "Xtensa:LE:32:default": bytes.fromhex("04007c"),
+    "Xtensa:BE:32:default": bytes.fromhex("4000c7"),
+}
+
+
+@functools.lru_cache(maxsize=None)
+def _check_language(language: str) -> None:
+    """Warn if pypcode's Xtensa language lacks SmallWorld's fixes."""
+    context = pypcode.Context(language)
+    try:
+        instructions = context.disassemble(_PATCHED_PROBES[language], 0).instructions
+    except pypcode.BadDataError:
+        instructions = []
+    if not instructions:
+        logger.warning(
+            "pypcode's Xtensa language is unpatched, so angr emulates NSA, "
+            "MAC16, the floating-point conversions, MADD.S and MSUB.S, "
+            "CALL4/8/12, Extended L32R and the floating-point division and "
+            "square root steps wrongly; "
+            "SmallWorld's Nix build patches it (nix/patches/pypcode-xtensa.patch)"
+        )
+
+
+def _sleigh_name(name: str) -> str:
+    # angr names Ghidra's registers in lower case.
+    return xtensa_sleigh_register(name).lower()
+
+
 class XTensaMachineDef(GhidraMachineDef):
     arch = Architecture.XTENSA
+    angr_engine = XtensaPcodeEngine
+
     _registers: typing.Dict[str, typing.Union[str, typing.Tuple[str, int]]] = {
         **{f"a{i}": f"a{i}" for i in range(0, 16)},
         "pc": "pc",
@@ -200,34 +414,204 @@ class XTensaMachineDef(GhidraMachineDef):
         "sp": "a1",
     }
 
-    def successors(self, state: angr.SimState, **kwargs) -> typing.Any:
-        # xtensa includes a _LOT_ of custom pcode operations.
-        irsb = lift_for_rewrite(state, kwargs)
+    # The platform's definition, and its registers' sizes by SmallWorld name.
+    platform_def: typing.Any = Xtensa
+    platform_registers: typing.Dict[str, int] = {
+        name: register.size for name, register in Xtensa.registers.items()
+    }
 
+    # Whether SmallWorld may decode instruction bytes, to run special and
+    # user register accesses and window rotations, and to find loop
+    # instructions. It reads the little-endian encoding only; big-endian
+    # mirrors where each field sits.
+    decodes_instructions = True
+
+    def __init__(self):
+        super().__init__()
+        _check_language(self.pcode_language)
+
+    def angr_register(self, name: str) -> str:
+        return _sleigh_name(name)
+
+    def _instruction(self, state: angr.SimState, address: int, size: int) -> int:
+        # As the instruction was fetched, not read by the program: no memory
+        # read hook sees it, or can change what is decoded, and it is no
+        # action in the state's history.
+        data = state.memory.load(address, size, inspect=False, disable_actions=True)
+        return int.from_bytes(state.solver.eval(data, cast_to=bytes), "little")
+
+    def _plan(self, state, irsb) -> typing.Optional[typing.Tuple[int, int, int, _Fix]]:
+        """Rewrite irsb's userops, and find the first instruction SmallWorld
+        runs itself, or that ends a block.
+
+        Returns (address, instruction, length, fix) for that instruction,
+        having cut irsb down to it alone; or None.
+        """
+        loops = self.decodes_instructions and "lend" in self.platform_registers
         i = 0
+        imark = 0
+        address = irsb.addr
+        size = 0
         while i < len(irsb._ops):
             op = irsb._ops[i]
-            if op.opcode == pypcode.OpCode.CALLOTHER:
-                # This is a user-defined Pcode op.
-                # Alter irsb to mimic its behavior, if we can.
-                opnum = op.inputs[0].offset
-
-                if opnum not in XtensaUserOp:
-                    # Not a userop.
-                    raise EmulationError(f"Undefined user op {hex(opnum)}")
-                # get the enum struct
-                userop = XtensaUserOp(opnum)
-
-                # Invoke the handler
-                i = userop.handler(irsb, i)
-            else:
+            if op.opcode == pypcode.OpCode.IMARK:
+                imark = i
+                address = op.inputs[0].offset
+                size = op.inputs[0].size
+                if loops:
+                    insn = self._instruction(state, address, size)
+                    if xtensa_is_loop_instruction(insn.to_bytes(3, "little")):
+                        # End the block after it, so the next lift knows the
+                        # loop's end; see successors().
+                        return self._isolate(
+                            irsb, imark, address, size, insn, _fix_none, False
+                        )
                 i += 1
+                continue
+            if op.opcode != pypcode.OpCode.CALLOTHER:
+                i += 1
+                continue
+            name = op.inputs[0].getUserDefinedOpName()
+            if name in _NOP_USEROPS:
+                irsb._ops.pop(i)
+            elif name in _TRAP_USEROPS:
+                rewrite_as_syscall(
+                    irsb, imark + 1, address + size, jumpkind=_TRAP_USEROPS[name]
+                )
+                return None
+            elif name in _PYTHON_USEROPS:
+                if not self.decodes_instructions:
+                    raise EmulationError(
+                        f"Xtensa user op {name} is unsupported on big-endian Xtensa"
+                    )
+                irsb._ops.pop(i)
+                insn = self._instruction(state, address, size)
+                return self._isolate(
+                    irsb, imark, address, size, insn, *_PYTHON_USEROPS[name]
+                )
+            elif imark > 0:
+                # Run what comes before it first, so the failure is at it.
+                rewrite_as_syscall(irsb, imark, address, jumpkind="Ijk_Boring")
+                return None
+            else:
+                raise EmulationExecUnsupportedFailure(
+                    f"Instruction at {address:#x} isn't supported: Xtensa user "
+                    f"op {name}",
+                    address,
+                )
+        return None
 
-        # Force the engine to use our IR block
+    def _isolate(self, irsb, imark, address, size, insn, fix, drop):
+        """Make the instruction at irsb's op ``imark`` a block of its own."""
+        if imark > 0:
+            # Run what comes before it first.
+            rewrite_as_syscall(irsb, imark, address, jumpkind="Ijk_Boring")
+            return None
+        end = 1
+        while end < len(irsb._ops) and irsb._ops[end].opcode != pypcode.OpCode.IMARK:
+            end += 1
+        if drop:
+            del irsb._ops[1:end]
+            end = 1
+        else:
+            i = 1
+            while i < end:
+                op = irsb._ops[i]
+                if op.opcode == pypcode.OpCode.CALLOTHER:
+                    name = op.inputs[0].getUserDefinedOpName()
+                    if name not in _NOP_USEROPS:
+                        raise EmulationExecUnsupportedFailure(
+                            f"Instruction at {address:#x} isn't supported: "
+                            f"Xtensa user op {name}",
+                            address,
+                        )
+                    irsb._ops.pop(i)
+                    end -= 1
+                else:
+                    i += 1
+        if end < len(irsb._ops):
+            rewrite_as_syscall(irsb, end, address + size, jumpkind="Ijk_Boring")
+        return address, insn, size, fix
+
+    def _loop_back(self, state: angr.SimState, last) -> None:
+        """Close a zero-overhead loop, as ``last``, the instruction ``state``
+        fell through from, reaches its end; see :func:`xtensa_loop_back`.
+
+        Done here, on the successor, rather than before the next
+        instruction, so angr never stops at LEND, an exit point or past a
+        bound, while the loop still has iterations to run.
+        """
+        if _register(state, "lend").symbolic or _register(state, "lcount").symbolic:
+            # Never set: no loop is running.
+            return
+        pc = _register(state, "pc")
+        if pc.symbolic:
+            return
+        # PS.EXCM is set only in exception handlers, so take it as clear
+        # if the harness never set PS.
+        excm = _register(state, "ps")[4:4]
+        exception_mode = not excm.symbolic and state.solver.eval(excm) != 0
+        data = self._instruction(state, last.offset, 2).to_bytes(2, "little")
+        target = xtensa_loop_back(
+            _Access(state, self),
+            state.solver.eval(pc),
+            last.offset + last.size,
+            xtensa_is_loop_instruction(data),
+            exception_mode,
+        )
+        if target is not None:
+            state.regs.pc = claripy.BVV(target, 32)
+
+    def _stop_at_loop_end(self, state: angr.SimState, kwargs) -> None:
+        lend = _register(state, "lend")
+        if not lend.symbolic:
+            stops = set(kwargs.get("extra_stop_points", ()))
+            stops.add(state.solver.eval(lend))
+            kwargs["extra_stop_points"] = stops
+
+    def initialize_state(self, emulator: typing.Any) -> None:
+        # LITBASE resets with Extended L32R disabled. angr would otherwise
+        # leave it unconstrained, and L32R, which reads it, would load from
+        # a symbolic address.
+        if "litbase" in self.platform_registers:
+            emulator.write_register("litbase", 0)
+
+    def successors(self, state: angr.SimState, **kwargs) -> typing.Any:
+        if "litbase" not in self.platform_registers:
+            # The language's L32R reads LITBASE on every core, but this one
+            # has no Extended L32R, so the literal is always PC-relative.
+            state.regs.litbase = claripy.BVV(0, 32)
+
+        has_loops = "lend" in self.platform_registers
+        if has_loops:
+            self._stop_at_loop_end(state, kwargs)
+
+        pc = state.solver.eval(_register(state, "pc"))
+        if state.project is not None and state.project.is_hooked(pc):
+            # angr runs the hook instead of the code here, so nothing here
+            # needs a fix, and a hook ends no loop.
+            return super().successors(state, **kwargs)
+
+        irsb = lift_for_rewrite(state, kwargs)
+        planned = self._plan(state, irsb)
         kwargs["irsb"] = irsb
+        successors = super().successors(state, **kwargs)
 
-        # Turn the crank on the engine
-        return super().successors(state, **kwargs)
+        last = None
+        for op in irsb._ops:
+            if op.opcode == pypcode.OpCode.IMARK:
+                last = op.inputs[0]
+        fell_through = successors.artifacts.get(FELL_THROUGH)
+        for successor in successors.all_successors:
+            if planned is not None:
+                address, insn, size, fix = planned
+                try:
+                    fix(_Access(successor, self), insn, address)
+                except XtensaIllegalInstruction as e:
+                    raise EmulationExecInvalidFailure(str(e), address, None) from e
+            if has_loops and last is not None and successor is fell_through:
+                self._loop_back(successor, last)
+        return successors
 
 
 class XTensaELMachineDef(XTensaMachineDef):
@@ -238,3 +622,28 @@ class XTensaELMachineDef(XTensaMachineDef):
 class XTensaBEMachineDef(XTensaMachineDef):
     byteorder = Byteorder.BIG
     pcode_language = "Xtensa:BE:32:default"
+    decodes_instructions = False
+
+
+class XTensaESP8266MachineDef(XTensaELMachineDef):
+    arch = Architecture.XTENSA_ESP8266
+    _registers = {
+        **XTensaMachineDef._registers,
+        **{name: _sleigh_name(name) for name in XtensaESP8266.option_registers},
+    }
+    platform_def = XtensaESP8266
+    platform_registers = {
+        name: register.size for name, register in XtensaESP8266.registers.items()
+    }
+
+
+class XTensaESP32MachineDef(XTensaELMachineDef):
+    arch = Architecture.XTENSA_ESP32
+    _registers = {
+        **XTensaMachineDef._registers,
+        **{name: _sleigh_name(name) for name in XtensaESP32.option_registers},
+    }
+    platform_def = XtensaESP32
+    platform_registers = {
+        name: register.size for name, register in XtensaESP32.registers.items()
+    }

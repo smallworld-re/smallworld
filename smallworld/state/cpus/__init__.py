@@ -22,6 +22,7 @@ from .arm import (
     ARMv8R,
     ARMv8RBE,
 )
+from .avr8 import AVR8
 from .cpu import *  # noqa: F401, F403
 from .cpu import __all__ as __cpu__
 from .i386 import I386
@@ -39,7 +40,7 @@ from .superh4 import SuperH4BE, SuperH4EL
 from .tricore import TriCore
 from .v850 import V850
 from .x86_16 import X86RealMode
-from .xtensa import XTensaBE, XTensaEL
+from .xtensa import XTensaBE, XTensaEL, XTensaESP32, XTensaESP8266
 
 __all__ = __cpu__ + [
     "AArch64",
@@ -67,6 +68,7 @@ __all__ = __cpu__ + [
     "ARMv8ABE",
     "ARMv8RBE",
     "ARMv7A",
+    "AVR8",
     "I386",
     "LoongArch32",
     "LoongArch64",
@@ -97,4 +99,6 @@ __all__ = __cpu__ + [
     "X86RealMode",
     "XTensaBE",
     "XTensaEL",
+    "XTensaESP8266",
+    "XTensaESP32",
 ]

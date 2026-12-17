@@ -12,6 +12,7 @@ The entries mean the following:
 
 - **Yes**: The emulator supports at least the basic features of that ISA.
 - **No**: The emulator does not currently support that ISA, but it's not impossible.
+- **Nix Only**: The emulator requires patches that are only available through the Nix-based installation.
 - **No Support**: The underlying tool does not support that ISA.
 
 A **No** in the ``styx`` column almost always means "no SmallWorld machine
@@ -23,6 +24,10 @@ have simply not been wired up.
     :file: basic_isa_support.csv
     :header-rows: 1
     :stub-columns: 1
+
+.. [#nixfix] Runs in a pip install, but some instructions misbehave there:
+   SmallWorld's Nix-based installation patches the emulator, or the Ghidra
+   language it uses, to fix them. The ISA's notes below list what differs.
 
 Specific Emulator Notes
 -----------------------
@@ -168,6 +173,111 @@ usually loaded at, and flash ignores the writes that would load it.
 
 **arm-v6k on Styx:** Styx has no ARM11 target, so arm-v6k runs on its
 Cortex-A9 (CycloneV) target, which accepts instructions an ARM1176 would not.
+
+**avr8:** The classic Atmel (Microchip) AVR8 - cores with up to 64 KiB of
+flash, such as the ATmega328P (GNU's avr1 to avr5, avr25 and avr35) - runs on
+Ghidra and angr, both through Ghidra's ``avr8:LE:16:default`` language. The
+128 KiB parts (avr31 and avr51, which reach their upper 64 KiB with ELPM), the
+ATmega256x, AVRtiny and XMEGA families are not supported, and the ELF loader
+refuses their images. Program memory ends at 64 KiB: Ghidra refuses memory
+past it, while angr's flat memory does not, and angr wraps a jump past it to
+0, as a 64 KiB part's program counter does. Unicorn and Styx have no AVR, and
+SmallWorld's PANDA is built without QEMU's AVR target. avr1 parts, such as
+the AT90S1200, have no SRAM or SP, and keep return addresses in a 3-level
+hardware stack, which SmallWorld does not model: their calls push and pop
+through data memory at SP, as the other cores' do. Give avr1 code an
+``AVR8Stack``, or a call overwrites r0; and calls nested more than 3 deep do
+not wrap as they would on the part.
+
+The AVR is a Harvard machine: program memory is addressed in 16-bit words and
+data memory in bytes. SmallWorld lays them side by side in one flat map,
+which ``smallworld.platforms.defs.avr8`` defines: program memory at 0, data
+memory at 0x800000, where GNU's tools put it, so an ELF file's sections load
+where it says. EEPROM, fuses, lock bits and the signature, which GNU's tools
+put from 0x810000 on, are reached through peripherals SmallWorld does not
+model, so the ELF loader does not map them: it warns, and keeps their bytes in
+``ElfExecutable.unloaded_segments`` for a harness that models them. Firmware
+that reads them sees 0s, or flash bytes for fuses and the signature, and one
+that writes EEPROM waits forever for the write to finish; nor is flash
+written by ``spm`` (see below). Code addresses are byte addresses, as in ELF files and
+``avr-objdump``: ``pc``, exit points, bounds and hooks all count bytes, and
+the emulators convert pc to and from the word address the hardware holds.
+Pointers still hold the CPU's own 16-bit data addresses, so SP of 0x08FF
+means flat address 0x8008FF; ``AVR8Stack`` builds a stack in data memory and
+pushes return addresses as a call does: a word address, low byte first, so
+it lies in memory high byte first.
+Function pointers and return addresses are word addresses too;
+``avr8_return_address()`` reads a return address as a byte address.
+
+The general registers live in data memory at 0x00-0x1F, as on the hardware,
+and the emulators map that range, and SREG's byte at 0x5F, themselves. A
+register operand there is not a memory access, so no memory hook sees it, but
+a load or store through a pointer that reaches the register file is.
+``lds`` and ``sts`` name their address in the instruction, and Ghidra's
+language reads that as a register operand, so no memory hook sees an ``lds``
+or ``sts`` that reaches the register file or SREG's byte either.
+Set the registers through the CPU: the emulators refuse a memory write that
+reaches 0x800000-0x80001F, so a harness that maps the data space maps it from
+0x800020, and an ``AVR8Stack`` must start there or above. (The CPU is applied
+before memory, so memory written there would silently replace the registers.)
+SmallWorld keeps the registers in pairs - ``r1r0`` to ``r25r24``, then ``x``,
+``y`` and ``z`` - and ``r0`` to ``r31``, ``xl`` to ``zh`` are aliases of their
+halves. Ghidra's language keeps SP in a register of its own, though, and
+SREG's flags in registers of their own, which it writes to SREG's byte only
+for ``in`` and ``out``: ``in``/``out`` to SPL, SPH and SREG work, as compilers
+emit them, but a load or store at data addresses 0x5D-0x5F does not reach SP
+or the flags.
+
+Ghidra's AVR8 language is written for decompilation and gets some things
+wrong when emulated, so SmallWorld's Nix environment applies
+``nix/patches/ghidra-avr8.patch`` to both Ghidra's and pypcode's copies:
+
+- calls push their return address a byte at a time, low byte first, as the
+  hardware does, so it lies in memory high byte first, as avr-libc's
+  ``setjmp`` and ``longjmp`` expect; the stock language stores it as one
+  little-endian word;
+- ``fmul``, ``fmuls`` and ``fmulsu``, which the stock language leaves
+  unimplemented, run;
+- ``cpse``, ``sbrc``, ``sbrs``, ``sbic`` and ``sbis`` branch past the next
+  instruction, one word or two, as the hardware does.  The stock language
+  sets a flag that the next instruction checks to skip itself, so an
+  emulator reaches the skipped instruction - an exit point or hook there
+  fires - and, as nothing clears the flag, skips it again when a branch
+  reaches it later;
+- ``adc`` and ``adiw`` set V, and so S, correctly;
+- the instructions that set H (``add``, ``adc``, ``sub``, ``subi``, ``sbc``,
+  ``sbci``, ``cp``, ``cpc``, ``cpi`` and ``neg``) do, which the stock
+  language never does;
+- ``lpm`` and ``elpm`` read the one byte at Z, where the stock language reads
+  two from ``lpm``, and an extra byte at Z/2 for the decompiler's sake from
+  both, which memory hooks saw;
+- ``spm`` does nothing, where the stock language stores R1:R0 straight to
+  flash at twice the address in Z; see below.
+
+A Ghidra or pypcode without the patch fails the ``avr8_isa`` scenario. ``sleep``, ``wdr``
+and ``break`` do nothing, as SmallWorld models no interrupts, watchdog or
+debugger. No C library models or calling convention exist for avr-gcc yet.
+
+SmallWorld does not model self-programming, so a bootloader does not run as
+it would on the hardware. On the hardware, ``spm`` does what SPMCSR (data
+address 0x57) selects - fill the page buffer at Z, erase a page, write the
+page buffer to one, set the boot lock bits - and clears SPMCSR's SPMEN bit
+when it is done. Under SmallWorld:
+
+- ``spm`` leaves flash as it is, whatever SPMCSR selects;
+- SPMCSR is a plain byte of data memory, so SPMEN stays set once written, and
+  a bootloader that waits for it to clear, as avr-libc's
+  ``boot_spm_busy_wait()`` does, waits forever; so does one that waits for
+  RWWSB to clear before it reads the application section again;
+- ``lpm`` after selecting the lock or fuse bits, as
+  ``boot_lock_fuse_bits_get()`` does, reads flash, not the bits;
+- the boot section, the BOOTRST and BOOTSZ fuses and the boot lock bits do
+  not exist: code runs from where ``pc`` says, and nothing restricts where
+  ``spm`` or ``lpm`` may run or reach.
+
+A harness can stand in for the hardware: hook the ``spm`` instruction, or the
+write to SPMCSR, keep the page buffer itself, write flash with
+``write_memory()``, and clear SPMEN.
 
 **la32:** 32-bit LoongArch, on Ghidra and angr. Both run Ghidra's
 ``Loongarch:LE:32:ilp32d`` language, the one with the double-precision FPU's
@@ -590,9 +700,10 @@ Notes per emulator:
   The **SH-4 rows of the table above assume a patched Styx.** Upstream Styx
   1.2.0 has the SH-4 machinery on its Rust side but never exposes it to Python;
   ``nix/patches/styx-superh4-target.patch`` adds the ``Target.SuperH4Be`` /
-  ``Target.SuperH4Le`` enum entries, so a plain
-  ``pip install smallworld-re[emu-styx]`` gets SH-2A but not SH-4 and raises
-  ``ConfigurationError`` for the latter. ``smallworld.emulators.styx.machdefs
+  ``Target.SuperH4Le`` enum entries. Styx does not install from PyPI at all
+  (see :ref:`installation_pypi`); a Styx built from upstream source without
+  that patch gets SH-2A but not SH-4, and raises ``ConfigurationError`` for
+  the latter. ``smallworld.emulators.styx.machdefs
   .superh4.STYX_SUPPORTS_SUPERH4`` reports which build is installed. Styx is
   also absent from every SH-4 scenario except ``testfloat`` for this reason, so
   its SH-4 coverage is much thinner than the table suggests.
@@ -968,6 +1079,26 @@ the colorizer, code coverage and crash triage, and the coverage frontier and
 loop detection analyses that read their hints - do not run on the 8051, which
 Unicorn does not support.
 
+**TriCore:** Ghidra's TriCore language leaves some instructions empty, so
+they would do nothing, and gets two wrong. SmallWorld patches both emulators'
+copies of it (``nix/patches/ghidra-tricore.patch`` lists the fixes, and
+``nix/patches/pypcode-tricore.patch`` makes the same fixes to pypcode's
+copy, which angr uses):
+
+- ``svlcx``, ``rslcx`` and ``bisr`` save and restore the lower context
+  through the context save area. Their context management traps raise
+  ``EmulationExecExceptionFailure`` rather than vectoring through BTV.
+- ``ftoi``, ``ftoiz``, ``ftou``, ``ftouz``, ``ftoq31``, ``ftoq31z``,
+  ``q31tof`` and ``utof`` give the manual's results, saturating values out
+  of range. Those without a ``z`` round to nearest, ties to even, rather than
+  as PSW.RM says, as the language's other floating-point operations do. None
+  of them sets the PSW's floating-point flags.
+- ``pack`` and ``unpack`` follow the manual.
+
+Both patches come with SmallWorld's Nix build. With a stock Ghidra or
+pypcode, such as one installed from PyPI, those instructions run as the stock
+language says; angr logs a warning when its pypcode is unpatched.
+
 **V850:** *v850* is Renesas V850E1, V850E2 and V850E2M, little-endian, on angr
 and Ghidra. Both use Ghidra's ``V850:LE:32:default`` language, which pip's
 pypcode also ships, so angr's V850 support works in a pip install. Unicorn,
@@ -1105,20 +1236,163 @@ new ``cs`` on ``retf``, but keeps the old ``ip``, whenever a memory-read hook
 is installed, and SmallWorld always installs one. Far calls, far jumps,
 ``iret`` and ``int`` are correct.
 
-**xtensa:** The Xtensa ISA is made up of a core feature set, a number of open ISA options,
-and some proprietary extensions introduced by the manufacturer.
-Our emulation support depends on Ghidra's hardware model,
-which only handles part of the open ISA options.  
-In particular, it does not handle all options and extensions used by the esp32 series of SoCs.
-You will run into untranslatable instruction errors.
+**xtensa:** Xtensa is a configurable ISA: a small core, and dozens of
+options each chip's designer may include. SmallWorld has three Xtensa
+platforms:
 
-**Register Windows:** Some ISAs - SPARC64 and some Xtensa variants -
-save and restore call frames by changing how the general purpose registers alias the register file.  
-Compare this to how most other architectures push and pop registers from the stack.  
-Windowed architectures are impossible to emulate in a userspace-only emulator, 
-since they use interrupts to "spill" registers onto the stack if there are more call frames 
-than they have windows.  Currently, only angr and ghidra support the relevant ISAs;
-until that changes, SmallWorld cannot support windowed ISAs.
+- ``xtensa`` (little- and big-endian) claims the core ISA only. Ghidra's
+  language decodes every option it knows, but the platform exposes only the
+  core's registers.
+- ``xtensa-esp8266`` is the Espressif ESP8266's Tensilica L106 core.
+- ``xtensa-esp32`` is the Espressif ESP32's Tensilica LX6 cores.
+
+The processor models' option sets are LLVM's (``XtensaTargetParser.def``),
+and ``smallworld.platforms.defs.XtensaOption`` lists them. Each option has an
+integration test family (``tests/harness/scenarios/xtensa_isa.py``) whose
+results are checked against the Xtensa ISA Reference Manual's definitions, on
+every processor model with that option and on both emulators that run Xtensa.
+The table below is what those families measure; ``tests/unit.py`` fails if it
+says anything else.
+
+.. csv-table:: Xtensa Option Support
+    :file: xtensa_options.csv
+    :header-rows: 1
+    :stub-columns: 1
+
+- **Yes:** the option's instructions are tested and emulated. For ``fp``,
+  one group is modeled rather than emulated: the division and square root
+  steps (DIV0.S, SQRT0.S, RECIP0.S, RSQRT0.S, NEXP01.S, MKDADJ.S, MKSADJ.S,
+  ADDEXP.S, ADDEXPM.S, CONST.S, MADDN.S and DIVN.S). The hardware's steps give
+  approximations and partial results, which only Cadence's manuals document;
+  SmallWorld models them as QEMU does, so that the toolchain's division and
+  square root sequences (libgcc's ``__divsf3`` and ``__ieee754_sqrtf``) give
+  correctly rounded results. The individual steps don't give the hardware's
+  intermediate values: MKDADJ.S divides, MKSADJ.S takes the square root,
+  RECIP0.S and RSQRT0.S are exact, ADDEXPM.S moves, and DIV0.S, SQRT0.S,
+  NEXP01.S, ADDEXP.S, MADDN.S and DIVN.S do nothing. The other operations
+  round as FCR's rounding mode says, as QEMU's do; RECIP0.S and RSQRT0.S,
+  which QEMU lacks, always round to nearest. FCR's exception enables and
+  FSR's flags are only stored: no operation raises a flag or an exception,
+  as in QEMU's model of the ESP32's FPU.
+- **Registers:** SmallWorld holds the option's registers, and the instructions
+  that read and write them work, but nothing else of the option is emulated:
+  the registers hold what is written to them, less any bits outside their
+  fields, which WSR and XSR drop as the hardware does (for example, SAR keeps
+  6 bits, and the ESP8266's PS has no window fields). Each processor's
+  register widths are its core configuration's, from Espressif's toolchain. INTSET raises only software interrupts
+  and INTCLEAR clears only software and edge-triggered ones, by each chip's
+  interrupt types; INTERRUPT is 0 at reset, and a harness that wants an
+  external interrupt pending sets it directly. For a system option, RSR, WSR,
+  XSR and RSIL work on its special registers, but SmallWorld takes no
+  exceptions or interrupts, its timers don't count, and it has no debug
+  hardware. For ``dfpaccel``, the ESP32's double-precision floating-point
+  acceleration, RUR and WUR work on its user registers F64R_LO, F64R_HI and
+  F64S, but its instructions (F64ADDC, F64ITER and the rest), which only
+  Cadence documents, aren't decoded. The ESP32 toolchain's double-precision
+  arithmetic (libgcc's ``__adddf3``, ``__muldf3`` and ``__divdf3``) doesn't
+  use them.
+- **No-op:** region protection. SmallWorld enforces no protection, so writing
+  and invalidating protection entries does nothing; reading or probing them
+  is unsupported.
+- ``dcache`` is LLVM's name for what, on the ESP32, is only the MEMCTL
+  special register: the ESP32's core has no data or instruction cache, and
+  none of the cache instructions (DHI, DII and the rest), as Espressif's core
+  configuration says. SmallWorld holds MEMCTL's one bit, the loop buffer's
+  enable.
+
+With every option of the ESP8266 and the ESP32 measured, **SmallWorld supports
+both processor models on angr and on Ghidra**, with these limits:
+
+- Each model also has the registers its core has beyond its options, as
+  Espressif's configuration lists them. CONFIGID0 and CONFIGID1 read the
+  configuration IDs Espressif publishes (for the ESP32, its
+  ``esp32_v3_49_prod`` core); another silicon revision may report others,
+  which a harness can set. WSR MMID, which only feeds a trace port, and WSR
+  CONFIGID0 do nothing. The ESP32's EXPSTATE user register holds what is
+  written to it.
+- Nothing refuses an instruction of an option a model lacks: the language
+  decodes them all, so ESP8266 code using an ESP32-only instruction runs.
+  Special and user registers are the exception: accessing one the model
+  doesn't have raises an invalid-instruction error.
+- The proprietary Espressif extensions of later chips are not supported, nor
+  are the ESP32-S2 and ESP32-S3; the ESP32-S3's PIE vector instructions
+  aren't in Ghidra's language.
+- No exception, interrupt, MMU or cache is emulated.
+- Function models (hooks) assume the call0 ABI, which the ESP8266 uses; on
+  the ESP32 they work for call0 code only.
+- An Xtensa ELF doesn't say which core it was built for, so the ELF loader
+  loads one as ``xtensa`` unless the harness asks for a processor model's
+  platform.
+- Ghidra's language gets several instructions wrong for emulation, which
+  SmallWorld patches in both emulators' copies of it
+  (``nix/patches/ghidra-xtensa.patch`` lists them, and
+  ``nix/patches/pypcode-xtensa.patch`` makes the same fixes to pypcode's
+  copy, which angr uses). Both patches come with SmallWorld's Nix build. With
+  a stock Ghidra or pypcode, such as one installed from PyPI, those
+  instructions run as the stock language says; angr logs a warning when its
+  pypcode is unpatched.
+- A floating-point operation whose result is a NaN, such as 0/0 or NaN + 1,
+  gives the emulator's NaN, which needn't be the one the hardware gives:
+  how Xtensa's FPU chooses and propagates NaNs is only in Cadence's manuals,
+  and no test asserts it. NEG.S, ABS.S and the moves keep a NaN's bits
+  exactly.
+- The ESP32's floating-point loads and stores with update are LSIP, LSXP,
+  SSIP and SSXP, which access the base address and then add the offset to
+  it. Ghidra's language has LSIU, LSXU, SSIU and SSXU in their encodings,
+  which access the updated address, as some other cores' do; SmallWorld's
+  patch gives every Xtensa platform the ESP32's.
+- The MAC16 accumulator keeps 64 bits, not 40; ACCHI reads the top 8 of 40,
+  sign-extended, as the hardware's does.
+- angr runs special and user register accesses, register window rotations
+  and zero-overhead loops in Python, one instruction per block; those with a
+  symbolic operand they need concrete, such as WindowBase, raise
+  ``SymbolicValueError``. So does S32C1I when its comparison is symbolic: it
+  stores only if the comparison succeeds, a branch within the instruction
+  that angr follows only when it is concrete. Conditional moves (MOVEQZ,
+  MOVT and the rest) give a symbolic result for a symbolic condition.
+- On the symbolic Ghidra emulator, register window rotation moves values
+  that mention a label unchanged, between the registers and, spilled, the
+  stack; the stack pointer it spills below, and the return address RETW
+  reads its call increment from, must be concrete, or it raises
+  ``SymbolicValueError``.
+- On big-endian ``xtensa``, angr refuses special and user register accesses
+  and register window rotations with ``EmulationError``: the Python that runs
+  them decodes the little-endian encoding only, and big-endian Xtensa places
+  each instruction field differently. Little-endian Xtensa, which every ESP
+  chip is, is unaffected, as is big-endian Xtensa on Ghidra. No test covers
+  big-endian Xtensa, because no assembler SmallWorld builds tests with
+  produces it.
+
+**Register Windows:** Some ISAs - SPARC64 and the Xtensa Windowed Register
+option - save and restore call frames by changing how the general purpose
+registers alias a larger register file, and spill frames to the stack, in an
+exception handler, when they run out of registers. SmallWorld emulates
+Xtensa's windows on ``xtensa-esp32``. ``a0``-``a15`` are the current window;
+``ar0``-``ar63`` hold the physical registers of the other windows (the
+current window's are stale until it rotates away), and ``windowbase`` and
+``windowstart`` are the special registers. ENTRY and RETW spill and fill
+frames as the ABI's ``_WindowOverflow`` and ``_WindowUnderflow`` handlers do,
+without taking an exception: a frame's ``a0``-``a3`` go to the 16 bytes below
+its callee's stack pointer, and a call8 or call12 frame's other registers to
+the top of its own frame. The hardware spills a frame only when the callee
+first uses a register that frame holds; SmallWorld spills every frame the
+callee's window overlaps, at ENTRY, so the stack may hold spills the hardware
+wouldn't have made yet. Spilling the outermost frame reads its caller's stack
+pointer from 12 bytes below its own stack pointer, which an RTOS sets up when
+it starts a task; a harness must too, if the program calls deeper than the
+registers hold. MOVSP moves the stack pointer as the hardware and its Alloca
+exception handler do together: if the caller's frame has been spilled, it
+moves the caller's saved a0-a3 from below the old stack pointer to below the
+new one, where RETW will look for them. ROTW and the window exception returns
+(RFWO, RFWU) are unsupported. An ESP CPU starts with PS 0, as running code
+has it, rather than the reset vector's INTLEVEL 15 and EXCM, under which
+zero-overhead loops don't loop back; so ENTRY at the start of a harness
+rotates by nothing, as for an outermost function. A harness starting in a
+function as if a call8 had reached it sets PS.CALLINC, and a0's top two bits
+for RETW, itself. ENTRY runs whether or not PS.WOE, which enables
+window overflow exceptions, is set: the hardware refuses it with WOE clear,
+but firmware sets WOE at boot, and a harness starting a windowed function
+needn't.
 
 Floating Point and Vector Support
 ---------------------------------
@@ -1158,8 +1432,9 @@ A few notes:
   ``smallworld/emulators/angr/machdefs/pcode_float.py``, and runs every
   Pcode-backed architecture with them, though only SH-2A single precision and
   V850E2M's ``addf.s`` are measured; TriCore and LoongArch64 are untested.
-  Xtensa stays at No: Ghidra's sleigh includes its optional FPU, but
-  SmallWorld's angr machdef for it exposes no floating-point registers. m68k stays at No too: its language
+  The generic ``xtensa`` platform stays at No: it exposes no floating-point
+  registers. ``xtensa-esp32`` does, and its single-precision FPU is tested
+  on both emulators. m68k stays at No: its language
   holds the FPU registers in the 68881's 80-bit format, which these behaviors
   don't support, so even ``fmove.s`` into an FPU register raises. The behaviors
   follow IEEE 754, rounding to

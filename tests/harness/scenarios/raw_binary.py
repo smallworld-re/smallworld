@@ -7,15 +7,16 @@ from typing import Literal, Mapping, Sequence
 
 from .common import (
     PlatformSpec,
+    add_tricore_csa,
     concrete,
     load_raw_code,
     make_emulator,
     make_platform,
     make_stack,
+    push_return_address,
     set_register,
     split_variant,
 )
-from .tricore_panda import install_tricore_panda_raw_binary_call_return_compatibility
 
 PrintMode = Literal["hex", "register"]
 
@@ -76,7 +77,8 @@ def _configure_stack(
         stack.push_integer(argument, spec.stack.argument_size, None)
 
     if spec.stack.fake_return_size is not None:
-        stack.push_integer(
+        push_return_address(
+            stack,
             spec.stack.fake_return,
             spec.stack.fake_return_size,
             "fake return address",
@@ -124,11 +126,9 @@ def run_integer_case(
         set_register(cpu, spec.arg_register, argument)
 
     _configure_stack(smallworld, machine, cpu, platform, spec, argument)
+    add_tricore_csa(smallworld, machine, cpu, arch)
 
     emulator = make_emulator(smallworld, platform, engine)
-    install_tricore_panda_raw_binary_call_return_compatibility(
-        arch, engine, emulator, code
-    )
 
     exit_point = code.address + code.get_capacity()
     emulator.add_exit_point(exit_point)

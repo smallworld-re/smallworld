@@ -22,6 +22,7 @@ from .arm import (
     ARMv8R,
     ARMv8RBE,
 )
+from .avr8 import AVR8
 from .i386 import I386
 from .loongarch import LoongArch32, LoongArch64
 from .m68k import M68K
@@ -38,7 +39,13 @@ from .superh4 import SuperH4BE, SuperH4EL
 from .tricore import TriCore
 from .v850 import V850
 from .x86_16 import X86RealMode
-from .xtensa import Xtensa, XtensaBE
+from .xtensa import (
+    Xtensa,
+    XtensaBE,
+    XtensaESP32,
+    XtensaESP8266,
+    XtensaOption,
+)
 
 __all__ = [
     "AArch64",
@@ -47,6 +54,7 @@ __all__ = [
     "AArch64V85ABE",
     "AMD64",
     "AMD64AVX512",
+    "AVR8",
     "ARMv4",
     "ARMv4T",
     "ARMv5T",
@@ -100,4 +108,7 @@ __all__ = [
     "X86RealMode",
     "Xtensa",
     "XtensaBE",
+    "XtensaESP8266",
+    "XtensaESP32",
+    "XtensaOption",
 ]

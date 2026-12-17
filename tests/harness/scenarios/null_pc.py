@@ -6,12 +6,14 @@ from typing import Sequence
 
 from .common import (
     PlatformSpec,
+    add_tricore_csa,
     build_specs,
     enroll_triton,
     load_raw_code,
     make_emulator,
     make_platform,
     make_stack,
+    push_return_address,
     set_register,
     split_variant,
 )
@@ -67,6 +69,7 @@ _ARCHS = (
     "armv8abe",
     "armv8r",
     "armv8rbe",
+    "avr8",
     "i386",
     "la32",
     "la64",
@@ -93,6 +96,8 @@ _ARCHS = (
     "v850",
     "x86_16",
     "xtensa",
+    "esp8266",
+    "esp32",
 )
 
 _SPECS = build_specs(
@@ -100,7 +105,7 @@ _SPECS = build_specs(
     _ARCHS,
     per_arch={
         arch: {"fake_return": 0xFFFF, "fake_return_size": 2}
-        for arch in ("mcs51", "x86_16")
+        for arch in ("avr8", "mcs51", "x86_16")
     },
 )
 
@@ -123,7 +128,6 @@ _SKIP_REASONS = {
     "(PANDA SuperH otherwise works; this scenario needs an unmapped-fetch fault)",
     "sh4el.panda": "measured: hangs rather than reporting the jump to NULL "
     "(PANDA SuperH otherwise works; this scenario needs an unmapped-fetch fault)",
-    "tricore.panda": "Waiting for panda-ng",
     # Measured: this scenario requires an unmapped-fetch fault, and Styx's
     # SuperH2A target maps a flat 4 GiB RWX space, so a fetch at 0 cannot fault.
     # The run hangs rather than reporting the jump to NULL. sh2a is the only
@@ -180,8 +184,11 @@ def run_case(scenario: str, variant: str, args: Sequence[str]) -> int:
     if spec.stack_padding_bytes:
         # PowerPC keeps ABI scratch data above SP; reserve it first if needed.
         stack.push_bytes(b"\0" * spec.stack_padding_bytes, None)
-    stack.push_integer(spec.fake_return, spec.fake_return_size, "fake return address")
+    push_return_address(
+        stack, spec.fake_return, spec.fake_return_size, "fake return address"
+    )
     set_register(cpu, spec.stack_pointer_register, stack.get_pointer() + stack_adjust)
+    add_tricore_csa(smallworld, machine, cpu, arch)
 
     emulator = make_emulator(smallworld, platform, engine)
     if engine == "angr" and isinstance(emulator, smallworld.emulators.AngrEmulator):

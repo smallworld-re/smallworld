@@ -103,11 +103,14 @@ let
         # fetch. Without the SPARC ones, every SPARC indirect jump (ret, retl,
         # jmp) traps whenever a code hook is installed, which SmallWorld always
         # does, and a SPARC CPU stopped at an exit address reports the wrong pc.
+        # Without the TriCore one, the tc27x keeps PCXI's and ICR's context
+        # fields where TriCore 1.3 has them, not where 1.6.1 does.
         patches = (old.patches or [ ]) ++ [
           ./patches/unicorn-ppc64-cpu-model.patch
           ./patches/unicorn-ppc64-reset-hv.patch
           ./patches/unicorn-sparc-dynamic-npc-hook.patch
           ./patches/unicorn-sparc-exit-pc.patch
+          ./patches/unicorn-tricore-161-context-fields.patch
         ];
       });
       mkUnicornafl = pkgs.callPackage ./unicornafl-build {
