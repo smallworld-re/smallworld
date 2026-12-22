@@ -476,25 +476,30 @@ class TraceExecution(analysis.Analysis):
         self._block_hooks: typing.List[int] = []
 
     def _pick_mode(self) -> TraceMode:
+        """The mode to trace in, given the one asked for.
+
+        Block tracing is the fastest and what AUTO asks for, but there are
+        two things it cannot do. Where either is called for, FREE_RUN is
+        used in its place.
+        """
         mode = self.mode
-        needs_every_instruction = bool(
+        if mode not in (TraceMode.AUTO, TraceMode.FREE_RUN_BLOCK):
+            return mode
+        why_not = None
+        if (
             self.before_instruction_cbs
             or self.after_instruction_cbs
             or self.emulator.all_instructions_hook is not None
-        )
-        # Block tracing does not follow delay slots.
-        can_block = not self._pdefs.delay_slot_mnemonics
-        if mode is TraceMode.AUTO:
-            if can_block and not needs_every_instruction:
-                return TraceMode.FREE_RUN_BLOCK
-            return TraceMode.FREE_RUN
-        if mode is TraceMode.FREE_RUN_BLOCK and needs_every_instruction:
-            logger.info("block tracing cannot serve per-instruction callbacks")
-            return TraceMode.FREE_RUN
-        if mode is TraceMode.FREE_RUN_BLOCK and self._pdefs.delay_slot_mnemonics:
-            logger.info("block tracing does not support delay slots")
-            return TraceMode.FREE_RUN
-        return mode
+        ):
+            why_not = "block tracing cannot serve per-instruction callbacks"
+        elif self._pdefs.delay_slot_mnemonics:
+            why_not = "block tracing does not support delay slots"
+        if why_not is None:
+            return TraceMode.FREE_RUN_BLOCK
+        if mode is TraceMode.FREE_RUN_BLOCK:
+            # It was asked for by name.
+            logger.info(why_not)
+        return TraceMode.FREE_RUN
 
     def run(self, machine: smallworld.state.Machine) -> None:
         self._setup(machine)
@@ -505,7 +510,9 @@ class TraceExecution(analysis.Analysis):
             try:
                 self._trace_blocks()
             except _Retrace as why:
-                logger.info(f"tracing again by instruction: {why}")
+                logger.info(
+                    f"tracing by block failed; tracing again by instruction: {why}"
+                )
                 mode = TraceMode.FREE_RUN
                 self._setup(machine)
                 self._trace_instructions()
