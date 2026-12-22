@@ -46,6 +46,14 @@ class UnicornEmulationExecutionError(UnicornEmulationError):
     pass
 
 
+class SparseHookMiss(exceptions.EmulationError):
+    """Something needed the per-instruction code hook while it was sparse.
+
+    Raised before any state is changed; see
+    :meth:`UnicornEmulator._sparse_hooks_enter`.
+    """
+
+
 class EmulatorState(Enum):
     START_BLOCK = 1
     START_STEP = 2
@@ -97,6 +105,19 @@ class UnicornEmulator(
         # the latest last; see the delay-slot check in _error.
         self._prev_insn: typing.Optional[typing.Tuple[int, int]] = None
         self._curr_insn: typing.Optional[typing.Tuple[int, int]] = None
+
+        # Sparse code hooks (see _sparse_hooks_enter). None when the code
+        # hook covers every instruction, as it normally does; otherwise the
+        # handles of the hooks that replace it.
+        self._sparse_hooks: typing.Optional[typing.List[int]] = None
+        # Set when a hook, bound or exit point changes while the hooks are
+        # sparse: the sparse hooks no longer cover what they should.
+        self._sparse_stale: bool = False
+        # True while curr_pc is known to be the instruction about to run.
+        self._sparse_pc_valid: bool = False
+        self._code_hook: typing.Optional[int] = None
+        self._mem_read_hook: typing.Optional[int] = None
+        self._mem_write_hook: typing.Optional[int] = None
 
         # Address passed as the `until` argument to unicorn's emu_start().
         # Unicorn treats this address as a natural stopping point: if execution
@@ -240,7 +261,8 @@ class UnicornEmulator(
                 #
                 cb(self)
 
-        self.engine.hook_add(unicorn.UC_HOOK_CODE, code_callback)
+        self._code_callback = code_callback
+        self._code_hook = self.engine.hook_add(unicorn.UC_HOOK_CODE, code_callback)
 
         # functions to run before memory read and write for
         # specific addresses
@@ -321,8 +343,14 @@ class UnicornEmulator(
         def mem_fetch_unmapped_callback(uc, type, address, size, value, user_data):
             logger.debug(f"unmapped fetch of address 0x{address:x}")
 
-        self.engine.hook_add(unicorn.UC_HOOK_MEM_WRITE, mem_write_callback)
-        self.engine.hook_add(unicorn.UC_HOOK_MEM_READ, mem_read_callback)
+        self._mem_write_callback = mem_write_callback
+        self._mem_read_callback = mem_read_callback
+        self._mem_write_hook = self.engine.hook_add(
+            unicorn.UC_HOOK_MEM_WRITE, mem_write_callback
+        )
+        self._mem_read_hook = self.engine.hook_add(
+            unicorn.UC_HOOK_MEM_READ, mem_read_callback
+        )
         self.engine.hook_add(
             unicorn.UC_HOOK_MEM_READ_UNMAPPED, mem_read_unmapped_callback
         )
@@ -348,6 +376,18 @@ class UnicornEmulator(
                 # reports a fetch error leaves it, so the fault is reported
                 # at the address that couldn't be fetched.
             else:
+                if self._sparse_hooks is not None:
+                    # With sparse code hooks curr_pc is only the interrupting
+                    # instruction if the caller arranged a hook on it. If not,
+                    # say so before touching any state: the caller reruns
+                    # with every instruction hooked.
+                    if not self._sparse_pc_valid:
+                        self.state = EmulatorState.EXIT
+                        self.engine.emu_stop()
+                        raise SparseHookMiss(
+                            f"interrupt {index} at an instruction with no code hook"
+                        )
+                    self._sparse_pc_valid = False
                 # On some ISAs, Unicorn will already have set PC
                 # to the interrupt handler address,
                 # which is probably garbage.  Put it back.
@@ -688,12 +728,179 @@ class UnicornEmulator(
     ) -> None:
         super(UnicornEmulator, self).hook_instruction(address, function)
         self.map_memory(address, self.PAGE_SIZE)
+        self._sparse_stale = True
 
     def hook_function(
         self, address: int, function: typing.Callable[[emulator.Emulator], None]
     ) -> None:
         super(UnicornEmulator, self).hook_function(address, function)
         self.map_memory(address, self.PAGE_SIZE)
+        self._sparse_stale = True
+
+    # Anything else the code and memory hooks look at. Each of these only
+    # notes that sparse hooks, if in use, no longer cover what they should.
+
+    def hook_instructions(
+        self, function: typing.Callable[[emulator.Emulator], None]
+    ) -> None:
+        super().hook_instructions(function)
+        self._sparse_stale = True
+
+    def hook_memory_reads(self, *args, **kwargs) -> None:
+        super().hook_memory_reads(*args, **kwargs)
+        self._sparse_stale = True
+
+    def hook_memory_read(self, *args, **kwargs) -> None:
+        super().hook_memory_read(*args, **kwargs)
+        self._sparse_stale = True
+
+    def hook_memory_writes(self, *args, **kwargs) -> None:
+        super().hook_memory_writes(*args, **kwargs)
+        self._sparse_stale = True
+
+    def hook_memory_write(self, *args, **kwargs) -> None:
+        super().hook_memory_write(*args, **kwargs)
+        self._sparse_stale = True
+
+    def add_bound(self, start: int, end: int) -> None:
+        super().add_bound(start, end)
+        self._sparse_stale = True
+
+    def remove_bound(self, start: int, end: int) -> None:
+        super().remove_bound(start, end)
+        self._sparse_stale = True
+
+    def add_exit_point(self, address: int) -> None:
+        super().add_exit_point(address)
+        self._sparse_stale = True
+
+    def _has_memory_hooks(self) -> bool:
+        return bool(
+            self.all_reads_hook
+            or self.all_writes_hook
+            or self.memory_read_hooks
+            or self.memory_write_hooks
+        )
+
+    def _sparse_hooks_enter(
+        self, code_callback: typing.Optional[typing.Callable] = None
+    ) -> bool:
+        """Hook only the instructions the code hook has work to do at.
+
+        Normally one code hook runs before every instruction, and it is most
+        of what a long run costs. This replaces it with hooks on exactly the
+        addresses it acts at: everything outside the bounds, each exit point,
+        and each hooked instruction and function. The memory hooks are
+        removed too if nothing is registered for them. Execution is otherwise
+        the same; see :meth:`_sparse_hooks_leave` for the way back.
+
+        What is lost is what the code hook did for every instruction:
+
+        * ``curr_pc`` (and the instruction pair kept for delay-slot
+          diagnosis) is only updated at the hooked addresses. An interrupt
+          needs ``curr_pc``, so the interrupt hook raises
+          :class:`SparseHookMiss` unless ``_sparse_pc_valid`` was set by
+          whoever hooked the interrupting instruction.
+        * Single-stepping does not work.
+
+        A hook, bound or exit point registered while the hooks are sparse
+        sets ``_sparse_stale``; it takes effect when the caller leaves and
+        re-enters.
+
+        Arguments:
+            code_callback: Called as a Unicorn code hook in place of the
+                emulator's own; it should call ``self._code_callback``.
+
+        Returns:
+            False, with nothing changed, if something is hooked on every
+            instruction, in which case the hooks cannot be sparse.
+        """
+        if self._sparse_hooks is not None:
+            raise exceptions.ConfigurationError("code hooks are already sparse")
+        if self.all_instructions_hook is not None:
+            return False
+        callback = code_callback if code_callback is not None else self._code_callback
+
+        self.engine.hook_del(self._code_hook)
+        self._code_hook = None
+        handles = []
+        top = (1 << 64) - 1
+        if not self._bounds.is_empty():
+            # Unicorn's hook ranges include both ends; bounds exclude theirs.
+            gap = 0
+            for start, end in self._bounds.ranges:
+                if start > gap:
+                    handles.append((gap, start - 1))
+                gap = max(gap, end)
+            if gap <= top:
+                handles.append((gap, top))
+        points = set(self._exit_points)
+        points.update(self.instruction_hooks)
+        points.update(self.function_hooks)
+        handles.extend((address, address) for address in sorted(points))
+        self._sparse_hooks = [
+            self.engine.hook_add(unicorn.UC_HOOK_CODE, callback, begin=lo, end=hi)
+            for lo, hi in handles
+        ]
+        if not self._has_memory_hooks():
+            self.engine.hook_del(self._mem_read_hook)
+            self.engine.hook_del(self._mem_write_hook)
+            self._mem_read_hook = None
+            self._mem_write_hook = None
+        self._sparse_stale = False
+        self._sparse_pc_valid = False
+        # Code translated so far calls hooks that no longer exist.
+        self.engine.ctl_flush_tb()
+        return True
+
+    def _sparse_hooks_leave(self) -> None:
+        """Hook every instruction again; undoes :meth:`_sparse_hooks_enter`.
+
+        Call this only between instructions, with emulation stopped.
+        """
+        if self._sparse_hooks is None:
+            return
+        for handle in self._sparse_hooks:
+            self.engine.hook_del(handle)
+        self._sparse_hooks = None
+        self._code_hook = self.engine.hook_add(
+            unicorn.UC_HOOK_CODE, self._code_callback
+        )
+        if self._mem_read_hook is None:
+            self._mem_write_hook = self.engine.hook_add(
+                unicorn.UC_HOOK_MEM_WRITE, self._mem_write_callback
+            )
+            self._mem_read_hook = self.engine.hook_add(
+                unicorn.UC_HOOK_MEM_READ, self._mem_read_callback
+            )
+        self._sparse_stale = False
+        self._sparse_pc_valid = False
+        # Translated code only calls the hooks that existed when it was
+        # translated; without this the new hooks would never run for it.
+        self.engine.ctl_flush_tb()
+
+    def _resume(self) -> None:
+        """Run from the current pc until something stops emulation.
+
+        This is :meth:`run` for a caller that wants to know why it stopped:
+        nothing is checked beforehand and no exception is swallowed.
+        """
+        self.state = EmulatorState.RUN
+        pc = self.read_register("pc")
+        try:
+            self.engine.emu_start(
+                self.machdef.pc_to_start(self.engine, pc), self.exit_sentinel
+            )
+            self._diagnose_clean_stop()
+        except unicorn.UcError as e:
+            if (
+                e.errno == unicorn.UC_ERR_FETCH_UNMAPPED
+                and self.read_register("pc") in self.function_hooks
+            ):
+                # As in step_instruction.
+                pass
+            else:
+                self._error(e, "exec")
 
     def _disassemble(
         self, code: bytes, base: int, count: typing.Optional[int] = None
@@ -1081,6 +1288,7 @@ class UnicornEmulator(
 
 __all__ = [
     "UnicornEmulator",
+    "SparseHookMiss",
     "UnicornEmulationMemoryReadError",
     "UnicornEmulationMemoryWriteError",
     "UnicornEmulationExecutionError",
