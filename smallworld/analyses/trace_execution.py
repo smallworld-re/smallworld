@@ -19,7 +19,6 @@ from smallworld.analyses.trace_execution_types import (
 from smallworld.instructions import BSIDMemoryReferenceOperand, RegisterOperand
 
 from .. import platforms
-from ..emulators.unicorn.machdefs.machdef import UnicornMachineDef
 from ..emulators.unicorn.unicorn import EmulatorState, SparseHookMiss
 from ..hinting.hints import TraceExecutionHint
 from . import analysis
@@ -33,34 +32,44 @@ class TraceExecutionCBPoint(Enum):
 
 
 class TraceMode(Enum):
-    """How :class:`TraceExecution` drives the emulator.
+    """How TraceExecution drives the emulator.
 
     Every mode gives the same trace; they differ in speed and in what they
     can serve.
     """
 
     AUTO = "auto"
-    """Blocks where that is supported and nothing needs every instruction;
-    otherwise instructions."""
+    """By block where that is supported and nothing needs every
+    instruction; otherwise instructions.
+    """
 
     STEP = "step"
-    """Single-step, decoding each instruction as it is reached. The slowest
-    by far, and the definition of what the other two must produce."""
+    """Single-step, decoding each instruction as it is reached. The
+    slowest by far. This is what we used to have and its the reference
+    against which the other modes are judged. They must match
+    output.
+    """
 
-    INSTRUCTION = "instruction"
-    """One run, recording from a hook on every instruction."""
+    FREE_RUN = "free_run"
+    """Run free, recording from a hook on every instruction."""
 
-    BLOCK = "block"
-    """One run, recording only which blocks ran; instructions are worked out
-    afterwards, and hooks are placed on just the compares."""
+    FREE_RUN_BLOCK = "free_run_block"
+    """Run free, recording only which blocks ran; instruction trace can be
+    computed afterwards, and hooks are placed on just the compares, if
+    needed.
+    """
 
 
-# Architectures on which block tracing is known to give the stepped trace.
-# Elsewhere AUTO uses INSTRUCTION.
-BLOCK_TRACE_ARCHITECTURES: typing.Set[platforms.Architecture] = set()
-
-# Mnemonics that raise an interrupt when they run, for instruction sets whose
-# Capstone model does not put them in the interrupt group.
+# Mnemonics that always raise an interrupt and that a harness commonly handles
+# and runs on past (system calls, breakpoints), for instruction sets whose
+# Capstone model does not put them in the interrupt group. Block tracing hooks
+# these so it can record through them.
+#
+# This is not every instruction that can trap, and is not meant to be. An
+# interrupt from one not listed here (a divide by zero, a conditional trap)
+# makes block tracing trace the run again by instruction, which gives the same
+# trace more slowly. Listing a conditional trap would cost a hook on each one
+# to save that for the few that fire.
 _INTERRUPT_MNEMONICS = {
     "bkpt",
     "break",
@@ -227,6 +236,50 @@ def _it_length(cs_insn: capstone.CsInsn) -> int:
     return 0
 
 
+class _Disassembly:
+    """A block as it was disassembled when the CPU was about to run it.
+
+    Both ways of tracing a free run work from this: by instruction, to look
+    up each one as it is reached; by block, to record the block whole.
+    """
+
+    __slots__ = (
+        "address",
+        "raw",
+        "it_state",
+        "cs_insns",
+        "complete",
+        "by_pc",
+        "facts",
+        "block",
+        "block_decided",
+        "hooked",
+    )
+
+    def __init__(self, address: int, raw: bytes, it_state: int, cs_insns):
+        self.address = address
+        self.raw = raw
+        # The Thumb ITSTATE the block was entered in
+        self.it_state = it_state
+        end = address + len(raw)
+        cs_insns = [i for i in cs_insns if i.address < end]
+        self.cs_insns = cs_insns
+        # Do the instructions end where the block does? The emulator can end
+        # a block part of the way through an instruction it will not run (a
+        # privileged one, say).
+        self.complete = sum(i.size for i in cs_insns) == len(raw)
+        self.by_pc = {i.address: i for i in cs_insns}
+        # What a trace needs of each instruction, worked out when first asked
+        # for: working it out can fail, and that has to happen where stepping
+        # would have had it happen.
+        self.facts: typing.Dict[int, InstructionFacts] = {}
+        # The block as block tracing records it; None if it cannot.
+        self.block: typing.Optional[BlockFacts] = None
+        self.block_decided = False
+        # Has block tracing placed its hooks in it?
+        self.hooked = False
+
+
 class _WriteGuard:
     """Notices a write into the block that is executing.
 
@@ -287,20 +340,21 @@ class _WriteGuard:
 class TraceExecution(analysis.Analysis):
     """Run a machine once and report what it executed.
 
-    Sends one :class:`~smallworld.hinting.hints.TraceExecutionHint`: the
+    The "run" method results in the sending of one
+    :class:`~smallworld.hinting.hints.TraceExecutionHint`: the
     instructions executed, in order, with how the run ended.
 
     Arguments:
         num_insns: The most instructions to execute.
         seed: Passed through to the hint; the trace does not use it.
-        compare_values: Collect the values each compare instruction compared
+        compare_values: Default True. Collect the values each compare instruction compared
             (``TraceElement.cmp_values``). Without them a block trace has no
             hooks to place and nothing to stop for; what is compared
             (``cmp``, ``immediates``) is reported either way.
-        mode: A :class:`TraceMode` or its name. The default picks the
+        mode: A :class:`TraceMode`. The default picks the
             fastest that can serve this run.
-        expand_trace: Give the hint's trace as a list of elements, as it has
-            always been. If False, a block trace is given as a
+        expand_trace: Default True.  Give the hint's trace as a list of elements, which matches original behavior.
+            If False, a block trace is given as a
             :class:`~smallworld.analyses.trace_execution_types.BlockTrace`,
             which reads the same but builds elements only when asked.
 
@@ -312,7 +366,7 @@ class TraceExecution(analysis.Analysis):
     definition of the result.
 
     Callbacks registered with :meth:`register_cb` need every instruction, so
-    they are served by ``INSTRUCTION`` (or ``STEP``), never ``BLOCK``.
+    they are served by ``FREE_RUN`` (or ``STEP``), never ``FREE_RUN_BLOCK``.
 
     Block tracing has these limits, none of which change the trace:
 
@@ -324,6 +378,7 @@ class TraceExecution(analysis.Analysis):
       the next block, not the next instruction.
     * Code that rewrites the block it is executing is traced as it was when
       the block was entered.
+
     """
 
     name = "trace_execution"
@@ -336,7 +391,7 @@ class TraceExecution(analysis.Analysis):
         num_insns: int,
         seed: int = 1234567,
         compare_values: bool = True,
-        mode: typing.Union[TraceMode, str] = TraceMode.AUTO,
+        mode: TraceMode = TraceMode.AUTO,
         expand_trace: bool = True,
         **kwargs,
     ):
@@ -344,7 +399,9 @@ class TraceExecution(analysis.Analysis):
         self.num_insns = num_insns
         self.seed = seed
         self.compare_values = compare_values
-        self.mode = TraceMode(mode)
+        if not isinstance(mode, TraceMode):
+            raise TypeError(f"mode must be a TraceMode, not {type(mode).__name__}")
+        self.mode = mode
         self.expand_trace = expand_trace
         self.before_instruction_cbs: typing.List[typing.Any] = []
         self.after_instruction_cbs: typing.List[typing.Any] = []
@@ -377,12 +434,9 @@ class TraceExecution(analysis.Analysis):
 
         self._pdefs = platforms.defs.PlatformDef.for_platform(self.platform)
         self._byteorder = _byteorder(self.platform)
-        # A machine whose instruction set changes as it runs (ARM and Thumb)
-        # can decode the same bytes two ways.
-        machdef = self.emulator.machdef
-        self._mode_varies = (
-            type(machdef).disassembler_mode is not UnicornMachineDef.disassembler_mode
-        )
+        # Thumb has instructions (IT) that change how those after them
+        # decode, and whether they run.
+        self._arm = self._pdefs.capstone_arch == capstone.CS_ARCH_ARM
 
         # The elements recorded one at a time, the latest last. Block
         # tracing puts what it records between _head and this.
@@ -396,7 +450,9 @@ class TraceExecution(analysis.Analysis):
         # stopped.
         self._error: typing.Optional[BaseException] = None
 
-        self._facts: typing.Dict[typing.Any, InstructionFacts] = {}
+        # Blocks disassembled so far, and the one running now
+        self._decoded: typing.Dict[typing.Any, _Disassembly] = {}
+        self._here: typing.Optional[_Disassembly] = None
         self._pending_after: typing.Optional[typing.Tuple[int, TraceElement]] = None
         self._in_delay_slot = False
 
@@ -408,7 +464,6 @@ class TraceExecution(analysis.Analysis):
         self._ran: typing.Set[typing.Tuple[int, int]] = set()
         self._optional_addresses: typing.Set[int] = set()
         self._guard = _WriteGuard(self.emulator)
-        self._block_facts: typing.Dict[typing.Any, BlockFacts] = {}
         self._block_request: typing.Optional[typing.Tuple[str, int, int]] = None
         self._special_address: typing.Optional[int] = None
         self._last_special: typing.Optional[int] = None
@@ -427,20 +482,18 @@ class TraceExecution(analysis.Analysis):
             or self.after_instruction_cbs
             or self.emulator.all_instructions_hook is not None
         )
-        can_block = (
-            self.platform.architecture in BLOCK_TRACE_ARCHITECTURES
-            and not self._pdefs.delay_slot_mnemonics
-        )
+        # Block tracing does not follow delay slots.
+        can_block = not self._pdefs.delay_slot_mnemonics
         if mode is TraceMode.AUTO:
             if can_block and not needs_every_instruction:
-                return TraceMode.BLOCK
-            return TraceMode.INSTRUCTION
-        if mode is TraceMode.BLOCK and needs_every_instruction:
+                return TraceMode.FREE_RUN_BLOCK
+            return TraceMode.FREE_RUN
+        if mode is TraceMode.FREE_RUN_BLOCK and needs_every_instruction:
             logger.info("block tracing cannot serve per-instruction callbacks")
-            return TraceMode.INSTRUCTION
-        if mode is TraceMode.BLOCK and self._pdefs.delay_slot_mnemonics:
+            return TraceMode.FREE_RUN
+        if mode is TraceMode.FREE_RUN_BLOCK and self._pdefs.delay_slot_mnemonics:
             logger.info("block tracing does not support delay slots")
-            return TraceMode.INSTRUCTION
+            return TraceMode.FREE_RUN
         return mode
 
     def run(self, machine: smallworld.state.Machine) -> None:
@@ -448,15 +501,15 @@ class TraceExecution(analysis.Analysis):
         logger.debug(f"starting regs in emu {self.register_emu_summary()}")
 
         mode = self._pick_mode()
-        if mode is TraceMode.BLOCK:
+        if mode is TraceMode.FREE_RUN_BLOCK:
             try:
                 self._trace_blocks()
             except _Retrace as why:
                 logger.info(f"tracing again by instruction: {why}")
-                mode = TraceMode.INSTRUCTION
+                mode = TraceMode.FREE_RUN
                 self._setup(machine)
                 self._trace_instructions()
-        elif mode is TraceMode.INSTRUCTION:
+        elif mode is TraceMode.FREE_RUN:
             self._trace_instructions()
         else:
             self._step_loop()
@@ -647,18 +700,77 @@ class TraceExecution(analysis.Analysis):
             immediates,
         )
 
+    def _it_state(self) -> int:
+        """The CPU's Thumb ITSTATE: nonzero part of the way through an IT block."""
+        if not self._arm:
+            return 0
+        try:
+            cpsr = self.emulator.engine.reg_read(unicorn.arm_const.UC_ARM_REG_CPSR)
+        except unicorn.UcError:
+            return 0
+        return ((cpsr >> 25) & 0x3) | ((cpsr >> 8) & 0xFC)
+
+    def _disassembly(
+        self, uc, address: int, size: int
+    ) -> typing.Optional[_Disassembly]:
+        """Disassemble the block the CPU is about to run, front to back.
+
+        The instruction set (ARM or Thumb) is the one the CPU is in, which
+        does not change inside a block. Called from a block hook.
+        """
+        if size <= 0:
+            return None
+        # Read on past the end of the block, in case it ends part of the way
+        # through an instruction: the disassembler makes something up for
+        # one that is cut short. 15 bytes is the longest instruction there is.
+        try:
+            code = bytes(uc.mem_read(address, size + 15))
+        except unicorn.UcError:
+            code = bytes(uc.mem_read(address, size))
+        it_state = self._it_state()
+        # The bytes are part of the key, so code that has been written over
+        # is disassembled again.
+        key = (address, size, code, self._disassembler_mode(), it_state)
+        found = self._decoded.get(key)
+        if found is None:
+            emu = self.emulator
+            if it_state & 0xF:
+                # The block starts part of the way through an IT block. What
+                # the rest of it decodes as depends on the IT instruction,
+                # which is not here; one that leaves the CPU in this state
+                # stands in.
+                stand_in = (0xBF00 | it_state).to_bytes(2, self._byteorder)
+                cs_insns, _ = emu._disassemble(stand_in + code, address - 2)
+                cs_insns = cs_insns[1:]
+            else:
+                cs_insns, _ = emu._disassemble(code, address)
+            found = _Disassembly(address, code[:size], it_state, cs_insns)
+            self._decoded[key] = found
+        return found
+
+    def _facts_in(self, block: _Disassembly, cs_insn) -> InstructionFacts:
+        facts = block.facts.get(cs_insn.address)
+        if facts is None:
+            facts = self._make_facts(cs_insn)
+            block.facts[cs_insn.address] = facts
+        return facts
+
+    def _enter_block(self, uc, address: int, size: int) -> None:
+        """Note the block about to run, for the instruction hook to use."""
+        try:
+            self._here = self._disassembly(uc, address, size)
+        except (unicorn.UcError, capstone.CsError):
+            self._here = None
+
     def _facts_at(self, pc: int) -> typing.Optional[InstructionFacts]:
-        """The instruction at `pc`, decoded if this is the first time."""
+        """The instruction at `pc`, which is about to run."""
+        here = self._here
+        if here is not None:
+            cs_insn = here.by_pc.get(pc)
+            if cs_insn is not None:
+                return self._facts_in(here, cs_insn)
+        # Not in the block that was disassembled: decode it by itself.
         emu = self.emulator
-        key: typing.Any = (pc, self._disassembler_mode()) if self._mode_varies else pc
-        facts = self._facts.get(key)
-        if facts is not None:
-            # Still the code that was decoded?
-            try:
-                if emu.engine.mem_read(pc, facts.size) == facts.raw:
-                    return facts
-            except unicorn.UcError:
-                pass
         # The longest instruction on any platform is 15 bytes (x86), but code
         # may end closer than that to the end of its mapping.
         size = 15
@@ -669,19 +781,7 @@ class TraceExecution(analysis.Analysis):
         cs_insns, _ = emu._disassemble(code, pc, 1)
         if not cs_insns:
             return None
-        facts = self._make_facts(cs_insns[0])
-        self._facts[key] = facts
-        governed = _it_length(cs_insns[0]) if self._mode_varies else 0
-        if governed:
-            # The instructions under a Thumb IT only decode correctly after
-            # it (alone, `moveq` reads as `movs`), so decode them now.
-            span = 2 + 4 * governed
-            if found and mapped is not None:
-                span = min(span, mapped[1] - pc)
-            cs_insns, _ = emu._disassemble(emu.read_memory(pc, span), pc, governed + 1)
-            for cs_insn in cs_insns[1:]:
-                self._facts[(cs_insn.address, key[1])] = self._make_facts(cs_insn)
-        return facts
+        return self._make_facts(cs_insns[0])
 
     def _compared(self, facts: InstructionFacts) -> typing.List[typing.Optional[int]]:
         """The values a compare is about to compare."""
@@ -797,6 +897,7 @@ class TraceExecution(analysis.Analysis):
 
         def block_hook(uc, address, size, user_data) -> None:
             guard.enter(address, size)
+            self._enter_block(uc, address, size)
 
         block_handle = emu.engine.hook_add(unicorn.UC_HOOK_BLOCK, block_hook)
         # A block translated before the hook existed would not call it.
@@ -1053,22 +1154,17 @@ class TraceExecution(analysis.Analysis):
         if emu._sparse_stale:
             self._stop_at_block(uc, address, size, "instructions")
             return
-        key: typing.Any = (
-            (address, size, self._disassembler_mode())
-            if self._mode_varies
-            else (address, size)
-        )
-        block = self._block_facts.get(key)
-        if block is None or uc.mem_read(address, size) != block.raw:
-            try:
-                block = self._decode_block(uc, address, size)
-            except Exception:
-                # Whatever is wrong with it, stepping is what should find it.
-                block = None
-            if block is None:
-                self._stop_at_block(uc, address, size, "instructions")
-                return
-            self._block_facts[key] = block
+        try:
+            found = self._disassembly(uc, address, size)
+            block = None if found is None else self._recordable(found)
+        except Exception:
+            # Whatever is wrong with it, stepping is what should find it.
+            found = block = None
+        if found is None or block is None:
+            self._stop_at_block(uc, address, size, "instructions")
+            return
+        if not found.hooked:
+            found.hooked = True
             if self._hook_block(uc, block):
                 self._stop_at_block(uc, address, size, "retranslate")
                 return
@@ -1082,25 +1178,29 @@ class TraceExecution(analysis.Analysis):
         self._blocks.append(block)
         self._count += len(block.instructions) - len(block.optional)
 
-    def _decode_block(self, uc, address: int, size: int) -> typing.Optional[BlockFacts]:
-        """Decode a block; None if it is not one this can record."""
-        if size <= 0:
+    def _recordable(self, found: _Disassembly) -> typing.Optional[BlockFacts]:
+        """A disassembled block as block tracing records it; None if it is
+        not one it can record."""
+        if not found.block_decided:
+            found.block = self._as_block(found)
+            found.block_decided = True
+        return found.block
+
+    def _as_block(self, found: _Disassembly) -> typing.Optional[BlockFacts]:
+        cs_insns = found.cs_insns
+        if not cs_insns or not found.complete:
             return None
-        raw = bytes(uc.mem_read(address, size))
-        cs_insns, _ = self.emulator._disassemble(raw, address)
-        if not cs_insns or sum(i.size for i in cs_insns) != size:
-            return None
-        instructions = [self._make_facts(i) for i in cs_insns]
+        instructions = [self._facts_in(found, i) for i in cs_insns]
         for facts in instructions[:-1]:
             if facts.interrupts:
                 # Where the run goes after an interrupt is up to its
                 # handler, so it has to be what ends a block.
                 return None
         optional: typing.Set[int] = set()
-        if self._mode_varies:
-            if self._in_it_block():
-                # Entered part of the way through an IT block: without the
-                # IT instruction there is no decoding the rest of it.
+        if self._arm:
+            if found.it_state:
+                # Entered part of the way through an IT block, which this
+                # does not record.
                 return None
             governed = 0
             for cs_insn in cs_insns:
@@ -1116,16 +1216,7 @@ class TraceExecution(analysis.Analysis):
                 # An exit point or a hook on an instruction an IT governs:
                 # stopping there loses track of which of the rest run.
                 return None
-        return BlockFacts(address, raw, instructions, optional)
-
-    def _in_it_block(self) -> bool:
-        """True if the CPU is part of the way through a Thumb IT block."""
-        try:
-            cpsr = self.emulator.engine.reg_read(unicorn.arm_const.UC_ARM_REG_CPSR)
-        except unicorn.UcError:
-            return False
-        thumb = bool(cpsr & (1 << 5))
-        return thumb and bool(cpsr & 0x0600FC00)
+        return BlockFacts(found.address, found.raw, instructions, optional)
 
     def _hook_block(self, uc, block: BlockFacts) -> bool:
         """Hook what needs it in a block not seen before.

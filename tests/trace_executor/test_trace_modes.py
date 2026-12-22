@@ -6,6 +6,7 @@ import random
 import smallworld
 from smallworld import hinting
 from smallworld.analyses import TraceExecution
+from smallworld.analyses.trace_execution import TraceMode
 from smallworld.hinting.hints import TraceExecutionHint
 
 # Every way of tracing has to give the trace that stepping gives: stepping is
@@ -83,9 +84,12 @@ def summary(hint):
 
 
 MODES = [
-    ("instruction", {"mode": "instruction"}),
-    ("block", {"mode": "block"}),
-    ("block, lazy trace", {"mode": "block", "expand_trace": False}),
+    ("free_run", {"mode": TraceMode.FREE_RUN}),
+    ("free_run_block", {"mode": TraceMode.FREE_RUN_BLOCK}),
+    (
+        "free_run_block, lazy trace",
+        {"mode": TraceMode.FREE_RUN_BLOCK, "expand_trace": False},
+    ),
     ("default", {}),
 ]
 
@@ -120,7 +124,7 @@ if __name__ == "__main__":
         for compare_values in (True, False):
             what = f"{label}, compare_values={compare_values}"
             reference, _ = trace(
-                machine, num_insns, mode="step", compare_values=compare_values
+                machine, num_insns, mode=TraceMode.STEP, compare_values=compare_values
             )
             want = summary(reference)
             for name, kwargs in MODES:
@@ -149,8 +153,10 @@ if __name__ == "__main__":
     )
 
     # the lazy trace acts as a list
-    hint, _ = trace(make_machine(47, 1234), 500, mode="block", expand_trace=False)
-    full, _ = trace(make_machine(47, 1234), 500, mode="step")
+    hint, _ = trace(
+        make_machine(47, 1234), 500, mode=TraceMode.FREE_RUN_BLOCK, expand_trace=False
+    )
+    full, _ = trace(make_machine(47, 1234), 500, mode=TraceMode.STEP)
     expected(
         len(hint.trace) == len(full.trace)
         and hint.trace[-1].pc == full.trace[-1].pc
